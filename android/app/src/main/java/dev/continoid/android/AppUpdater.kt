@@ -24,7 +24,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -70,10 +73,13 @@ data class UpdateUiState(
 class AppUpdater(
     private val context: Context,
     private val scope: CoroutineScope,
+    private val connectionFactory: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection },
 ) {
     private val preferences = context.getSharedPreferences("continoid.updates", Context.MODE_PRIVATE)
     private val checkMutex = Mutex()
+    private val installMutex = Mutex()
     private var installJob: Job? = null
+    private var checkAfterInstall = false
 
     /** The downloaded and verified APK waiting for [commitPrepared], with the update it is. */
     @Volatile private var prepared: Pair<java.io.File, AndroidUpdate>? = null
@@ -133,8 +139,26 @@ class AppUpdater(
     fun setChannel(channel: UpdateChannel) {
         if (channel == mutableState.value.channel) return
         preferences.edit().putString(KEY_CHANNEL, channel.key).apply()
-        mutableState.update { it.copy(channel = channel, available = null, promptVisible = false, deferred = false, skippedVersion = null, error = null) }
-        checkNow()
+        val keepActiveCommit = mutableState.value.installing || mutableState.value.awaitingConfirmation
+        if (!keepActiveCommit) {
+            prepared = null
+            installJob?.cancel()
+            installJob = null
+        }
+        mutableState.update {
+            it.copy(
+                channel = channel,
+                available = if (keepActiveCommit) it.available else null,
+                promptVisible = false,
+                deferred = false,
+                skippedVersion = null,
+                error = null,
+                needsInstallPermission = if (keepActiveCommit) it.needsInstallPermission else false,
+                readyToInstall = if (keepActiveCommit) it.readyToInstall else false,
+                downloadProgress = if (keepActiveCommit) it.downloadProgress else null,
+            )
+        }
+        if (keepActiveCommit) checkAfterInstall = true else checkNow()
     }
 
     /** A check the user started: it also shows a version they skipped. */
@@ -225,7 +249,7 @@ class AppUpdater(
         if (retry) clearNotApplied()
         mutableState.update { it.copy(remoteRun = true) }
         if (installJob?.isActive == true || mutableState.value.installing || mutableState.value.awaitingConfirmation) return
-        if (mutableState.value.readyToInstall && prepared != null) {
+        if (mutableState.value.readyToInstall && prepared != null && prepared?.second == mutableState.value.available) {
             commitPrepared()
             return
         }
@@ -240,45 +264,69 @@ class AppUpdater(
     fun commitPrepared() {
         if (!canUpdate) return
         val (apk, update) = prepared ?: return runInstall(commit = true)
-        if (installJob?.isActive == true) return
+        if (installJob?.isActive == true || mutableState.value.installing || mutableState.value.awaitingConfirmation) return
+        if (update != mutableState.value.available) return runInstall(commit = true)
         if (!context.packageManager.canRequestPackageInstalls()) {
             needInstallPermission()
             return
         }
         installJob = scope.launch {
-            mutableState.update { it.copy(readyToInstall = false, error = null) }
-            val result = withContext(Dispatchers.IO) { runCatching { commit(apk, update) } }
-            finishInstallStep(result, committed = true)
+            installMutex.withLock {
+                if (prepared != (apk to update) || mutableState.value.available != update) return@withLock
+                installVerified(apk, update)
+            }
         }
     }
 
     private fun runInstall(commit: Boolean) {
         if (!canUpdate) return
         val update = mutableState.value.available ?: return
-        if (installJob?.isActive == true) return
+        if (installJob?.isActive == true || mutableState.value.installing || mutableState.value.awaitingConfirmation) return
         if (!context.packageManager.canRequestPackageInstalls()) {
             needInstallPermission()
             return
         }
         cancelAttention()
         installJob = scope.launch {
-            mutableState.update {
-                it.copy(promptVisible = false, needsInstallPermission = false, deferred = false, downloadProgress = 0f, error = null, readyToInstall = false)
-            }
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val apk = download(update)
-                    verifyApk(apk, update)
-                    prepared = apk to update
-                    if (commit) commit(apk, update)
+            installMutex.withLock {
+                // A cancelled download may still be unwinding a blocking read. Wait before reusing its directory.
+                if (mutableState.value.available != update) return@withLock
+                prepared = null
+                mutableState.update {
+                    it.copy(promptVisible = false, needsInstallPermission = false, deferred = false, downloadProgress = 0f, error = null, readyToInstall = false)
+                }
+                val apk = try {
+                    withContext(Dispatchers.IO) {
+                        download(update).also { verifyApk(it, update) }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    finishInstallStep(Result.failure(error))
+                    return@withLock
+                }
+                // Only the main-scope continuation may publish or hand off a verified APK.
+                currentCoroutineContext().ensureActive()
+                if (mutableState.value.available != update) {
+                    mutableState.update { it.copy(downloadProgress = null) }
+                    return@withLock
+                }
+                prepared = apk to update
+                if (commit) {
+                    installVerified(apk, update)
+                } else {
+                    mutableState.update { it.copy(downloadProgress = null, readyToInstall = true) }
                 }
             }
-            if (!commit && result.isSuccess) {
-                mutableState.update { it.copy(downloadProgress = null, readyToInstall = true) }
-            } else {
-                finishInstallStep(result, committed = commit)
-            }
         }
+    }
+
+    /** Channel changes may cancel a download, but cannot take ownership away from an active installer hand-off. */
+    private suspend fun installVerified(apk: File, update: AndroidUpdate) {
+        currentCoroutineContext().ensureActive()
+        mutableState.update { it.copy(installing = true, readyToInstall = false, downloadProgress = null, error = null) }
+        val result = withContext(Dispatchers.IO) { runCatching { commit(apk, update) } }
+        finishInstallStep(result)
     }
 
     private fun commit(apk: java.io.File, update: AndroidUpdate) {
@@ -296,16 +344,27 @@ class AppUpdater(
         }
     }
 
-    private fun finishInstallStep(result: Result<Unit>, committed: Boolean) {
+    private fun finishInstallStep(result: Result<Unit>) {
+        // The installer callback can arrive before commit() returns. Preserve its state on success.
+        if (result.isSuccess) return
+        prepared = null
         mutableState.update {
             it.copy(
                 downloadProgress = null,
-                installing = committed && result.isSuccess && !it.awaitingConfirmation,
+                installing = false,
                 readyToInstall = false,
                 error = result.exceptionOrNull()?.let { error -> (error as? UpdateFeedException)?.error ?: UpdateError.DOWNLOAD },
             )
         }
-        if (result.isFailure) prepared = null
+        checkDeferredChannel()
+    }
+
+    private fun checkDeferredChannel() {
+        if (!checkAfterInstall) return
+        checkAfterInstall = false
+        prepared = null
+        mutableState.update { it.copy(available = null, readyToInstall = false) }
+        checkNow()
     }
 
     private fun needInstallPermission() {
@@ -323,6 +382,9 @@ class AppUpdater(
         if (intent == null) {
             onInstallFinished(UpdateError.INSTALLER)
         } else {
+            // The system handed confirmation to the user; dismissing it or killing the app while waiting
+            // should not lock this build out as notApplied on the next launch.
+            clearPending()
             mutableConfirmation.value = intent
             mutableState.update { it.copy(installing = false, awaitingConfirmation = true) }
             // Android needs a tap (first update from another installer, an update owner, or its 30-second limit).
@@ -342,8 +404,10 @@ class AppUpdater(
             clearPending()
             prepared = null
         }
+        mutableConfirmation.value = null
         cancelAttention()
         mutableState.update { it.copy(awaitingConfirmation = false, installing = false, error = error) }
+        checkDeferredChannel()
     }
 
     /**
@@ -425,9 +489,10 @@ class AppUpdater(
 
     private suspend fun check(notify: Boolean, userInitiated: Boolean, interval: Long? = null) = checkMutex.withLock {
         if (!canUpdate) return@withLock
+        if (mutableState.value.installing || mutableState.value.awaitingConfirmation) return@withLock
         if (interval != null) {
             val state = mutableState.value
-            if (state.downloadProgress != null || state.readyToInstall || state.installing || state.awaitingConfirmation) return@withLock
+            if (state.downloadProgress != null || state.readyToInstall) return@withLock
             // Recheck the schedule under the mutex: a service, wake and foreground check may all arrive together.
             if (!AutoUpdateRules.backgroundCheckDue(lastCheckedAt(), lastAttemptAt, System.currentTimeMillis(), interval)) return@withLock
         }
@@ -443,7 +508,7 @@ class AppUpdater(
         }
         val now = System.currentTimeMillis()
         lastAttemptAt = now
-        if (channel != mutableState.value.channel) {
+        if (channel != mutableState.value.channel || mutableState.value.installing || mutableState.value.awaitingConfirmation) {
             mutableState.update { it.copy(checking = false) }
             return@withLock
         }
@@ -506,7 +571,7 @@ class AppUpdater(
     }
 
     private fun openConnection(url: String): HttpURLConnection =
-        (URL(url).openConnection() as HttpURLConnection).apply {
+        connectionFactory(url).apply {
             connectTimeout = NETWORK_TIMEOUT_MILLIS
             readTimeout = NETWORK_TIMEOUT_MILLIS
             instanceFollowRedirects = true
@@ -544,7 +609,9 @@ class AppUpdater(
         return out.toByteArray()
     }
 
-    private fun download(update: AndroidUpdate): File {
+    private suspend fun download(update: AndroidUpdate): File {
+        val work = currentCoroutineContext()
+        work.ensureActive()
         val directory = File(context.cacheDir, "updates").apply { mkdirs() }
         directory.listFiles()?.forEach { it.delete() }
         val partial = File(directory, "continoid-${update.versionCode}.apk.part")
@@ -559,13 +626,18 @@ class AppUpdater(
                 partial.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
+                        work.ensureActive()
                         val read = input.read(buffer)
+                        work.ensureActive()
                         if (read < 0) break
                         written += read
                         if (written > update.size) throw UpdateFeedException("The download is larger than announced.")
                         output.write(buffer, 0, read)
                         val progress = written.toFloat() / update.size
-                        mutableState.update { it.copy(downloadProgress = progress) }
+                        mutableState.update {
+                            work.ensureActive()
+                            it.copy(downloadProgress = progress)
+                        }
                     }
                 }
             }
@@ -580,21 +652,29 @@ class AppUpdater(
             partial.delete()
             throw UpdateFeedException("The download failed its SHA-256 check and was deleted.")
         }
+        if (!work.isActive) {
+            partial.delete()
+            work.ensureActive()
+        }
         val apk = File(directory, "continoid-${update.versionCode}.apk")
         if (!partial.renameTo(apk)) throw IOException("Could not store the update")
         return apk
     }
 
     private fun verifyApk(apk: File, update: AndroidUpdate) {
-        val packageManager = context.packageManager
-        val archive = archiveInfo(packageManager, apk.path)
-            ?: throw UpdateFeedException("The download is not a valid Android app.")
-        if (archive.packageName != context.packageName) throw UpdateFeedException("The download is for another app.")
-        if (archive.versionCodeCompat() != update.versionCode) throw UpdateFeedException("The download does not match the announced version.")
-        val installed = signerDigests(installedInfo(packageManager))
-        if (!UpdateFeeds.signersMatch(installed, signerDigests(archive))) {
+        try {
+            val packageManager = context.packageManager
+            val archive = archiveInfo(packageManager, apk.path)
+                ?: throw UpdateFeedException("The download is not a valid Android app.")
+            if (archive.packageName != context.packageName) throw UpdateFeedException("The download is for another app.")
+            if (archive.versionCodeCompat() != update.versionCode) throw UpdateFeedException("The download does not match the announced version.")
+            val installed = signerDigests(installedInfo(packageManager))
+            if (!UpdateFeeds.signersMatch(installed, signerDigests(archive))) {
+                throw UpdateFeedException("The update is not signed with this app's certificate and was deleted.")
+            }
+        } catch (error: Exception) {
             apk.delete()
-            throw UpdateFeedException("The update is not signed with this app's certificate and was deleted.")
+            throw error
         }
     }
 

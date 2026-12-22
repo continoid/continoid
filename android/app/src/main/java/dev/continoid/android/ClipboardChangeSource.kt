@@ -64,9 +64,9 @@ class LogcatClipboardSource(
     private val clipboard = context.getSystemService(ClipboardManager::class.java)
 
     @Volatile private var running = false
+    private var activeRun: java.util.concurrent.atomic.AtomicBoolean? = null
     private var worker: Thread? = null
-    private var process: Process? = null
-    private var backoffMillis = INITIAL_BACKOFF_MILLIS
+    @Volatile private var process: Process? = null
 
     // A copy triggers a read attempt; in the background the system denies it and logs the denial,
     // which the log reader below catches. Reading never succeeds here, so nothing is leaked.
@@ -81,45 +81,69 @@ class LogcatClipboardSource(
             mutableStatus.value = BackgroundClipboardStatus.WAITING_FOR_SETUP
             return
         }
+        val active = java.util.concurrent.atomic.AtomicBoolean(true)
+        activeRun = active
         running = true
-        backoffMillis = INITIAL_BACKOFF_MILLIS
         runCatching { clipboard.addPrimaryClipChangedListener(clipListener) }
-        worker = Thread(::readLogs, "continoid-clipboard-logcat").apply { isDaemon = true; start() }
+        worker = Thread({ readLogs(active) }, "continoid-clipboard-logcat").apply { isDaemon = true; start() }
     }
 
     @Synchronized
     override fun stop() {
         running = false
+        activeRun?.set(false)
+        activeRun = null
         runCatching { clipboard.removePrimaryClipChangedListener(clipListener) }
         process?.destroy()
         process = null
+        worker?.interrupt()
         worker = null
         mutableStatus.value = BackgroundClipboardStatus.OFF
     }
 
-    private fun readLogs() {
-        while (running) {
+    private fun readLogs(active: java.util.concurrent.atomic.AtomicBoolean) {
+        var backoffMillis = INITIAL_BACKOFF_MILLIS
+        while (active.get()) {
             val started = SystemClock.elapsedRealtime()
             val exited = runCatching {
                 // -T 1 starts at the newest line, so only new denials are read.
                 val proc = ProcessBuilder("/system/bin/logcat", "-T", "1", "-v", "brief").redirectErrorStream(true).start()
-                process = proc
-                mutableStatus.value = BackgroundClipboardStatus.READY
-                BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
-                    while (running) {
-                        val line = reader.readLine() ?: break
-                        if (isClipboardDenialLine(line, packageName) && debouncer.shouldFire(SystemClock.elapsedRealtime())) {
-                            onClipboardChangeDenied()
+                try {
+                    val shouldRead = synchronized(this) {
+                        if (!active.get()) {
+                            false
+                        } else {
+                            process = proc
+                            true
                         }
                     }
+                    if (!shouldRead) return@runCatching
+                    mutableStatus.value = BackgroundClipboardStatus.READY
+                    BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
+                        while (active.get()) {
+                            val line = reader.readLine() ?: break
+                            if (isClipboardDenialLine(line, packageName) && debouncer.shouldFire(SystemClock.elapsedRealtime())) {
+                                onClipboardChangeDenied()
+                            }
+                        }
+                    }
+                } finally {
+                    synchronized(this) {
+                        if (process === proc) process = null
+                    }
+                    proc.destroy()
                 }
             }.isSuccess
-            if (!running) break
+            if (!active.get()) break
             // A quick failure right after a granted start means the Android 13+ log prompt was denied.
             if (!exited || SystemClock.elapsedRealtime() - started < DENIED_THRESHOLD_MILLIS) {
                 mutableStatus.value = BackgroundClipboardStatus.DENIED
             }
-            runCatching { Thread.sleep(backoffMillis) }
+            try {
+                Thread.sleep(backoffMillis)
+            } catch (_: InterruptedException) {
+                break
+            }
             backoffMillis = (backoffMillis * 2).coerceAtMost(MAX_BACKOFF_MILLIS)
         }
     }
