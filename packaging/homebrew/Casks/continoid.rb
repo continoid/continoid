@@ -4,7 +4,6 @@ cask "continoid" do
     sha256 "11ca6207117685efb4061938fbf775168edfdb788e97ea9d9c34961e67eec58c"
 
     url "https://github.com/continoid/continoid/releases/download/v#{version}/Continoid-#{version}-macOS.dmg"
-    auto_updates true
   end
   on_intel do
     version "1.0.3"
@@ -16,6 +15,7 @@ cask "continoid" do
   name "Continoid"
   desc "Local-first clipboard, notifications, calls, texts, and file bridge between Android and macOS"
   homepage "https://github.com/continoid/continoid"
+  auto_updates true
 
   livecheck do
     url :url

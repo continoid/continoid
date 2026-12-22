@@ -43,3 +43,9 @@ services:
       ALLOWED_PEER_IP: ${TEST_IP:-127.0.0.1}
     cpus: 1.0
     mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "turnutils_stunclient -p $${LISTEN_PORT:-3478} $${LISTENING_IP:-127.0.0.1} 2>/dev/null | grep -q 'UDP reflexive addr'"]
+      interval: ${HEALTHCHECK_INTERVAL:-30s}
+      timeout: 3s
+      start_period: 10s
+      start_interval: 5s

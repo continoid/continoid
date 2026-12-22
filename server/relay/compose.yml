@@ -30,6 +30,12 @@ services:
       BPS_CAPACITY: ${BPS_CAPACITY:-25000000}
     cpus: ${COTURN_CPUS:-1.0}
     mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "turnutils_stunclient -p $${LISTEN_PORT:-3478} $${LISTENING_IP:-127.0.0.1} 2>/dev/null | grep -q 'UDP reflexive addr'"]
+      interval: ${HEALTHCHECK_INTERVAL:-30s}
+      timeout: 3s
+      start_period: 10s
+      start_interval: 5s
     # Session lines name client and peer addresses: keep at most about 30 MB of them (security review 1.0).
     logging:
       driver: json-file
