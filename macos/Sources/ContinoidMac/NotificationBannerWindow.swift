@@ -308,7 +308,7 @@ final class NotificationBannerWindowController {
     var onDismiss: ((String, String) -> Void)?
     var onAction: ((String, String, String, String?) -> Void)?
     var onSmsReply: ((String, String, String) -> Void)?
-    var onCopyCode: ((String) -> Void)?
+    var onCopyCode: ((String) -> Bool)?
     var onOpenConversation: ((String, Int?) -> Void)?
     /// Lowest occupied Y edge in screen coordinates from higher-priority overlays (Call / Code cards).
     var avoidMinY: () -> CGFloat? = { nil }
@@ -426,6 +426,13 @@ final class NotificationBannerWindowController {
         show(item, alert: false)
     }
 
+    /// Keep the banner available for a retry if copying fails. A replaced banner cannot copy an older code.
+    func copyCode(_ reference: String, from bannerID: String) {
+        guard entries.contains(where: { $0.item.id == bannerID && $0.item.codeReference == reference }),
+              onCopyCode?(reference) == true else { return }
+        closeEntry(id: bannerID, userDismissed: false)
+    }
+
     private func makeRootView(for item: NotificationBannerItem) -> AnyView {
         let reduceMotion = UserDefaults.standard.bool(forKey: "settings.reduceMotion")
         return AnyView(
@@ -441,7 +448,8 @@ final class NotificationBannerWindowController {
                     onClick: { [weak self] in
                         guard let self else { return }
                         if let codeRef = item.codeReference {
-                            self.onCopyCode?(codeRef)
+                            self.copyCode(codeRef, from: item.id)
+                            return
                         } else if item.opensConversation {
                             self.onOpenConversation?(item.deviceID, item.smsThreadID)
                         }
@@ -451,7 +459,8 @@ final class NotificationBannerWindowController {
                         guard let self else { return }
                         switch action.kind {
                         case let .copyCode(reference):
-                            self.onCopyCode?(reference)
+                            self.copyCode(reference, from: item.id)
+                            return
                         case .smsReply:
                             if let replyText { self.onSmsReply?(item.notificationID, item.deviceID, replyText) }
                         case let .remote(token, _):

@@ -1918,7 +1918,12 @@ struct ContinoidPanel: View {
                 StreamPanelView(model: model, actions: actions)
             }
         }
-        .onChange(of: presentation.isPresented) { presented in if presented { now = Date() } }
+        .onChange(of: presentation.isPresented) { presented in
+            if presented {
+                now = Date()
+                codeModel.refreshSystemAvailability()
+            }
+        }
         .onAppear { selectPhoneMedia() }
         .onChange(of: pairing.state) { _ in selectPhoneMedia() }
         .onReceive(presentation.isPresented ? ticker.eraseToAnyPublisher() : Empty<Date, Never>().eraseToAnyPublisher()) { date in
@@ -2085,7 +2090,7 @@ struct ContinoidPanel: View {
         actions.retryTransfer = { pairing.retryFileTransfer(id: $0) }
         actions.resumeTransfer = { pairing.resumeFolderTransfer(id: $0) }
         actions.callAction = { pairing.performRemoteCallAction($0) }
-        actions.copyCode = { pairing.copyCode(reference: $0) }
+        actions.copyCode = { _ = pairing.copyCode(reference: $0) }
         actions.dismissCode = { pairing.dismissLiveCode($0) }
         actions.codeModel = CodeModelPanelActions(
             pause: { codeModel.pause() }, resume: { codeModel.resume() }, cancel: { codeModel.cancel() },

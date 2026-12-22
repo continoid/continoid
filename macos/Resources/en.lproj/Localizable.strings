@@ -751,7 +751,7 @@
 "codes.access.tooOld" = "Update Continoid on the device to use codes";
 "codes.access.waiting" = "Waiting for the device";
 "codes.autoCopy" = "Copy automatically";
-"codes.autoCopy.detail" = "Only while you are using this Mac. Any app can read the clipboard, so this is off by default.";
+"codes.autoCopy.detail" = "Only while this Mac is unlocked and recently active. Other apps may read the clipboard. Concealed and transient markers ask cooperating clipboard managers to skip a copied code. It clears after 60 seconds if unchanged. Off by default.";
 "codes.card.detail" = "From %1$@ on %2$@";
 "codes.card.title" = "Code %@";
 "codes.copied" = "Copied. Clears in %d s.";
@@ -805,6 +805,7 @@
 "codes.model.error.serverUnknown" = "The download server could not be reached. Try again later.";
 "codes.model.error.disk" = "Continoid could not save the file on this Mac. Check your disk, then try again.";
 "codes.model.test.failed" = "The local model could not read the sample.";
+"codes.model.test.timeout" = "The model did not respond within 2 seconds. Messages will show without a Copy code button if it takes this long.";
 "codes.model.test.seconds" = "%@ s";
 "codes.model.test.none" = "No code found in the sample (%@).";
 "codes.model.test.found" = "Found %1$@ in the sample message in %2$@.";
@@ -813,7 +814,7 @@
 "codes.model.remove.title" = "Remove the code model?";
 "codes.model.remove" = "Remove";
 "codes.model.remove.body" = "This frees %@. Codes from messages turns off until you download the model again.";
-"codes.privacy.local" = "On this Mac, codes are read locally using Apple Intelligence or Gemma. Continoid never saves or logs codes and clears a copied code from the clipboard after 60 seconds.";
+"codes.privacy.local" = "Codes are read locally using Apple Intelligence or Gemma. Detected codes are hidden from notification history and never logged. Undetected codes may appear in saved message previews. A copied code clears after 60 seconds if the clipboard has not changed.";
 "codes.engine" = "Read codes";
 "codes.model.pause" = "Pause";
 "codes.model.resume" = "Resume";
@@ -2173,7 +2174,10 @@
 "codes.model.apple.ready" = "Apple Intelligence ready";
 "codes.model.apple.detail" = "Uses the built-in model on this Mac.";
 "codes.model.apple.fallback" = "Uses the built-in model. Gemma is installed as a fallback.";
-"codes.model.apple.removeGemma" = "This frees %@. Codes will still be read on this Mac using Apple Intelligence.";
+"codes.model.apple.preparing" = "Apple Intelligence preparing";
+"codes.model.apple.preparing.detail" = "The built-in model is getting ready. You can use Gemma in the meantime.";
+"codes.model.apple.preparing.noFallback" = "The built-in model is getting ready.";
+"codes.model.apple.removeGemma" = "This frees %@. Codes will use Apple Intelligence. If it becomes unavailable, you will need to download Gemma again.";
 "codes.model.apple.remove" = "Remove Gemma";
 "codes.model.apple.download" = "Download Gemma…";
 

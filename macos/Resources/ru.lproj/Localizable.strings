@@ -751,7 +751,7 @@
 "codes.access.tooOld" = "Обновите Continoid на устройстве, чтобы получать коды";
 "codes.access.waiting" = "Ждём ответа устройства";
 "codes.autoCopy" = "Копировать автоматически";
-"codes.autoCopy.detail" = "Только пока вы пользуетесь этим Mac. Буфер обмена может прочитать любое приложение, поэтому по умолчанию выключено.";
+"codes.autoCopy.detail" = "Только пока этот Mac разблокирован и недавно использовался. Другие приложения могут читать буфер обмена. Скрытые и временные метки просят поддерживающие их менеджеры буфера пропустить скопированный код. Он удаляется через 60 секунд, если буфер не изменился. По умолчанию выключено.";
 "codes.card.detail" = "От %1$@ (%2$@)";
 "codes.card.title" = "Код %@";
 "codes.copied" = "Скопировано. Очистится через %d с.";
@@ -805,6 +805,7 @@
 "codes.model.error.serverUnknown" = "Не удалось связаться с сервером загрузки. Попробуйте позже.";
 "codes.model.error.disk" = "Continoid не смог сохранить файл на этом Mac. Проверьте диск и попробуйте снова.";
 "codes.model.test.failed" = "Локальная модель не смогла прочитать пример.";
+"codes.model.test.timeout" = "Модель не ответила за 2 секунды. Если распознавание займёт столько времени, сообщение будет показано без кнопки копирования кода.";
 "codes.model.test.seconds" = "%@ с";
 "codes.model.test.none" = "В примере код не найден (%@).";
 "codes.model.test.found" = "В примере сообщения найден код %1$@ за %2$@.";
@@ -813,7 +814,7 @@
 "codes.model.remove.title" = "Удалить модель для кодов?";
 "codes.model.remove" = "Удалить";
 "codes.model.remove.body" = "Освободится %@. «Коды из сообщений» выключатся, пока вы снова не загрузите модель.";
-"codes.privacy.local" = "На этом Mac коды распознаёт Apple Intelligence или Gemma. Continoid не сохраняет и не записывает коды в журнал, а скопированный код удаляет из буфера обмена через 60 секунд.";
+"codes.privacy.local" = "Коды распознаются локально с помощью Apple Intelligence или Gemma. Распознанные коды скрываются из истории уведомлений и не записываются в журнал. Нераспознанные коды могут остаться в сохранённых превью сообщений. Скопированный код удаляется через 60 секунд, если буфер обмена не изменился.";
 "codes.engine" = "Где читать коды";
 "codes.model.pause" = "Пауза";
 "codes.model.resume" = "Продолжить";
@@ -2173,7 +2174,10 @@
 "codes.model.apple.ready" = "Apple Intelligence готова";
 "codes.model.apple.detail" = "Используется встроенная модель на этом Mac.";
 "codes.model.apple.fallback" = "Используется встроенная модель. Gemma установлена как запасная.";
-"codes.model.apple.removeGemma" = "Освободится %@. Коды на этом Mac продолжит читать Apple Intelligence.";
+"codes.model.apple.preparing" = "Apple Intelligence готовится";
+"codes.model.apple.preparing.detail" = "Встроенная модель готовится. Пока можно использовать Gemma.";
+"codes.model.apple.preparing.noFallback" = "Встроенная модель готовится.";
+"codes.model.apple.removeGemma" = "Освободится %@. Коды будет читать Apple Intelligence. Если она станет недоступна, Gemma потребуется загрузить снова.";
 "codes.model.apple.remove" = "Удалить Gemma";
 "codes.model.apple.download" = "Скачать Gemma…";
 

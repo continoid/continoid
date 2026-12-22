@@ -212,8 +212,10 @@ final class CodeClipboardTests: XCTestCase {
         var changeCount = 10
         var written: [String] = []
         var cleared = 0
+        var writeFails = false
 
-        func writeCode(_ code: String) -> Int {
+        func writeCode(_ code: String) -> Int? {
+            guard !writeFails else { return nil }
             changeCount += 1
             written.append(code)
             return changeCount
@@ -263,10 +265,21 @@ final class CodeClipboardTests: XCTestCase {
         XCTAssertEqual(board.cleared, 1)
     }
 
+    func testFailedCopyDoesNotScheduleClipboardClearing() {
+        let board = FakePasteboard()
+        board.writeFails = true
+        let clip = clipboard(board)
+        XCTAssertFalse(clip.copy("482913"))
+        XCTAssertNil(clip.pendingChangeCount)
+        XCTAssertTrue(scheduled.isEmpty)
+        XCTAssertEqual(board.cleared, 0)
+    }
+
     func testRealPasteboardWriteIsConcealedTransientAndLocal() {
         let board = NSPasteboard(name: NSPasteboard.Name("continoid.tests.\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
         let count = board.writeCode("482913")
+        XCTAssertNotNil(count)
         XCTAssertEqual(count, board.changeCount)
         let types = Set((board.types ?? []).map(\.rawValue))
         XCTAssertTrue(types.contains("org.nspasteboard.ConcealedType"))

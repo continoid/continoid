@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Network
+import os
 
 /*
  * Download, check and keep the on-device code model. One file, about 253 MB, from the manifest's
@@ -42,6 +43,7 @@ struct CodeModelTestResult: Equatable {
     /// The model had to load first, so the time includes loading.
     let loaded: Bool
     let failed: Bool
+    var timedOut = false
 }
 
 /// Where the model lives: `~/Library/Application Support/com.continoid.app/Models/`.
@@ -172,7 +174,7 @@ enum CodeModelTransferFailure: Error, Equatable {
 
 /// One HTTP attempt: asks for the bytes after `offset`, writes them to the partial file and returns
 /// the partial file's size when the body ends. `progress` gets the running total.
-func transferCodeModel(manifest: CodeModelManifest, offset: Int64, partial: URL, transport: CodeModelTransport,
+func transferCodeModel(manifest: CodeModelManifest, offset: Int64, partial: URL, transport: CodeModelTransport, lock: NSLock,
                        progress: @Sendable (Int64) -> Void) async throws -> Int64 {
     guard let url = URL(string: manifest.url) else { throw CodeModelTransferFailure.server(0) }
     var handle: FileHandle?
@@ -187,11 +189,15 @@ func transferCodeModel(manifest: CodeModelManifest, offset: Int64, partial: URL,
     }
     do {
         for try await event in transport.get(url, range: RangeResume.header(offset: offset)) {
+            try Task.checkCancellation()
             switch event {
             case let .response(status, contentRange):
                 switch RangeResume.decide(status: status, contentRange: contentRange, offset: offset, expectedSize: manifest.size) {
                 case let .write(from):
-                    handle = try openPartial(partial, keeping: from)
+                    try lock.withLock {
+                        try Task.checkCancellation()
+                        handle = try openPartial(partial, keeping: from)
+                    }
                     written = from
                     progress(written)
                 case .complete:
@@ -205,7 +211,10 @@ func transferCodeModel(manifest: CodeModelManifest, offset: Int64, partial: URL,
                 guard let handle else { throw CodeModelTransferFailure.server(0) }
                 written += Int64(data.count)
                 guard written <= manifest.size else { throw CodeModelTransferFailure.tooLarge }
-                do { try handle.write(contentsOf: data) } catch { throw CodeModelTransferFailure.disk }
+                try lock.withLock {
+                    try Task.checkCancellation()
+                    do { try handle.write(contentsOf: data) } catch { throw CodeModelTransferFailure.disk }
+                }
                 report()
             }
         }
@@ -292,6 +301,8 @@ final class CodeModelStore: ObservableObject {
     static let spaceMargin: Int64 = 100_000_000
     /// How often the manifest is fetched for updates, at most.
     static let manifestInterval: TimeInterval = 6 * 60 * 60
+    /// Background safety check between immediate refreshes at normal entry points.
+    nonisolated static let defaultAvailabilityWatchInterval: UInt64 = 300_000_000_000
 
     /// The newest manifest known (bundled or fetched); nil when this build has none.
     @Published private(set) var manifest: CodeModelManifest?
@@ -300,25 +311,33 @@ final class CodeModelStore: ObservableObject {
     @Published private(set) var availableSpace: Int64?
     @Published private(set) var testResult: CodeModelTestResult?
     @Published private(set) var testing = false
-    @Published private(set) var appleIntelligenceAvailable = false
+    @Published private(set) var systemAvailability: AppleIntelligenceAvailability = .unavailable
+    var appleIntelligenceAvailable: Bool { systemAvailability == .available }
     /// The panel's "ready" card after a download, until dismissed.
     @Published private(set) var justFinished = false
 
     let engine: LocalCodeEngine
     private let files: CodeModelFiles
     private let useAppleIntelligence: Bool
+    private let appleAvailability: () -> AppleIntelligenceAvailability
     private let transport: CodeModelTransport
     private let manifestURL: URL?
     private let assetURLPrefix: String
     private let spaceQuery: @Sendable (URL) -> Int64?
     private let path = CodeModelPathBox()
     private var task: Task<Void, Never>?
+    private var attempt = UUID()
+    private let transferLock = NSLock()
+    private let checksum: @Sendable (URL) async -> String?
     private var checksumFailures = 0
     private var restarts = 0
     private var rate = TransferRate()
     private var lastPublish: TimeInterval = 0
     private var lastManifestFetch: Date?
     private var monitor: NWPathMonitor?
+    private var availabilityWatcher: Task<Void, Never>?
+    private var readingEnabled = false
+    private let availabilityWatchInterval: UInt64
     private let clock: () -> TimeInterval
     /// Manifests this store may use besides the bundled one (CodeModelManifest.pinned in the app).
     private let pinned: [CodeModelManifest]
@@ -334,9 +353,17 @@ final class CodeModelStore: ObservableObject {
          clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          makeRunner: @escaping () -> LocalModelRunner = { LlamaRunner() },
          pinned: [CodeModelManifest] = CodeModelManifest.pinned,
-         useAppleIntelligence: Bool = false) {
+         useAppleIntelligence: Bool = false,
+         appleAvailability: @escaping () -> AppleIntelligenceAvailability = { AppleCodeSource.availability },
+         availabilityWatchInterval: UInt64 = CodeModelStore.defaultAvailabilityWatchInterval,
+         checksum: @escaping @Sendable (URL) async -> String? = { url in
+             await Task.detached(priority: .utility) { try? sha256Hex(of: url) }.value
+         }) {
         self.files = files
         self.useAppleIntelligence = useAppleIntelligence
+        self.appleAvailability = appleAvailability
+        self.availabilityWatchInterval = availabilityWatchInterval
+        self.checksum = checksum
         self.pinned = pinned
         self.transport = transport
         self.manifestURL = manifestURL
@@ -350,6 +377,7 @@ final class CodeModelStore: ObservableObject {
         manifest = initial
         refreshSystemAvailability()
         restore()
+        if useAppleIntelligence { startAvailabilityWatch() }
     }
 
     /// The app's settings: the manifest shipped in the bundle and the edition's URLs from Info.plist.
@@ -373,16 +401,49 @@ final class CodeModelStore: ObservableObject {
     }
 
     var isAvailable: Bool { isReady || (localCodeModelSupported() && manifest != nil) }
-    var isReady: Bool { systemModelReady || installed != nil }
-    private var systemModelReady: Bool { useAppleIntelligence && AppleCodeSource.isAvailable }
+    var isReady: Bool { appleIntelligenceAvailable || installed != nil }
     var localSource: LocalCodeSource {
         LocalCodeSource(engine: engine, preferred: useAppleIntelligence ? AppleCodeSource() : nil)
     }
 
+    /// Keep the actual readiness current. Gemma remains installed and usable if the system model stops responding.
     func refreshSystemAvailability() {
-        let available = systemModelReady
-        if available != appleIntelligenceAvailable { appleIntelligenceAvailable = available }
+        let availability = useAppleIntelligence ? appleAvailability() : .unavailable
+        guard availability != systemAvailability else { return }
+        systemAvailability = availability
+        testResult = nil
+        if availability == .available, readingEnabled { AppleCodeSource.prewarm() }
+        if availability != .available { AppleCodeSource.discardPrewarm() }
     }
+
+    /// Warm the system model only for Macs where the user has enabled code reading.
+    func setReadingEnabled(_ enabled: Bool) {
+        guard readingEnabled != enabled else { return }
+        readingEnabled = enabled
+        if enabled {
+            refreshSystemAvailability()
+            if appleIntelligenceAvailable { AppleCodeSource.prewarm() }
+        } else if useAppleIntelligence {
+            AppleCodeSource.discardPrewarm()
+        }
+    }
+
+    /// Watches even when the menu bar and Settings are closed.
+    private func startAvailabilityWatch() {
+        let interval = availabilityWatchInterval
+        availabilityWatcher = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: interval)
+                guard !Task.isCancelled, let self else { return }
+                self.refreshSystemAvailability()
+            }
+        }
+    }
+
+    deinit {
+        availabilityWatcher?.cancel()
+    }
+
     var modelPath: String? { path.get() }
 
     /// A newer model than the one on this Mac.
@@ -414,7 +475,7 @@ final class CodeModelStore: ObservableObject {
             manifest = CodeModelManifest.newest(manifest, record.manifest)
             let received = files.size(of: files.partial(record.manifest)) ?? 0
             download = CodeModelDownload(manifest: record.manifest, received: min(received, record.manifest.size), state: .paused)
-            // Interrupted (quit, restart) rather than paused by the user: carry on.
+            // A user-approved download is kept even when Apple Intelligence becomes available.
             if !record.userPaused { resume() }
         }
     }
@@ -484,20 +545,23 @@ final class CodeModelStore: ObservableObject {
         }
         let manifest = current.manifest
         let transport = transport
+        let transferLock = transferLock
+        let attempt = UUID()
+        self.attempt = attempt
         let owner = WeakCodeModelStore(self)
         // Inherits the main actor; the transfer itself runs off it.
         task = Task {
             do {
-                let size = try await transferCodeModel(manifest: manifest, offset: offset, partial: partial, transport: transport) { received in
-                    Task { @MainActor in owner.store?.progressed(received, manifest: manifest) }
+                let size = try await transferCodeModel(manifest: manifest, offset: offset, partial: partial, transport: transport, lock: transferLock) { received in
+                    Task { @MainActor in owner.store?.progressed(received, manifest: manifest, attempt: attempt) }
                 }
-                owner.store?.transferEnded(manifest: manifest, size: size)
+                owner.store?.transferEnded(manifest: manifest, size: size, attempt: attempt)
             } catch is CancellationError {
                 return
             } catch let failure as CodeModelTransferFailure {
-                owner.store?.transferFailed(failure, manifest: manifest)
+                owner.store?.transferFailed(failure, manifest: manifest, attempt: attempt)
             } catch {
-                owner.store?.transferFailed(.disk, manifest: manifest)
+                owner.store?.transferFailed(.disk, manifest: manifest, attempt: attempt)
             }
         }
         startMonitor()
@@ -520,8 +584,8 @@ final class CodeModelStore: ObservableObject {
         resume()
     }
 
-    private func progressed(_ received: Int64, manifest: CodeModelManifest) {
-        guard var current = download, current.manifest == manifest, current.state == .running else { return }
+    private func progressed(_ received: Int64, manifest: CodeModelManifest, attempt: UUID) {
+        guard self.attempt == attempt, var current = download, current.manifest == manifest, current.state == .running else { return }
         let now = clock()
         rate.add(time: now, bytes: received)
         // At most five updates a second: enough for a smooth bar, cheap for SwiftUI.
@@ -533,9 +597,9 @@ final class CodeModelStore: ObservableObject {
         download = current
     }
 
-    private func transferEnded(manifest: CodeModelManifest, size: Int64) {
+    private func transferEnded(manifest: CodeModelManifest, size: Int64, attempt: UUID) {
+        guard self.attempt == attempt, var current = download, current.manifest == manifest, current.state == .running else { return }
         task = nil
-        guard var current = download, current.manifest == manifest else { return }
         guard size == manifest.size else {
             // The body ended early (the connection closed): keep what arrived, as for a lost network.
             current.received = size
@@ -548,9 +612,9 @@ final class CodeModelStore: ObservableObject {
         verify(manifest)
     }
 
-    private func transferFailed(_ failure: CodeModelTransferFailure, manifest: CodeModelManifest) {
+    private func transferFailed(_ failure: CodeModelTransferFailure, manifest: CodeModelManifest, attempt: UUID) {
+        guard self.attempt == attempt, var current = download, current.manifest == manifest, current.state == .running else { return }
         task = nil
-        guard var current = download, current.manifest == manifest else { return }
         switch failure {
         case .restart, .tooLarge:
             try? FileManager.default.removeItem(at: files.partial(manifest))
@@ -591,17 +655,21 @@ final class CodeModelStore: ObservableObject {
         download = current
         let partial = files.partial(manifest)
         let owner = WeakCodeModelStore(self)
+        let checksum = checksum
+        let attempt = UUID()
+        self.attempt = attempt
         task = Task {
-            let digest = await Task.detached(priority: .utility) { try? sha256Hex(of: partial) }.value
-            owner.store?.verified(manifest, digest: digest)
+            let digest = await checksum(partial)
+            guard !Task.isCancelled else { return }
+            owner.store?.verified(manifest, digest: digest, attempt: attempt)
         }
     }
 
-    private func verified(_ manifest: CodeModelManifest, digest: String?) {
+    private func verified(_ manifest: CodeModelManifest, digest: String?, attempt: UUID) {
+        guard self.attempt == attempt, var current = download, current.manifest == manifest, current.state == .verifying else { return }
         task = nil
-        guard var current = download, current.manifest == manifest else { return }
         let partial = files.partial(manifest)
-        guard digest == manifest.sha256 else {
+        guard digest == manifest.sha256, files.size(of: partial) == manifest.size else {
             try? FileManager.default.removeItem(at: partial)
             checksumFailures += 1
             current.received = 0
@@ -679,28 +747,39 @@ final class CodeModelStore: ObservableObject {
 
     /// Reads the sample message with the real model and times it.
     func runTest() {
+        refreshSystemAvailability()
         guard isReady, !testing else { return }
         testing = true
-        let engine = engine
-        let reader = CodeReader(source: localSource)
-        let usesAppleIntelligence = systemModelReady
+        testResult = nil
+        let loaded = OSAllocatedUnfairLock(initialState: false)
+        var source = localSource
+        source.onLocalAnswer = { timed in loaded.withLock { $0 = timed.loaded } }
+        let reader = CodeReader(source: source)
+        let availability = systemAvailability
+        let model = installed
         let owner = WeakCodeModelStore(self)
         Task {
-            let result: CodeModelTestResult
-            if usesAppleIntelligence {
-                let started = ProcessInfo.processInfo.systemUptime
-                let outcome = await reader.read(text: CodeModelSample.text, sender: CodeModelSample.sender)
-                let code: String? = if case let .code(value) = outcome { value } else { nil }
-                let failed: Bool = if case .fallback = outcome { true } else { false }
-                result = CodeModelTestResult(code: code, seconds: ProcessInfo.processInfo.systemUptime - started, loaded: false, failed: failed)
-            } else {
-                let timed = await engine.timedAnswer(text: CodeModelSample.text, sender: CodeModelSample.sender)
-                let code: String? = if case let .candidate(value) = timed.answer { CodeGuard.accept(value, in: CodeModelSample.text) } else { nil }
-                let failed: Bool = if case .failed = timed.answer { true } else { false }
-                result = CodeModelTestResult(code: code, seconds: timed.seconds, loaded: timed.loaded, failed: failed)
+            let started = ProcessInfo.processInfo.systemUptime
+            let outcome = await reader.read(text: CodeModelSample.text, sender: CodeModelSample.sender)
+            let code: String?
+            let failed: Bool
+            switch outcome {
+            case let .code(value):
+                code = value == CodeModelSample.expectedCode ? value : nil
+                failed = code == nil
+            case .noCode:
+                code = nil
+                failed = false
+            case .fallback:
+                code = nil
+                failed = true
             }
-            owner.store?.testResult = result
-            owner.store?.testing = false
+            guard let store = owner.store else { return }
+            store.testing = false
+            // Availability or the installed model may have changed while the sample was being read.
+            guard store.systemAvailability == availability, store.installed == model else { return }
+            store.testResult = CodeModelTestResult(code: code, seconds: ProcessInfo.processInfo.systemUptime - started,
+                                                   loaded: loaded.withLock { $0 }, failed: failed, timedOut: outcome == .fallback(.timeout))
         }
     }
 
@@ -735,7 +814,10 @@ final class CodeModelStore: ObservableObject {
     // MARK: Helpers
 
     private func cancelTask() {
+        attempt = UUID()
         task?.cancel()
+        // Wait only for an in-progress file write, so the cancelled attempt cannot recreate or alter a partial.
+        transferLock.withLock {}
         task = nil
     }
 

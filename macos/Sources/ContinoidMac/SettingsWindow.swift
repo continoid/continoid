@@ -1929,6 +1929,7 @@ struct LiveSettingsView: View {
             display.unavailableReason = .diagnose(supported: localCodeModelSupported())
         }
         display.appleIntelligenceAvailable = codeModel.appleIntelligenceAvailable
+        display.appleIntelligencePreparing = codeModel.systemAvailability == .preparing
         display.manifest = codeModel.manifest
         display.installed = codeModel.installed
         display.download = codeModel.download
@@ -1969,6 +1970,7 @@ struct LiveSettingsView: View {
         }
         .onChange(of: group) { shown in
             if shown == .devices { Task { await pairing.refreshTailnet() } }
+            if shown == .phone { codeModel.refreshSystemAvailability() }
             if shown == .control || shown == .phone { loadShortcuts() }
             if !inSetup { handoff.watch(shown == .sharing) }
         }
@@ -2271,6 +2273,7 @@ struct LiveSettingsView: View {
         actions.cancelCodeModel = { codeModel.cancel() }
         actions.retryCodeModel = { codeModel.retry() }
         actions.removeCodeModel = {
+            codeModel.refreshSystemAvailability()
             codeModel.remove()
             if !codeModel.isReady { settings.setCodesEnabled(false) }
         }

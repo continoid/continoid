@@ -328,8 +328,8 @@ private final class CodeAnswerRace: @unchecked Sendable {
         let running = tasks
         tasks = []
         lock.unlock()
-        waiting?.resume(returning: value)
         running.forEach { $0.cancel() }
+        waiting?.resume(returning: value)
     }
 }
 

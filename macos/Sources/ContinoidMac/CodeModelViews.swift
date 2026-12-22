@@ -27,6 +27,7 @@ struct CodeModelDisplay: Equatable {
     var available = true
     var unavailableReason: CodeModelUnavailableReason?
     var appleIntelligenceAvailable = false
+    var appleIntelligencePreparing = false
     var manifest: CodeModelManifest?
     var installed: InstalledCodeModel?
     var download: CodeModelDownload?
@@ -40,6 +41,8 @@ struct CodeModelDisplay: Equatable {
 
     var ready: Bool { appleIntelligenceAvailable || installed != nil }
     var size: Int64 { download?.manifest.size ?? manifest?.size ?? installed?.size ?? 0 }
+    /// An optional local fallback can be downloaded even when Apple Intelligence is ready.
+    var offersGemmaDownload: Bool { manifest != nil && installed == nil && available }
 }
 
 extension CodeModelDownload {
@@ -102,11 +105,15 @@ enum CodeModelText {
         }
         if model.appleIntelligenceAvailable { return L10n.text("codes.model.apple.ready", fallback: "Apple Intelligence ready") }
         if model.installed != nil { return L10n.text("codes.model.ready", fallback: "Code model ready") }
+        if model.appleIntelligencePreparing { return L10n.text("codes.model.apple.preparing", fallback: "Apple Intelligence preparing") }
         return L10n.text("codes.model.title", fallback: "Code model")
     }
 
     /// The line under the title.
     static func detail(_ model: CodeModelDisplay) -> String {
+        if model.appleIntelligencePreparing, !model.available {
+            return L10n.text("codes.model.apple.preparing.noFallback", fallback: "The built-in model is getting ready.")
+        }
         if !model.available { return (model.unavailableReason ?? .modelNotBundled).detail }
         if let download = model.download {
             switch download.state {
@@ -137,6 +144,9 @@ enum CodeModelText {
             }
             return line
         }
+        if model.appleIntelligencePreparing {
+            return L10n.text("codes.model.apple.preparing.detail", fallback: "The built-in model is getting ready. You can use Gemma in the meantime.")
+        }
         return String(format: L10n.text("codes.model.notDownloaded", fallback: "%@, one time. Not downloaded yet."), megabytes(model.size))
     }
 
@@ -159,6 +169,9 @@ enum CodeModelText {
     }
 
     static func test(_ result: CodeModelTestResult) -> String {
+        if result.timedOut {
+            return L10n.text("codes.model.test.timeout", fallback: "The model did not respond within 2 seconds. Messages will show without a Copy code button if it takes this long.")
+        }
         if result.failed { return L10n.text("codes.model.test.failed", fallback: "The local model could not read the sample.") }
         let time = String(format: L10n.text("codes.model.test.seconds", fallback: "%@ s"), String(format: "%.2f", result.seconds))
         guard let code = result.code else {
@@ -222,7 +235,7 @@ struct CodesCard: View {
                          download: { showsDownload = true }, update: update, remove: { confirmRemove = true })
                 .settingsSearchAnchor(L10n.text("codes.engine", fallback: "Read codes"))
             SettingsToggle(title: L10n.text("codes.autoCopy", fallback: "Copy automatically"),
-                           info: L10n.text("codes.autoCopy.detail", fallback: "Only while you are using this Mac. Any app can read the clipboard, so this is off by default."),
+                           info: L10n.text("codes.autoCopy.detail", fallback: "Only while this Mac is unlocked and recently active. Other apps may read the clipboard. Concealed and transient markers ask cooperating clipboard managers to skip a copied code. It clears after 60 seconds if unchanged. Off by default."),
                            isOn: model.codesAutoCopy, set: actions.setCodesAutoCopy)
                 .disabled(!model.codesEnabled)
         } more: {
@@ -267,7 +280,7 @@ struct CodesCard: View {
             Button(L10n.text("codes.model.remove", fallback: "Remove"), role: .destructive) { actions.removeCodeModel() }
         } message: {
             let detail = display.appleIntelligenceAvailable
-                ? L10n.text("codes.model.apple.removeGemma", fallback: "This frees %@. Codes will still be read on this Mac using Apple Intelligence.")
+                ? L10n.text("codes.model.apple.removeGemma", fallback: "This frees %@. Codes will use Apple Intelligence. If it becomes unavailable, you will need to download Gemma again.")
                 : L10n.text("codes.model.remove.body", fallback: "This frees %@. Codes from messages turns off until you download the model again.")
             Text(String(format: detail, CodeModelText.megabytes(display.installed?.size ?? display.size)))
         }
@@ -276,7 +289,7 @@ struct CodesCard: View {
     private var toggleAvailable: Bool { display.available }
 
     private var footnote: String {
-        L10n.text("codes.privacy.local", fallback: "On this Mac, codes are read locally using Apple Intelligence or Gemma. Continoid never saves or logs codes and clears a copied code from the clipboard after 60 seconds.")
+        L10n.text("codes.privacy.local", fallback: "Codes are read locally using Apple Intelligence or Gemma. Detected codes are hidden from notification history and never logged. Undetected codes may appear in saved message previews. A copied code clears after 60 seconds if the clipboard has not changed.")
     }
 
     private func setEnabled(_ on: Bool) {
@@ -384,7 +397,7 @@ struct CodeModelRow: View {
                 let label = model.appleIntelligenceAvailable ? L10n.text("codes.model.apple.remove", fallback: "Remove Gemma") : L10n.text("codes.model.remove", fallback: "Remove")
                 Button(label, action: remove)
                     .buttonStyle(PillButtonStyle(kind: .danger, height: 28))
-            } else if model.manifest != nil {
+            } else if model.offersGemmaDownload {
                 Button(L10n.text("codes.model.apple.download", fallback: "Download Gemma…"), action: download)
                     .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
             }

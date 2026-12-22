@@ -112,6 +112,30 @@ final class MirroredNotificationsTests: XCTestCase {
         XCTAssertTrue(controller.visiblePanels.isEmpty)
     }
 
+    func testCopyFailureKeepsTheBannerAndSuccessClosesIt() throws {
+        _ = NSApplication.shared
+        let savedUnavailable = ContinoidWindows.screenUnavailable
+        ContinoidWindows.screenUnavailable = { false }
+        let controller = NotificationBannerWindowController()
+        defer {
+            controller.hideAll()
+            ContinoidWindows.screenUnavailable = savedUnavailable
+        }
+        let banner = item(codeReference: "current")
+        XCTAssertTrue(controller.show(banner, alert: true))
+        let panel = try XCTUnwrap(controller.visiblePanels.first)
+        var attempted: [String] = []
+        controller.onCopyCode = { reference in attempted.append(reference); return false }
+        controller.copyCode("replaced", from: banner.id)
+        XCTAssertTrue(attempted.isEmpty)
+        controller.copyCode("current", from: banner.id)
+        XCTAssertEqual(attempted, ["current"])
+        XCTAssertEqual(controller.visiblePanels, [panel])
+        controller.onCopyCode = { _ in true }
+        controller.copyCode("current", from: banner.id)
+        XCTAssertTrue(controller.visiblePanels.isEmpty)
+    }
+
     func testNewMessageInAnExistingConversationMovesItsBannerToTheTop() throws {
         _ = NSApplication.shared
         let savedUnavailable = ContinoidWindows.screenUnavailable
@@ -153,11 +177,11 @@ final class MirroredNotificationsTests: XCTestCase {
     }
 
     private func item(id: String = "banner", body: String = "On my way", eventID: String? = nil,
-                      actions: [NotificationBannerAction] = []) -> NotificationBannerItem {
+                      codeReference: String? = nil, actions: [NotificationBannerAction] = []) -> NotificationBannerItem {
         NotificationBannerItem(id: id, deviceID: "phone", notificationID: "notification",
                                packageName: "com.google.android.apps.messaging", applicationName: "Messages",
                                title: "Messages", subtitle: "Alice", body: body, applicationIconData: nil,
-                               isEmail: false, codeReference: nil, smsThreadID: 7, opensConversation: true,
+                               isEmail: false, codeReference: codeReference, smsThreadID: 7, opensConversation: true,
                                actions: actions, eventID: eventID)
     }
 

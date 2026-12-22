@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /*
  * Codes from messages, "On this Mac": the on-device code model. A fine-tuned Gemma 3 270M (GGUF,
@@ -271,7 +272,7 @@ final class LocalCodeEngine: @unchecked Sendable {
     }
 
     /// One answer, with how long it took and whether the model had to load first.
-    struct Timed: Equatable {
+    struct Timed: Equatable, Sendable {
         let answer: CodeModelAnswer
         let seconds: TimeInterval
         let loaded: Bool
@@ -282,10 +283,24 @@ final class LocalCodeEngine: @unchecked Sendable {
     }
 
     func timedAnswer(text: String, sender: String?) async -> Timed {
-        await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: self.answerNow(text: text, sender: sender)) }
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                queue.async {
+                    // The notification may have timed out while this request was waiting behind another one.
+                    guard !cancelled.withLock({ $0 }) else {
+                        continuation.resume(returning: Timed(answer: .failed(.timeout), seconds: 0, loaded: false))
+                        return
+                    }
+                    continuation.resume(returning: self.answerNow(text: text, sender: sender))
+                }
+            }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
         }
     }
+
+    var hasModel: Bool { modelPath() != nil }
 
     /// Unloads now, e.g. after Remove model. The next message loads it again if a file is there.
     func unload() {
@@ -346,15 +361,20 @@ final class LocalCodeEngine: @unchecked Sendable {
 struct LocalCodeSource: CodeAnswerSource {
     let engine: LocalCodeEngine
     var preferred: (any CodeAnswerSource)? = nil
+    var onLocalAnswer: (@Sendable (LocalCodeEngine.Timed) -> Void)? = nil
 
     func answer(text: String, sender: String?) async -> CodeModelAnswer {
         if let preferred {
             let answer = await preferred.answer(text: text, sender: sender)
             // A successful read, including an explicit decision to show no code, is final.
-            guard answer == .failed(.unavailable) else { return answer }
+            guard answer == .failed(.unavailable) || answer == .failed(.modelMissing) || answer == .failed(.timeout) else { return answer }
+            // Preserve the actual system failure when there is no installed fallback.
+            guard engine.hasModel else { return answer }
         }
         guard !Task.isCancelled else { return .failed(.timeout) }
-        return await engine.answer(text: text, sender: sender)
+        let timed = await engine.timedAnswer(text: text, sender: sender)
+        onLocalAnswer?(timed)
+        return timed.answer
     }
 }
 
@@ -366,6 +386,7 @@ func localCodeModelSupported(_ version: OperatingSystemVersion = ProcessInfo.pro
 /// A synthetic message for Settings' Test button.
 enum CodeModelSample {
     static let sender = "HDFCBK"
+    static let expectedCode = "482913"
     static let text = "OTP is 482913 for txn of INR 2,499.00 at AMAZON PAY on HDFC Bank card ending 4417. Valid till 14:32. Do not share OTP for security reasons."
 
     /// Synthetic messages of different lengths, read once right after a download. The first run of

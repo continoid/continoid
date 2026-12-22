@@ -231,7 +231,7 @@ enum SettingsSearchRegistry {
             row("notifications.codesEngine", .codes, section: codesCard, L10n.text("codes.engine", fallback: "Read codes"), nil,
                 codes + ["on this mac", "model", "download", "gemma", "модель"]),
             row("notifications.codesAutoCopy", .codes, section: codesCard, L10n.text("codes.autoCopy", fallback: "Copy automatically"),
-                L10n.text("codes.autoCopy.detail", fallback: "Only while you are using this Mac. Any app can read the clipboard, so this is off by default."), codes + clipboard),
+                L10n.text("codes.autoCopy.detail", fallback: "Only while this Mac is unlocked and recently active. Other apps may read the clipboard. Concealed and transient markers ask cooperating clipboard managers to skip a copied code. It clears after 60 seconds if unchanged. Off by default."), codes + clipboard),
             row("notifications.codesFloat", .codes, more: true, section: codesCard, L10n.text("codes.float.title", fallback: "Keep the copy button on screen for"),
                 L10n.text("codes.float.detail", fallback: "A small card at the top right with the code and a Copy button."), codes),
             row("notifications.localCodes", .codes, more: true, section: LocalAgentCodesText.title, LocalAgentCodesText.toggle, nil,

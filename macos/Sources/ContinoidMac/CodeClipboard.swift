@@ -5,8 +5,8 @@ import Foundation
 protocol CodePasteboard: AnyObject {
     var changeCount: Int { get }
     /// Replaces the contents with [code], marked concealed and transient, kept off Universal
-    /// Clipboard. Returns the change count after the write.
-    @discardableResult func writeCode(_ code: String) -> Int
+    /// Clipboard. Returns the change count only after a successful write.
+    @discardableResult func writeCode(_ code: String) -> Int?
     func clearCode()
 }
 
@@ -16,15 +16,15 @@ let codeTransientPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.
 
 extension NSPasteboard: CodePasteboard {
 
-    @discardableResult func writeCode(_ code: String) -> Int {
+    @discardableResult func writeCode(_ code: String) -> Int? {
         // currentHostOnly keeps the code off Universal Clipboard; the nspasteboard.org markers tell
         // clipboard managers (and Continoid's own Automatic clipboard) to skip it.
-        prepareForNewContents(with: .currentHostOnly)
         let item = NSPasteboardItem()
-        item.setString(code, forType: .string)
-        item.setData(Data(), forType: codeConcealedPasteboardType)
-        item.setData(Data(), forType: codeTransientPasteboardType)
-        writeObjects([item])
+        guard item.setString(code, forType: .string),
+              item.setData(Data(), forType: codeConcealedPasteboardType),
+              item.setData(Data(), forType: codeTransientPasteboardType) else { return nil }
+        prepareForNewContents(with: .currentHostOnly)
+        guard writeObjects([item]) else { return nil }
         return changeCount
     }
 
@@ -53,10 +53,11 @@ final class CodeClipboard {
         self.schedule = schedule
     }
 
-    func copy(_ code: String) {
-        let written = pasteboard.writeCode(code)
+    @discardableResult func copy(_ code: String) -> Bool {
+        guard let written = pasteboard.writeCode(code) else { return false }
         pendingChangeCount = written
         schedule(Self.clearAfter) { [weak self] in self?.clearIfUnchanged(written) }
+        return true
     }
 
     /// Clears only if the clipboard still holds the code this write put there.

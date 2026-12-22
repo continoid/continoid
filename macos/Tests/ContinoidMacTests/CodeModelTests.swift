@@ -149,13 +149,15 @@ final class CodeModelTests: XCTestCase {
             (.noCode, .noCode),
             (.failed(.modelRefused), .fallback(.modelRefused)),
             (.failed(.unavailable), .code("482913")),
+            (.failed(.modelMissing), .code("482913")),
+            (.failed(.timeout), .code("482913")),
         ]
         for (answer, expected) in cases {
             let source = LocalCodeSource(engine: engine, preferred: FixedCodeSource(result: answer))
             let outcome = await CodeReader(source: source).read(text: text, sender: nil)
             XCTAssertEqual(outcome, expected)
         }
-        XCTAssertEqual(runner.prompts.count, 1, "Only an unavailable system model should invoke Gemma")
+        XCTAssertEqual(runner.prompts.count, 3, "Only system failures that can be recovered should invoke Gemma")
     }
 
     func testSettingsShowsAppleIntelligenceReadyWithoutADownload() {
@@ -163,6 +165,36 @@ final class CodeModelTests: XCTestCase {
         XCTAssertTrue(display.ready)
         XCTAssertNil(display.manifest)
         XCTAssertEqual(CodeModelText.title(display), "Apple Intelligence ready")
+    }
+
+    func testGemmaDownloadRemainsOptionalWhenAppleIntelligenceIsReady() {
+        var display = CodeModelDisplay()
+        display.manifest = manifest()
+        XCTAssertTrue(display.offersGemmaDownload)
+        display.appleIntelligenceAvailable = true
+        XCTAssertTrue(display.offersGemmaDownload)
+    }
+
+    func testPreparingSystemModelWithoutGemmaManifestShowsPreparingDetail() {
+        let display = CodeModelDisplay(available: false, appleIntelligencePreparing: true)
+        XCTAssertFalse(display.offersGemmaDownload)
+        XCTAssertFalse(display.ready)
+        XCTAssertEqual(CodeModelText.title(display), "Apple Intelligence preparing")
+        XCTAssertEqual(CodeModelText.detail(display), "The built-in model is getting ready.")
+    }
+
+    func testPreferredModelFailureWithoutGemmaDoesNotClaimTheModelIsMissing() async {
+        let missing = LocalCodeEngine(modelPath: { nil }, makeRunner: { FakeRunner(output: "") })
+        let source = LocalCodeSource(engine: missing, preferred: FixedCodeSource(result: .failed(.unavailable)))
+        let outcome = await CodeReader(source: source).read(text: "OTP 482913", sender: nil)
+        XCTAssertEqual(outcome, .fallback(.unavailable), "no Gemma fallback should report model_missing")
+    }
+
+    func testMissingSystemAndGemmaReportsMissingModel() async {
+        let missing = LocalCodeEngine(modelPath: { nil }, makeRunner: { FakeRunner(output: "") })
+        let source = LocalCodeSource(engine: missing, preferred: FixedCodeSource(result: .failed(.modelMissing)))
+        let outcome = await CodeReader(source: source).read(text: "OTP 482913", sender: nil)
+        XCTAssertEqual(outcome, .fallback(.modelMissing))
     }
 
     func testAppleIntelligenceReadsASyntheticSignInCodeWhenAvailable() async throws {
@@ -247,6 +279,26 @@ final class CodeModelTests: XCTestCase {
         let outcome = await CodeReader(source: LocalCodeSource(engine: engine), budget: 0.2).read(text: "OTP 1234", sender: nil)
         XCTAssertEqual(outcome, .fallback(.timeout))
         XCTAssertLessThan(Date().timeIntervalSince(started), 0.9)
+    }
+
+    func testTimedOutQueuedReadDoesNotUseTheModel() async throws {
+        let runner = FakeRunner(output: #"{"kind":"otp","code":"1234"}"#)
+        let gate = DispatchSemaphore(value: 0)
+        runner.firstCompletionGate = gate
+        let engine = LocalCodeEngine(modelPath: { "/tmp/model.gguf" }, makeRunner: { runner })
+        let first = Task { await engine.answer(text: "First OTP 1234", sender: nil) }
+        let startDeadline = Date().addingTimeInterval(2)
+        while runner.prompts.isEmpty, Date() < startDeadline { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(runner.prompts.count, 1)
+
+        let queued = await CodeReader(source: LocalCodeSource(engine: engine), budget: 0.1).read(text: "Expired OTP 1234", sender: nil)
+        XCTAssertEqual(queued, .fallback(.timeout))
+        gate.signal()
+        _ = await first.value
+        let next = await CodeReader(source: LocalCodeSource(engine: engine)).read(text: "New OTP 1234", sender: nil)
+        XCTAssertEqual(next, .code("1234"))
+        XCTAssertEqual(runner.prompts.count, 2)
+        XCTAssertFalse(runner.prompts.contains { $0.contains("Expired OTP") })
     }
 
     // MARK: Resume rules
@@ -335,10 +387,18 @@ final class CodeModelTests: XCTestCase {
     @MainActor
     private func store(_ transport: FakeModelTransport, manifest: CodeModelManifest, space: Int64? = 10_000_000_000,
                        runner: FakeRunner = FakeRunner(output: #"{"kind":"otp","code":"482913"}"#),
-                       pinned: [CodeModelManifest] = []) -> CodeModelStore {
+                       pinned: [CodeModelManifest] = [],
+                       useAppleIntelligence: Bool = false,
+                       appleAvailability: @escaping () -> AppleIntelligenceAvailability = { .unavailable },
+                       availabilityWatchInterval: UInt64 = CodeModelStore.defaultAvailabilityWatchInterval,
+                       checksum: @escaping @Sendable (URL) async -> String? = { url in
+                           await Task.detached(priority: .utility) { try? sha256Hex(of: url) }.value
+                       }) -> CodeModelStore {
         CodeModelStore(files: CodeModelFiles(directory: directory), transport: transport, bundledManifest: manifest,
                        manifestURL: URL(string: prefix + "models/otp-model.json"), assetURLPrefix: prefix,
-                       spaceQuery: { _ in space }, makeRunner: { runner }, pinned: pinned)
+                       spaceQuery: { _ in space }, makeRunner: { runner }, pinned: pinned,
+                       useAppleIntelligence: useAppleIntelligence, appleAvailability: appleAvailability,
+                       availabilityWatchInterval: availabilityWatchInterval, checksum: checksum)
     }
 
     @MainActor
@@ -406,6 +466,160 @@ final class CodeModelTests: XCTestCase {
         XCTAssertEqual(transport.ranges.count, 2)
         XCTAssertEqual(transport.ranges.last ?? nil, "bytes=\(kept)-")
         XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("continoid-otp-v1.gguf")), data)
+    }
+
+    @MainActor
+    func testAppleIntelligenceAvailabilityWatchKeepsGemmaAsFallback() async throws {
+        let (data, sha) = payload()
+        let model = manifest(size: Int64(data.count), sha256: sha)
+        var availability = AppleIntelligenceAvailability.unavailable
+        let live = store(FakeModelTransport(data: data), manifest: model, useAppleIntelligence: true,
+                         appleAvailability: { availability }, availabilityWatchInterval: 10_000_000)
+        live.start()
+        await waitUntil { live.installed != nil }
+        let installed = try XCTUnwrap(live.installed)
+        let file = directory.appendingPathComponent(model.fileName)
+        XCTAssertFalse(live.appleIntelligenceAvailable)
+        XCTAssertTrue(live.isReady)
+
+        availability = .available
+        await waitUntil { live.appleIntelligenceAvailable }
+        XCTAssertTrue(live.appleIntelligenceAvailable)
+        XCTAssertEqual(live.installed, installed)
+        XCTAssertEqual(live.modelPath, file.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+
+        availability = .preparing
+        await waitUntil { live.systemAvailability == .preparing }
+        XCTAssertFalse(live.appleIntelligenceAvailable)
+        XCTAssertTrue(live.isReady, "Gemma is ready while Apple Intelligence prepares")
+        let fallback = LocalCodeSource(engine: live.engine, preferred: FixedCodeSource(result: .failed(.unavailable)))
+        let outcome = await CodeReader(source: fallback).read(text: "OTP 482913", sender: nil)
+        XCTAssertEqual(outcome, .code("482913"))
+
+        availability = .unavailable
+        await waitUntil { live.systemAvailability == .unavailable }
+        XCTAssertTrue(live.isReady)
+        XCTAssertEqual(live.installed, installed)
+    }
+
+    @MainActor
+    func testLaunchWithAppleIntelligenceReadyKeepsInstalledGemma() async throws {
+        let (data, sha) = payload()
+        let model = manifest(size: Int64(data.count), sha256: sha)
+        let installing = store(FakeModelTransport(data: data), manifest: model)
+        installing.start()
+        await waitUntil { installing.installed != nil }
+        let installed = try XCTUnwrap(installing.installed)
+        let file = directory.appendingPathComponent(model.fileName)
+
+        var availability = AppleIntelligenceAvailability.available
+        let restored = store(FakeModelTransport(data: Data()), manifest: model, useAppleIntelligence: true, appleAvailability: { availability })
+        XCTAssertTrue(restored.appleIntelligenceAvailable)
+        XCTAssertEqual(restored.installed, installed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        restored.remove()
+        XCTAssertTrue(restored.isReady)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        availability = .preparing
+        restored.refreshSystemAvailability()
+        XCTAssertFalse(restored.isReady)
+        XCTAssertTrue(restored.isAvailable, "Gemma is offered when the system model is preparing")
+    }
+
+    @MainActor
+    func testUserApprovedDownloadContinuesWhenAppleIntelligenceBecomesReady() async throws {
+        let (data, sha) = payload(3_000_000)
+        let model = manifest(size: Int64(data.count), sha256: sha)
+        let transport = FakeModelTransport(data: data)
+        transport.chunkDelay = 0.01
+        var availability = AppleIntelligenceAvailability.unavailable
+        let live = store(transport, manifest: model, useAppleIntelligence: true, appleAvailability: { availability })
+        live.start()
+        await waitUntil { (live.download?.received ?? 0) > 0 }
+        availability = .available
+        live.refreshSystemAvailability()
+        XCTAssertNotNil(live.download)
+        await waitUntil { live.installed != nil }
+        XCTAssertNotNil(live.installed)
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent(model.fileName)), data)
+    }
+
+    @MainActor
+    func testCancelledVerificationCannotInstallAnotherAttemptsPartial() async throws {
+        let (data, sha) = payload(3_000_000)
+        let model = manifest(size: Int64(data.count), sha256: sha)
+        let files = CodeModelFiles(directory: directory)
+        try files.prepare()
+        try data.write(to: files.partial(model))
+        try JSONEncoder().encode(CodeModelDownloadRecord(manifest: model, userPaused: true)).write(to: files.downloadRecord)
+        let checksum = SuspendedFirstChecksum()
+        let transport = FakeModelTransport(data: data)
+        transport.chunkDelay = 0.03
+        let live = store(transport, manifest: model, checksum: { await checksum.digest($0) })
+        live.resume()
+        let deadline = Date().addingTimeInterval(5)
+        while !(await checksum.firstReadSuspended), Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        let suspended = await checksum.firstReadSuspended
+        XCTAssertTrue(suspended)
+        guard suspended else { live.cancel(); return }
+        XCTAssertEqual(live.download?.state, .verifying)
+        live.cancel()
+        live.start()
+        await waitUntil { (live.download?.received ?? 0) > 0 }
+        await checksum.releaseFirstRead()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertNil(live.installed, "A stale digest may not install the new partial")
+        XCTAssertEqual(live.download?.state, .running)
+        await waitUntil { live.installed != nil }
+        XCTAssertNotNil(live.installed)
+        XCTAssertEqual(try Data(contentsOf: files.model(model.fileName)), data)
+    }
+
+    @MainActor
+    func testSettingsTestRejectsIncorrectSampleCodeAndReportsColdLoad() async throws {
+        let (data, sha) = payload()
+        let model = manifest(size: Int64(data.count), sha256: sha)
+        let installing = store(FakeModelTransport(data: data), manifest: model)
+        installing.start()
+        await waitUntil { installing.installed != nil }
+        XCTAssertNotNil(installing.installed)
+
+        // The card number appears in the sample, so the normal message guard accepts it.
+        let runner = FakeRunner(output: #"{"kind":"otp","code":"4417"}"#)
+        let restored = store(FakeModelTransport(data: data), manifest: model, runner: runner)
+        restored.runTest()
+        await waitUntil { restored.testResult != nil }
+        XCTAssertEqual(restored.testResult?.failed, true)
+        XCTAssertNil(restored.testResult?.code)
+
+        // A separate, cold engine answers correctly and the test retains its load feedback.
+        let correct = store(FakeModelTransport(data: data), manifest: model)
+        correct.runTest()
+        await waitUntil { correct.testResult != nil }
+        XCTAssertEqual(correct.testResult?.code, CodeModelSample.expectedCode)
+        XCTAssertEqual(correct.testResult?.failed, false)
+        XCTAssertEqual(correct.testResult?.loaded, true)
+    }
+
+    @MainActor
+    func testSettingsTestUsesNotificationDeadline() async throws {
+        let (data, sha) = payload()
+        let model = manifest(size: Int64(data.count), sha256: sha)
+        let installing = store(FakeModelTransport(data: data), manifest: model)
+        installing.start()
+        await waitUntil { installing.installed != nil }
+        XCTAssertNotNil(installing.installed)
+        let runner = FakeRunner(output: #"{"kind":"otp","code":"482913"}"#)
+        runner.delay = 4
+        let restored = store(FakeModelTransport(data: data), manifest: model, runner: runner)
+        restored.runTest()
+        await waitUntil(CodeModelInput.budget + 1) { restored.testResult != nil }
+        let result = try XCTUnwrap(restored.testResult)
+        XCTAssertTrue(result.failed)
+        XCTAssertTrue(result.timedOut)
+        XCTAssertNil(result.code)
+        XCTAssertLessThan(result.seconds, CodeModelInput.budget + 1)
     }
 
     @MainActor
@@ -546,6 +760,7 @@ final class FakeRunner: LocalModelRunner, @unchecked Sendable {
     var output: String
     var loadError: Error?
     var delay: TimeInterval = 0
+    var firstCompletionGate: DispatchSemaphore?
     private let lock = NSLock()
     private(set) var loadedPaths: [String] = []
     private var promptLog: [String] = []
@@ -564,6 +779,10 @@ final class FakeRunner: LocalModelRunner, @unchecked Sendable {
     func complete(user: String, maxTokens: Int) throws -> String {
         precondition(loaded)
         lock.withLock { promptLog.append(user) }
+        if let gate = firstCompletionGate {
+            firstCompletionGate = nil
+            _ = gate.wait(timeout: .now() + 5)
+        }
         if delay > 0 { Thread.sleep(forTimeInterval: delay) }
         return output
     }
@@ -571,6 +790,28 @@ final class FakeRunner: LocalModelRunner, @unchecked Sendable {
     func unload() {
         if loaded { unloads += 1 }
         loaded = false
+    }
+}
+
+private actor SuspendedFirstChecksum {
+    private var first = true
+    private var release: CheckedContinuation<Void, Never>?
+    var firstReadSuspended: Bool { release != nil }
+
+    func digest(_ url: URL) async -> String? {
+        let digest = try? sha256Hex(of: url)
+        if first {
+            first = false
+            await withCheckedContinuation { continuation in
+                release = continuation
+            }
+        }
+        return digest
+    }
+
+    func releaseFirstRead() {
+        release?.resume()
+        release = nil
     }
 }
 

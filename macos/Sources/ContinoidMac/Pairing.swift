@@ -459,7 +459,10 @@ final class PairingCoordinator: ObservableObject {
         isOn: { [unowned self] in self.settings.codesEnabled },
         setOn: { [unowned self] in self.settings.setCodesEnabled($0) },
         // Enabling codes requires a ready local model.
-        canEnable: { [unowned self] in self.codeModel.isReady }
+        canEnable: { [unowned self] in
+            self.codeModel.refreshSystemAvailability()
+            return self.codeModel.isReady
+        }
     )
     private var settingsSyncCancellables: Set<AnyCancellable> = []
     private let syncQuestionWindows = SyncQuestionWindows()
@@ -632,7 +635,7 @@ final class PairingCoordinator: ObservableObject {
     /// The floating Copy code card (Settings > Codes from messages > Keep the copy button on screen for).
     private lazy var codeFloat: CodeFloatWindowController = {
         let controller = CodeFloatWindowController()
-        controller.onCopy = { [weak self] reference in self?.copyCode(reference: reference) }
+        controller.onCopy = { [weak self] reference in _ = self?.copyCode(reference: reference) }
         controller.avoid = { [weak self] in
             guard let overlay = self?.callOverlayWindow, overlay.isShowing, let panel = overlay.panel else { return nil }
             return panel.frame
@@ -650,7 +653,7 @@ final class PairingCoordinator: ObservableObject {
         controller.onSmsReply = { [weak self] notificationID, deviceID, text in
             self?.sendSmsReply(notificationID, deviceID: deviceID, text: text)
         }
-        controller.onCopyCode = { [weak self] reference in self?.copyCode(reference: reference) }
+        controller.onCopyCode = { [weak self] reference in self?.copyCode(reference: reference) ?? false }
         controller.onOpenConversation = { [weak self] deviceID, threadID in
             guard let self else { return }
             MessagesWindowController.show(pairing: self, phoneID: deviceID, threadID: threadID)
@@ -775,7 +778,7 @@ final class PairingCoordinator: ObservableObject {
             }
         }
         notificationPresenter.onCopyCode = { [weak self] reference in
-            Task { @MainActor [weak self] in self?.copyCode(reference: reference) }
+            Task { @MainActor [weak self] in _ = self?.copyCode(reference: reference) }
         }
         notificationPresenter.onOpenSettingsPane = { [weak self] raw in
             Task { @MainActor [weak self] in
@@ -5858,6 +5861,7 @@ final class PairingCoordinator: ObservableObject {
             postNotification(payload, deviceID: deviceID, ticket: ticket)
             return
         }
+        codeModel.refreshSystemAvailability()
         let reader = CodeReader(source: codeModel.localSource)
         let sender = candidate.isEmail ? codeSender(title: payload.title, applicationName: payload.applicationName) : payload.title
         codeReads[identifier] = Task { @MainActor [weak self] in
@@ -5938,7 +5942,8 @@ final class PairingCoordinator: ObservableObject {
             sendCodesFound(payload, code: code, channel: channel, sender: sender, to: deviceID)
             if late {
                 diagnostics.record(category: "notification", event: "code_late")
-            } else if shouldAutoCopyCode(enabled: settings.codesAutoCopy, screenLocked: macScreenIsLocked(), idleSeconds: macIdleSeconds()) {
+            } else if shouldAutoCopyCode(enabled: settings.codesAutoCopy, screenLocked: macScreenIsLocked(), idleSeconds: macIdleSeconds()),
+                      copyCode(reference: card.id, automatic: true) {
                 // Auto-copied: the copied state belongs to the source email/text notification. Do not
                 // float a second Copy code card; close an older one so the newest copied state is the
                 // only thing on screen.
@@ -5947,7 +5952,6 @@ final class PairingCoordinator: ObservableObject {
                     floatedNotificationIdentifier = nil
                     codeFloat.dismiss()
                 }
-                copyCode(reference: card.id, automatic: true)
             } else {
                 floatedCode = card.id
                 floatedNotificationIdentifier = ticket.identifier
@@ -5964,6 +5968,7 @@ final class PairingCoordinator: ObservableObject {
     /// Email codes need the model on this Mac. Without it, once ever: a notification that opens Settings >
     /// Notifications, where Codes from messages offers the download.
     private func promptForEmailCodeModel() {
+        codeModel.refreshSystemAvailability()
         guard !settings.codesEmailModelPrompted, !codeModel.isReady, codeModel.manifest != nil else { return }
         settings.setCodesEmailModelPrompted()
         diagnostics.record(category: "notification", event: "email_model_prompt")
@@ -6013,9 +6018,8 @@ final class PairingCoordinator: ObservableObject {
     var liveCodeMarks: [String: CodeCardMark] { CodeCards.marks(Array(liveCodes.values)) }
 
     /// Copy code (banner, button or panel card): concealed, this Mac only, cleared after 60 s if unchanged.
-    func copyCode(reference: String, automatic: Bool = false) {
-        guard let card = liveCodes[reference] else { return }
-        codeClipboard.copy(card.code)
+    @discardableResult func copyCode(reference: String, automatic: Bool = false) -> Bool {
+        guard let card = liveCodes[reference], codeClipboard.copy(card.code) else { return false }
         var copied = card
         copied.copiedAt = Date()
         copied.copiedAutomatically = automatic
@@ -6025,6 +6029,7 @@ final class PairingCoordinator: ObservableObject {
         if !automatic { codeFloat.markCopied(reference) }
         notificationBanners.markCopied(reference, code: card.code, automatically: automatic)
         diagnostics.record(category: "notification", event: automatic ? "code_copied_auto" : "code_copied")
+        return true
     }
 
     /// A panel card's Dismiss: the card goes; the notification, the copy and the code's other uses stay.
@@ -6205,7 +6210,10 @@ final class PairingCoordinator: ObservableObject {
                                             reduceMotion: self.settings.reduceMotion) { [weak self] id, use in self?.settingsSync.answer(id, use: use) }
         }
         settings.$codesEnabled
-            .sink { [weak self] on in self?.codesSyncGate.codesChanged(on: on) }
+            .sink { [weak self] on in
+                self?.codesSyncGate.codesChanged(on: on)
+                self?.codeModel.setReadingEnabled(on)
+            }
             .store(in: &settingsSyncCancellables)
         settings.$codesEnabled.combineLatest(settings.$codesEmail)
             .sink { [weak self] enabled, emailEnabled in
@@ -6247,6 +6255,7 @@ final class PairingCoordinator: ObservableObject {
                 guard let self else { return }
                 self.refreshNotificationAuthorization()
                 self.remoteInput.refreshAccessibility()
+                self.codeModel.refreshSystemAvailability()
                 self.settingsSync.permissionsChanged()
                 if self.waitingForTailscaleReturn {
                     self.waitingForTailscaleReturn = false
@@ -8692,10 +8701,13 @@ extension PairingCoordinator {
     /// Copy code on a message in the conversation view: the same engine and guard as the
     /// notifications (Codes from messages must be on). The code goes to the clipboard concealed.
     func copyCodeFromMessage(_ text: String, sender: String) async -> Bool {
-        guard settings.codesEnabled, looksLikeOtpTraffic(text), text.utf16.count <= CodeModelInput.maximumTextLength else { return false }
+        guard settings.codesEnabled, looksLikeOtpTraffic(text), text.utf16.count <= CodeModelInput.maximumTextLength,
+              let permission = codeReadPermissions.ticket(for: .sms) else { return false }
+        codeModel.refreshSystemAvailability()
         let reader = CodeReader(source: codeModel.localSource)
-        guard case let .code(code) = await reader.read(text: text, sender: sender) else { return false }
-        codeClipboard.copy(code)
+        guard case let .code(code) = await reader.read(text: text, sender: sender), !Task.isCancelled,
+              settings.codesEnabled, codeReadPermissions.permits(permission) else { return false }
+        guard codeClipboard.copy(code) else { return false }
         diagnostics.record(category: "notification", event: "code_copied_message")
         return true
     }

@@ -294,6 +294,8 @@ When a one-time code arrives by SMS, the Mac can show it as "Code 482913 from HD
   minutes). The copy is marked concealed and transient (clipboard managers and Automatic clipboard
   skip it), stays on this Mac (no Universal Clipboard), and is cleared after 60 seconds unless
   something else was copied since; Continoid compares change counts and never reads the clipboard.
+  Other apps may read `NSPasteboard`. Concealed and transient markers ask cooperating apps and
+  clipboard managers to skip the code, and Settings explains the markers and clearing.
   "Copy automatically" (off by default) copies a new code only when the Mac is unlocked and was
   used in the last two minutes.
 - **Floating Copy code card (Mac, 2026-10-31):** the banner is gone after a few seconds, so a new code
@@ -309,7 +311,8 @@ When a one-time code arrives by SMS, the Mac can show it as "Code 482913 from HD
   Copy code notification of its own, so Android is unchanged.
 - **Privacy:** codes and message text are never logged on either side, whatever Settings > Privacy
   > Logging says (SMS-app notifications log without title and text). Notification history, when on,
-  keeps "Sent a one-time code" for a code message, never the code. Diagnostics record only the
+  keeps "Sent a one-time code" for a detected code message instead of its text. Undetected codes
+  may appear in saved message previews if notification history is enabled. Diagnostics record only the
   outcome (found, none, timeout, rate limited, unavailable, model missing). llama.cpp's own log is
   switched off.
 - **Code access (Android 15 and later):** Android hides the text of notifications it thinks hold a
@@ -426,7 +429,17 @@ On macOS 26 or later, Continoid uses Apple Intelligence when its on-device model
 app checks availability on each read and can fall back to Gemma if Apple Intelligence is
 unavailable. Apple Intelligence needs no app-managed model download. The Gemma download and
 its terms are described below. Build with the macOS 26 SDK or later to include Apple Intelligence.
-
+- **Availability and fallback:** availability is rechecked at launch, when Settings or the menu-bar
+  panel opens, when the app becomes active, before reading a code, and every five minutes while the app
+  runs. A preparing system model is shown as such.
+  Gemma stays installed (or continues its user-approved download) when Apple Intelligence becomes
+  ready, so codes can still be read if the built-in model is unavailable. Settings offers the optional
+  Gemma download and lets users explicitly remove it to free disk space. If no model is installed
+  and Apple Intelligence is unavailable, a missing-model result can prompt for the download.
+- **Test and errors:** Settings' Test uses the same two-second deadline and extraction path as
+  notifications. If code reading is enabled, Apple Intelligence is prewarmed when it becomes available,
+  using a fresh session for its first request. Refusals and guardrail violations fall back to the ordinary notification.
+  System unavailability or a model timeout can use Gemma within the remaining deadline if installed.
 - **Where it comes from:** the fixed GitHub release `models` (prerelease, never "latest") on
   `continoid/continoid` holds `otp-model.json` (the manifest), the model files
   `continoid-otp-v<N>.gguf`, `NOTICE`, the Gemma Terms of Use and Prohibited Use Policy, and
