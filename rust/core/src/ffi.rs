@@ -160,7 +160,10 @@ mod c_abi {
 
     #[no_mangle]
     pub extern "C" fn continoid_connect_next_event(handle: u64, timeout_ms: u32) -> *mut c_char {
-        super::next_event(handle, timeout_ms).map(give).unwrap_or(std::ptr::null_mut())
+        match std::panic::catch_unwind(|| super::next_event(handle, timeout_ms)) {
+            Ok(Some(event)) => give(event),
+            _ => std::ptr::null_mut(),
+        }
     }
 
     #[no_mangle]

@@ -16,6 +16,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Notify};
+use tokio_tungstenite::tungstenite::http::Uri;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
@@ -76,16 +77,32 @@ impl Drop for RdvClient {
 
 /// `wss://` always; `ws://` only to loopback, private, carrier-NAT or tailnet addresses (local tests).
 pub fn allowed_url(url: &str) -> bool {
-    if url.starts_with("wss://") {
-        return true;
+    url.parse::<Uri>().is_ok_and(|uri| allowed_uri(&uri))
+}
+
+fn allowed_uri(uri: &Uri) -> bool {
+    let (Some(authority), Some(host)) = (uri.authority(), uri.host()) else { return false };
+    // Use the same URI parser as the WebSocket request. A private address in user info is not the destination.
+    if authority.as_str().contains('@') || host.is_empty() {
+        return false;
     }
-    let Some(rest) = url.strip_prefix("ws://") else { return false };
-    let host = rest.split('/').next().unwrap_or_default();
-    let host = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host).trim_matches(|c| c == '[' || c == ']');
+    if authority.as_str() != host && uri.port_u16().is_none() {
+        return false;
+    }
+    match uri.scheme_str() {
+        Some("wss") => return true,
+        Some("ws") => (),
+        _ => return false,
+    }
+    let host = host.trim_matches(|c| c == '[' || c == ']');
     match host.parse::<IpAddr>() {
-        Ok(ip) => crate::addrs::route_of(ip) != crate::addrs::Route::Direct || ip.is_loopback(),
+        Ok(ip) => allowed_cleartext_ip(ip),
         Err(_) => host == "localhost",
     }
+}
+
+fn allowed_cleartext_ip(ip: IpAddr) -> bool {
+    crate::addrs::route_of(ip) != crate::addrs::Route::Direct || ip.is_loopback()
 }
 
 fn full_jitter(attempt: u32) -> Duration {
@@ -158,10 +175,10 @@ async fn session(
     keepalive: &mut u64,
 ) -> String {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    if !allowed_url(url) {
+    let Ok(mut request) = url.into_client_request() else { return "insecure_url".into() };
+    if !allowed_uri(request.uri()) {
         return "insecure_url".into();
     }
-    let Ok(mut request) = url.into_client_request() else { return "insecure_url".into() };
     let authority = request.uri().authority().map(|a| a.as_str().to_string()).unwrap_or_default();
     // The single flight: sign while DNS, TCP and TLS run (the keystore can take tens of milliseconds).
     let ts = now_ms();
@@ -318,6 +335,9 @@ async fn transport(request: &tokio_tungstenite::tungstenite::handshake::client::
     let _ = events.send(RdvEvent::Timing("dns"));
     let mut tcp = None;
     for addr in addrs {
+        if !tls && !allowed_cleartext_ip(addr.ip()) {
+            continue;
+        }
         if let Ok(stream) = tokio::net::TcpStream::connect(addr).await {
             tcp = Some(stream);
             break;
@@ -362,8 +382,21 @@ mod tests {
         assert!(allowed_url("ws://127.0.0.1:8080/v1/ws"));
         assert!(allowed_url("ws://100.121.85.33:18450/v1/ws"));
         assert!(allowed_url("ws://localhost:8080/v1/ws"));
+        assert!(allowed_url("ws://[::1]/v1/ws"));
+        assert!(allowed_url("ws://[::1]:8080/v1/ws"));
+        assert!(allowed_url("ws://[fd00::1]/v1/ws"));
+        assert!(!allowed_url("ws://[2001:4860:4860::8888]/v1/ws"));
+        assert!(!allowed_url("ws://[::1/v1/ws"));
         assert!(!allowed_url("ws://connect.example.invalid/v1/ws"));
         assert!(!allowed_url("ws://8.8.8.8/v1/ws"));
+        assert!(!allowed_url("ws://[::ffff:8.8.8.8]/v1/ws"));
+        assert!(!allowed_url("ws://localhost:invalid/v1/ws"));
+        assert!(!allowed_url("ws://localhost:65536/v1/ws"));
+        assert!(!allowed_url("ws://127.0.0.1:80@8.8.8.8/v1/ws"));
+        assert!(!allowed_url("ws://[::1]:80@8.8.8.8/v1/ws"));
+        assert!(!allowed_url("ws://localhost:80@public.example.invalid/v1/ws"));
+        assert!(!allowed_url("wss://name:password@public.example.invalid/v1/ws"));
+        assert!(!allowed_url("wss:///v1/ws"));
         assert!(!allowed_url("http://x"));
     }
 }

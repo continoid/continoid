@@ -259,6 +259,7 @@ impl Hub {
             existing.relay = relay;
             existing.expires = expires;
             self.pending_order.push_back((expires, key));
+            self.compact_pending_order();
             return;
         }
         let (per_group, max) = (self.config.limits.pending_per_ip, self.config.limits.max_pending);
@@ -278,7 +279,11 @@ impl Hub {
         }
         self.pending.insert(key.clone(), PendingGrant { relay, expires, group });
         self.pending_order.push_back((expires, key));
-        // Refreshed grants leave stale entries behind: compact once they outnumber the live ones.
+        self.compact_pending_order();
+    }
+
+    /// Refreshed grants leave stale entries behind: compact once they outnumber the live ones.
+    fn compact_pending_order(&mut self) {
         if self.pending_order.len() > 2 * self.pending.len() + 1_024 {
             let pending = &self.pending;
             self.pending_order.retain(|(at, k)| pending.get(k).is_some_and(|p| p.expires == *at));
@@ -755,5 +760,17 @@ penalty_ms = 10
         drain(&mut rx);
         hub.handle(a, Msg::RelayRequest { rdv: RDV.into(), sid: SID.into(), side: 0, rtts: None, need: None, est_bytes: None, exclude: Some(vec!["bom".into(), "sin".into()]) });
         assert!(matches!(drain(&mut rx).pop(), Some(Msg::RelayDenied { code, .. }) if code == "pool_exhausted"));
+    }
+
+    #[test]
+    fn repeated_pending_refreshes_compact_order_queue() {
+        let mut hub = hub();
+        let start = Instant::now();
+        let key = (RDV.to_string(), SID.to_string());
+        for i in 0..1_200u64 {
+            hub.remember_pending(key.clone(), "bom".into(), start + Duration::from_secs(i + 1), None);
+        }
+        assert_eq!(hub.pending.len(), 1);
+        assert!(hub.pending_order.len() <= 2 * hub.pending.len() + 1_024);
     }
 }

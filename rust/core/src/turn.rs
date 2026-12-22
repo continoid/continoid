@@ -52,10 +52,30 @@ pub fn parse_udp_url(url: &str) -> Option<(String, u16)> {
     if !query.is_empty() && query != "transport=udp" {
         return None;
     }
-    let (host, port) = match hostport.rsplit_once(':') {
-        Some((h, p)) if !h.ends_with(']') || h.starts_with('[') => (h.trim_matches(|c| c == '[' || c == ']'), p.parse().ok()?),
-        _ => (hostport, 3478),
+    let (host, port) = if let Some(after_open) = hostport.strip_prefix('[') {
+        let (addr, tail) = after_open.split_once(']')?;
+        if addr.is_empty() {
+            return None;
+        }
+        let port = if tail.is_empty() {
+            3478
+        } else {
+            tail.strip_prefix(':')?.parse().ok()?
+        };
+        (addr, port)
+    } else if hostport.bytes().filter(|&b| b == b':').count() > 1 {
+        // Bare IPv6 literal without brackets: treat the whole string as the host with default port.
+        (hostport, 3478)
+    } else {
+        match hostport.rsplit_once(':') {
+            Some((h, p)) if !h.is_empty() => (h, p.parse().ok()?),
+            Some(_) => return None,
+            None => (hostport, 3478),
+        }
     };
+    if host.is_empty() {
+        return None;
+    }
     Some((host.to_string(), port))
 }
 
@@ -151,23 +171,33 @@ impl Allocation {
         let mut seed = [0u8; 2];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut seed).expect("random");
         mux.seed_channels(server, u16::from_be_bytes(seed));
+        let refresh_interval = if lifetime.is_zero() {
+            None
+        } else {
+            Some(Duration::from_secs((lifetime.as_secs() / 2).clamp(1, 240)))
+        };
         let allocation = Arc::new(Allocation { relayed: canonical(relayed), mapped: canonical(mapped), lifetime, ..partial });
         let keeper = Arc::downgrade(&allocation);
-        tokio::spawn(async move {
-            // Refresh the allocation before it lapses, and re-bind channels (10 minutes) and permissions (5) every 4.
-            loop {
-                tokio::time::sleep(Duration::from_secs(240)).await;
-                let Some(allocation) = keeper.upgrade() else { break };
-                if !allocation.refresh_or_die(600).await {
-                    break;
+        if let Some(interval) = refresh_interval {
+            tokio::spawn(async move {
+                // Refresh before the server-granted lifetime lapses, and at least every 4 minutes so
+                // channels (10 minutes) and permissions (5) stay bound.
+                loop {
+                    tokio::time::sleep(interval).await;
+                    let Some(allocation) = keeper.upgrade() else { break };
+                    if !allocation.refresh_or_die(600).await {
+                        break;
+                    }
+                    let permitted = allocation.mux.permitted(allocation.server);
+                    let _ = allocation.permit(&permitted).await;
+                    for peer in allocation.mux.channel_peers(allocation.server) {
+                        let _ = allocation.bind(peer).await;
+                    }
                 }
-                let permitted = allocation.mux.permitted(allocation.server);
-                let _ = allocation.permit(&permitted).await;
-                for peer in allocation.mux.channel_peers(allocation.server) {
-                    let _ = allocation.bind(peer).await;
-                }
-            }
-        });
+            });
+        } else {
+            allocation.dead.store(true, Ordering::Relaxed);
+        }
         Ok(allocation)
     }
 
@@ -345,6 +375,9 @@ mod tests {
         assert_eq!(parse_udp_url("turn:relay-in.example.invalid:3478?transport=udp"), Some(("relay-in.example.invalid".into(), 3478)));
         assert_eq!(parse_udp_url("turn:192.0.2.1"), Some(("192.0.2.1".into(), 3478)));
         assert_eq!(parse_udp_url("turn:[2001:db8::1]:3478"), Some(("2001:db8::1".into(), 3478)));
+        assert_eq!(parse_udp_url("turn:[2001:db8::1]"), Some(("2001:db8::1".into(), 3478)));
+        assert_eq!(parse_udp_url("turn:2001:db8::1"), Some(("2001:db8::1".into(), 3478)));
+        assert_eq!(parse_udp_url("turn:[2001:db8::1"), None);
         assert_eq!(parse_udp_url("turn:a:3478?transport=tcp"), None);
         assert_eq!(parse_udp_url("turns:a:5349?transport=tcp"), None);
     }
