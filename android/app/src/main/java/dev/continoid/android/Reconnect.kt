@@ -1,5 +1,6 @@
 package dev.continoid.android
 
+import dev.continoid.android.agents.isTailnetAddress
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -270,11 +271,15 @@ data class LocalIPv4Network(val address: Long, val prefixLength: Int) {
  * Only addresses on a network this phone is on are dialled: on mobile data or another Wi-Fi, the
  * old home address is unreachable or someone else's, and dialling it would wake the radio for
  * nothing. IPv6 and `.local` names are dialled whenever a local network is up.
+ *
+ * Tailscale addresses can also be reached over a VPN on mobile data. The IPv4 range is shared
+ * with carrier NAT, so an off-link address needs a matching tailnet VPN route.
  */
-fun isDialable(host: String, networks: List<LocalIPv4Network>): Boolean {
-    if (networks.isEmpty()) return false
-    val value = parseIPv4(host) ?: return true
-    return networks.any { it.contains(value) }
+fun isDialable(host: String, networks: List<LocalIPv4Network>, tailnetReachable: Boolean = false): Boolean {
+    val value = parseIPv4(host)
+    if (value != null && networks.any { it.contains(value) }) return true
+    if (isTailnetAddress(host)) return tailnetReachable
+    return value == null && networks.isNotEmpty()
 }
 
 // endregion
@@ -421,6 +426,8 @@ class ReconnectEngine(
 ) {
     private val schedule = ReconnectSchedule(delayFor)
     @Volatile var networks: () -> List<LocalIPv4Network> = { emptyList() }
+    /** Whether the phone has a tailnet VPN route for this host. */
+    @Volatile var tailnetReachable: (String) -> Boolean = { false }
     @Volatile var isTrusted: (String) -> Boolean = { false }
     @Volatile var isConnected: (String) -> Boolean = { false }
 
@@ -560,14 +567,15 @@ class ReconnectEngine(
         val live = livePeers.firstOrNull { it.deviceId == id }
             ?.let { peer -> peer.addresses.mapNotNull { host -> normalizedHost(host)?.let { KnownAddress(it, peer.port, AddressSource.DISCOVERY, now) } } }
             .orEmpty()
-        // NSD just saw the live addresses on a local network, so they are always worth a try; the
-        // remembered ones only on a network this phone is on now, and not when NSD now shows that
-        // address for another device (DHCP moved it, or the device was reset and has a new identity).
+        // NSD just saw the live addresses, so try them directly, with the same route check for
+        // the shared tailnet range. Remembered addresses need a local or tailnet route and cannot
+        // belong to another device in the current NSD view.
         val networks = networks()
+        fun dialable(host: String): Boolean = isDialable(host, networks, isTailnetAddress(host) && tailnetReachable(host))
         val seen = HashSet<String>()
         val elsewhere = livePeers.filter { it.deviceId != id }.flatMap { peer -> peer.addresses.mapNotNull(::normalizedHost) }.toSet()
-        return live.filter { seen.add(it.host) } +
-            addressBook.addresses(id).filter { seen.add(it.host) && it.host !in elsewhere && isDialable(it.host, networks) }
+        return live.filter { seen.add(it.host) && (!isTailnetAddress(it.host) || dialable(it.host)) } +
+            addressBook.addresses(id).filter { seen.add(it.host) && it.host !in elsewhere && dialable(it.host) }
     }
 
     /** One timer for every device: it fires at the earliest due attempt of a device with no dial in flight. */

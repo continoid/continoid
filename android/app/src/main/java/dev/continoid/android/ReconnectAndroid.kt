@@ -10,11 +10,14 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.RouteInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import dev.continoid.android.agents.isTailnetAddress
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -77,6 +80,21 @@ internal class NetworkWatcher(
     @Volatile private var registered = false
     @Volatile private var initialLocal = true
 
+    /** The app's active VPN, when it has a tailnet address and a usable route to this host. */
+    fun tailnetNetwork(host: String): Network? = runCatching {
+        val literal = normalizedHost(host) ?: return null
+        if (!isTailnetAddress(literal)) return null
+        val network = connectivity.activeNetwork ?: return null
+        val capabilities = connectivity.getNetworkCapabilities(network) ?: return null
+        if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return null
+        val properties = connectivity.getLinkProperties(network) ?: return null
+        if (properties.linkAddresses.none { isTailnetAddress(it.address.hostAddress.orEmpty()) }) return null
+        val address = InetAddress.getByName(literal)
+        val route = properties.routes.filter { it.matches(address) }.maxByOrNull { it.destination.prefixLength } ?: return null
+        if (Build.VERSION.SDK_INT >= 33 && route.type != RouteInfo.RTN_UNICAST) return null
+        network
+    }.getOrNull()
+
     /**
      * IPv4 networks of every Wi-Fi and Ethernet link: what the reconnect engine may dial. Before
      * the callbacks have reported anything, the active network is asked directly.
@@ -87,8 +105,9 @@ internal class NetworkWatcher(
         return runCatching {
             val network = connectivity.activeNetwork ?: return emptyList()
             val capabilities = connectivity.getNetworkCapabilities(network) ?: return emptyList()
-            if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
             ) return emptyList()
             connectivity.getLinkProperties(network)?.let(::ipv4Networks).orEmpty()
         }.getOrDefault(emptyList())
@@ -104,8 +123,10 @@ internal class NetworkWatcher(
         override fun onAvailable(network: Network) {
             val previous = defaultNetwork
             defaultNetwork = network
-            // The first callback describes the network at registration: not a change.
-            if (previous != null && previous != network) {
+            // At start, defaultNetwork is seeded with the current network. A new network after
+            // a loss (or after starting offline) must also bring reconnect attempts forward.
+            if (previous != network) {
+                defaultSignature = null
                 onRecoveryEvent("network_available")
                 onUpdateEvent("network")
             }
@@ -120,7 +141,8 @@ internal class NetworkWatcher(
 
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
             if (network != defaultNetwork) return
-            val signature = properties.linkAddresses.map { it.toString() }.sorted().joinToString(",") + "|" + properties.interfaceName
+            val signature = properties.linkAddresses.map { it.toString() }.sorted().joinToString(",") +
+                "|" + properties.interfaceName + "|" + properties.routes.map { it.toString() }.sorted().joinToString(",")
             val previous = defaultSignature
             defaultSignature = signature
             if (previous != null && previous != signature) {
@@ -170,6 +192,7 @@ internal class NetworkWatcher(
         if (registered) return
         registered = true
         initialLocal = true
+        defaultNetwork = runCatching { connectivity.activeNetwork }.getOrNull()
         runCatching { connectivity.registerDefaultNetworkCallback(defaultCallback) }
             .onFailure { ContinoidLogging.w(LogCategory.CONNECTION, "RECONNECT default network callback failed", it) }
         val local = NetworkRequest.Builder()
