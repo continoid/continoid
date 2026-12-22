@@ -4003,8 +4003,8 @@ class PairingCoordinator(
         if (folderSender.cancel(transferId)) return
         if (mutableFileTransfers.value[transferId]?.kind == TransferKind.FOLDER) {
             // An interrupted folder: cancel means it no longer resumes. Completed files stay.
-            folderJournals.read(transferId)?.header?.oneOffTree?.let(placesStore::releaseOneOff)
-            folderJournals.delete(transferId)
+            val oneOffTree = folderJournals.read(transferId)?.header?.oneOffTree
+            if (!folderJournals.endTransfer(transferId)) oneOffTree?.let(placesStore::releaseOneOff)
             mutableFileTransfers.update { it - transferId }
             transferDevices.remove(transferId)
             refreshFileTransferSummary()

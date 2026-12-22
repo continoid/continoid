@@ -87,6 +87,7 @@ class FolderReceiveSession(
     private var rootName: String = offer.rootName
     private var rootId: String? = null
     private var journal: FolderJournals.Writer? = null
+    private var cleanupPending = false
     private val dirIds = HashMap<String, String>()
     private val doneDirs = HashSet<Int>()
     private val failedDirs = HashSet<String>()
@@ -481,7 +482,7 @@ class FolderReceiveSession(
     private fun resume() {
         val journals = env.journals ?: return reject(FolderCodes.RESUME_UNAVAILABLE)
         val record = journals.read(id)
-        if (record == null || record.header.peerId != peerId || record.header.manifestSha256 != offer.manifestSha256 ||
+        if (record == null || record.cleanupOnly || record.header.peerId != peerId || record.header.manifestSha256 != offer.manifestSha256 ||
             !FolderTimeouts.canResume(record.lastProgressMillis, env.clock())
         ) return reject(FolderCodes.RESUME_UNAVAILABLE)
         val chosen = (record.header.oneOffTree?.let(env.places::oneOff) ?: env.places.place(record.header.placeId))
@@ -489,6 +490,7 @@ class FolderReceiveSession(
         val opened = openStore(chosen) ?: return reject(FolderCodes.RESUME_UNAVAILABLE)
         runCatching { journals.repair(record, opened) }
         val repaired = journals.read(id) ?: return reject(FolderCodes.RESUME_UNAVAILABLE)
+        if (repaired.openParts.isNotEmpty() || repaired.openReplaces.isNotEmpty()) return reject(FolderCodes.RESUME_UNAVAILABLE)
         val root = opened.idOf(repaired.header.rootUri) ?: return reject(FolderCodes.RESUME_UNAVAILABLE)
         place = chosen
         store = opened
@@ -531,18 +533,36 @@ class FolderReceiveSession(
         val parentId = dirIds[parentPath]
         if (parentId == null || parentPath in failedDirs) return entryFailed(index, transferId, FolderCodes.IO_ERROR)
         val opened = store!!
+        var siblings: MutableMap<String, TreeNode>? = null
+        var finalName = ""
+        var writeName = ""
+        var reservedFinal = false
+        var reservedWrite = false
+        var createdFileId: String? = null
+        fun rollbackOffer(): Boolean {
+            val fileId = createdFileId
+            val deleted = fileId == null || runCatching { opened.delete(fileId) }.isSuccess
+            if (fileId != null) {
+                if (deleted) runCatching { journal?.abandoned(index) }
+                else runCatching { journal?.part(index, opened.uriOf(fileId)) }
+            }
+            if (reservedWrite && deleted) siblings?.remove(caseKey(writeName))
+            if (reservedFinal && (deleted || finalName != writeName)) siblings?.remove(caseKey(finalName))
+            return deleted
+        }
         try {
-            val siblings = listing(parentId)
+            val map = listing(parentId)
+            siblings = map
             val leaf = FolderPaths.leaf(entry.path)
-            val clash = siblings[caseKey(leaf)]
-            var finalName = leaf
+            val clash = map[caseKey(leaf)]
+            finalName = leaf
             var replaceId: String? = null
             var renamed = false
             when {
                 clash == null -> Unit
                 // A folder is never replaced by a file: keep both, renaming the incoming file.
                 clash.isDirectory || choice != ConflictChoice.REPLACE -> {
-                    finalName = ConflictNames.firstFree(leaf, isDirectory = false) { it in siblings }
+                    finalName = ConflictNames.firstFree(leaf, isDirectory = false) { it in map }
                     renamed = true
                 }
                 else -> {
@@ -551,22 +571,26 @@ class FolderReceiveSession(
                 }
             }
             val usesPart = replaceId != null || entry.size > FolderLimits.PART_FILE_THRESHOLD
-            val writeName = if (usesPart) ConflictNames.firstFree(".$finalName.continoid-part", isDirectory = false) { it in siblings } else finalName
-            if (replaceId == null) siblings[caseKey(finalName)] = TreeNode("", finalName, false)
-            if (usesPart) siblings[caseKey(writeName)] = TreeNode("", writeName, false)
-            val fileId = opened.createFile(parentId, writeName)
-            if (usesPart) siblings[caseKey(writeName)] = TreeNode(fileId, writeName, false) else siblings[caseKey(finalName)] = TreeNode(fileId, finalName, false)
-            journal?.part(index, opened.uriOf(fileId))
-            val output = try {
-                opened.openOutput(fileId)
-            } catch (error: IOException) {
-                runCatching { opened.delete(fileId) }
-                throw error
+            writeName = if (usesPart) ConflictNames.firstFree(".$finalName.continoid-part", isDirectory = false) { it in map } else finalName
+            if (replaceId == null) {
+                map[caseKey(finalName)] = TreeNode("", finalName, false)
+                reservedFinal = true
             }
+            if (usesPart) {
+                map[caseKey(writeName)] = TreeNode("", writeName, false)
+                reservedWrite = true
+            }
+            val fileId = opened.createFile(parentId, writeName)
+            createdFileId = fileId
+            if (usesPart) map[caseKey(writeName)] = TreeNode(fileId, writeName, false) else map[caseKey(finalName)] = TreeNode(fileId, finalName, false)
+            journal?.part(index, opened.uriOf(fileId))
+            val output = opened.openOutput(fileId)
             current = Incoming(transferId, index, entry, parentId, fileId, writeName, finalName, usesPart, replaceId, renamed, output)
         } catch (error: IOException) {
+            if (!rollbackOffer()) return stopFolder(storageErrorCode(error))
             return storageFailure(index, transferId, error)
         } catch (error: SecurityException) {
+            if (!rollbackOffer()) return stopFolder(FolderCodes.PLACE_UNAVAILABLE)
             return storageFailure(index, transferId, PlaceUnavailableException(cause = error))
         }
         link.sendOuter("files.accept", transferId)
@@ -607,6 +631,7 @@ class FolderReceiveSession(
             return failCurrent(incoming, FolderCodes.VERIFICATION_FAILED, closed = true)
         }
         val siblings = listings[incoming.parentId]
+        var replacing = false
         try {
             var fileId = incoming.fileId
             var published = false
@@ -615,16 +640,17 @@ class FolderReceiveSession(
                 if (old != null) {
                     // Replace: only now, after verification, the old file goes.
                     journal?.replace(incoming.index, opened.uriOf(old), opened.uriOf(fileId), incoming.finalName)
+                    replacing = true
                     opened.delete(old)
-                    val renamed = runCatching { opened.rename(fileId, incoming.finalName) }
+                    siblings?.remove(caseKey(incoming.finalName))
+                    val renamed = runCatching { opened.renameAndPublish(fileId, incoming.finalName) }
                     if (renamed.isFailure) {
                         // The old file is gone and the verified part stays: the journal's r line finishes the
                         // rename on the next start. Never delete the only copy.
-                        current = null
-                        bytesDone -= incoming.received
-                        return entryFailed(incoming.index, transferId, storageErrorCode(renamed.exceptionOrNull()!!))
+                        return failCurrent(incoming, storageErrorCode(renamed.exceptionOrNull()!!), closed = true, preservePart = true)
                     }
                     fileId = renamed.getOrThrow()
+                    published = true
                 } else {
                     fileId = opened.renameAndPublish(fileId, incoming.finalName)
                     published = true
@@ -634,9 +660,9 @@ class FolderReceiveSession(
             if (!published) opened.publish(fileId)
             siblings?.set(caseKey(incoming.finalName), TreeNode(fileId, incoming.finalName, false))
         } catch (error: IOException) {
-            return failCurrent(incoming, storageErrorCode(error), closed = true)
+            return failCurrent(incoming, storageErrorCode(error), closed = true, preservePart = replacing)
         } catch (error: SecurityException) {
-            return failCurrent(incoming, FolderCodes.PLACE_UNAVAILABLE, closed = true)
+            return failCurrent(incoming, FolderCodes.PLACE_UNAVAILABLE, closed = true, preservePart = replacing)
         }
         runCatching { journal?.done(incoming.index) }
         current = null
@@ -752,9 +778,15 @@ class FolderReceiveSession(
         if (code == FolderCodes.IO_ERROR) entryFailed(index, transferId, code) else stopFolder(code)
     }
 
-    private fun failCurrent(incoming: Incoming, code: String, closed: Boolean = false) {
+    private fun failCurrent(incoming: Incoming, code: String, closed: Boolean = false, preservePart: Boolean = false) {
         current = null
-        discard(incoming, closed)
+        if (preservePart) {
+            // After recording a verified replacement, even a failed delete may have removed the old file.
+            // Leave the verified part for the journal to finish.
+            bytesDone -= incoming.received
+        } else {
+            discard(incoming, closed)
+        }
         if (code == FolderCodes.PLACE_UNAVAILABLE || code == FolderCodes.INSUFFICIENT_SPACE) {
             dropped += incoming.transferId
             return stopFolder(code)
@@ -765,13 +797,13 @@ class FolderReceiveSession(
     /** Deletes a file that did not finish; the cut-off file restarts on resume. */
     private fun discard(incoming: Incoming, closed: Boolean) {
         if (!closed) runCatching { incoming.output.close() }
-        runCatching { store?.delete(incoming.fileId) }
+        val deleted = store?.let { runCatching { it.delete(incoming.fileId) }.isSuccess } == true
         listings[incoming.parentId]?.let { siblings ->
-            siblings.remove(caseKey(incoming.writeName))
+            if (deleted) siblings.remove(caseKey(incoming.writeName))
             // The final name was reserved for this file; under Replace it still names the old file.
-            if (incoming.replaceId == null) siblings.remove(caseKey(incoming.finalName))
+            if (incoming.replaceId == null && (deleted || incoming.finalName != incoming.writeName)) siblings.remove(caseKey(incoming.finalName))
         }
-        runCatching { journal?.abandoned(incoming.index) }
+        if (deleted) runCatching { journal?.abandoned(incoming.index) }
         bytesDone -= incoming.received
     }
 
@@ -864,7 +896,7 @@ class FolderReceiveSession(
     private fun dropJournal() {
         runCatching { journal?.close() }
         journal = null
-        env.journals?.delete(id)
+        cleanupPending = env.journals?.endTransfer(id) == true
     }
 
     private fun finish(end: FolderEnd, code: String?, here: Boolean, resumable: Boolean = false) {
@@ -876,7 +908,7 @@ class FolderReceiveSession(
         val snapshot = snapshot().copy(end = end, endCode = code, endedHere = here, resumable = resumable, currentFile = null)
         listener.snapshot(snapshot)
         listener.finished(snapshot)
-        if (!resumable) place?.oneOffTree?.let(listener::releaseOneOff)
+        if (!resumable && !cleanupPending) place?.oneOffTree?.let(listener::releaseOneOff)
         env.worker.shutdown()
     }
 

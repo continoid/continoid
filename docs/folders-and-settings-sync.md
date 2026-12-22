@@ -836,12 +836,17 @@ d <entry> <documentUri>      folder created
 f <entry>                    file verified and final
 p <entry> <partUri>          part file being written
 r <entry> <oldUri>           replace: old file deleted, part not yet renamed
+x <entry>                    unfinished file deleted
+c 0                          transfer ended; remaining records are for cleanup only
 ```
 
 - Written with plain `write()` before `files.complete.ack` goes out; that survives the app
   being killed. `fsync` every 100 lines and at the end. After a crash of the whole phone the
   last few files may be sent again and kept as copies; this is rare and documented.
 - On start: delete `p` part files, finish pending `r` renames, drop journals older than 24 h.
+  If storage cleanup fails, retain the outstanding records for another attempt within that
+  window. A `c` journal cannot be resumed, and its one-off storage grant stays until cleanup
+  succeeds or the journal expires.
 
 ## 7. macOS
 

@@ -91,6 +91,44 @@ class FolderJournalTest {
     }
 
     @Test
+    fun recoveryKeepsTheOriginalWhenTheReplacementPartIsGone() {
+        val store = MemoryTreeStore()
+        val old = store.put("Photos/a.txt", "old".toByteArray())
+        val part = store.put("Photos/.a.txt.continoid-part", "new".toByteArray())
+        val journals = FolderJournals(temp.newFolder(), clock::read)
+        journals.create(id, header()).apply {
+            part(0, store.uriOf(part))
+            replace(0, store.uriOf(old), store.uriOf(part), "a.txt")
+            close()
+        }
+        store.delete(part)
+
+        repeat(2) { journals.recover { store } }
+
+        assertArrayEquals("old".toByteArray(), store.find("Photos/a.txt")!!.content)
+        assertTrue(journals.read(id)!!.done.isEmpty())
+        assertTrue(journals.read(id)!!.openReplaces.containsKey(0))
+    }
+
+    @Test
+    fun aReplaceWhoseOldUriCannotBeResolvedStillFinishes() {
+        val backing = MemoryTreeStore()
+        val part = backing.put("Photos/.a.txt.continoid-part", "new".toByteArray())
+        val store = object : TreeStore by backing {
+            override fun idOf(uri: String): String? = if (uri == "unresolvable") null else backing.idOf(uri)
+        }
+        val journals = FolderJournals(temp.newFolder(), clock::read)
+        journals.create(id, header()).apply {
+            part(0, backing.uriOf(part))
+            replace(0, "unresolvable", backing.uriOf(part), "a.txt")
+            close()
+        }
+        journals.recover { store }
+        assertEquals(listOf("Photos/", "Photos/a.txt"), backing.tree())
+        assertTrue(journals.read(id)!!.openReplaces.isEmpty())
+    }
+
+    @Test
     fun journalsOlderThanTheWindowAreDroppedAndForgetDeviceDropsItsOwn() {
         val dir = temp.newFolder()
         val journals = FolderJournals(dir, clock::read)

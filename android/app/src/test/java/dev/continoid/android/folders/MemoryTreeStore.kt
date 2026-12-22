@@ -22,6 +22,8 @@ class MemoryTreeStore(override val supportsCreateFolder: Boolean = true) : TreeS
 
     /** File creations that fail with an I/O error, by name. */
     val failCreate = HashSet<String>()
+    val failOpen = HashSet<String>()
+    val failDelete = HashSet<String>()
     var free: Long? = null
     var childrenCalls = 0
 
@@ -97,6 +99,7 @@ class MemoryTreeStore(override val supportsCreateFolder: Boolean = true) : TreeS
     override fun openOutput(fileId: String): OutputStream {
         check()
         val node = nodes[fileId] ?: throw IOException("missing")
+        if (node.name in failOpen) throw IOException("open failed")
         return object : ByteArrayOutputStream() {
             override fun write(b: ByteArray, off: Int, len: Int) {
                 if (revoked) throw PlaceUnavailableException()
@@ -119,8 +122,15 @@ class MemoryTreeStore(override val supportsCreateFolder: Boolean = true) : TreeS
 
     override fun delete(id: String) {
         check()
-        val node = nodes.remove(id) ?: throw IOException("missing")
+        val node = nodes[id] ?: throw IOException("missing")
+        if (node.name in failDelete) throw IOException("delete failed")
+        nodes.remove(id)
         if (node.isDirectory) nodes.values.filter { it.parent == id }.map { it.id }.forEach { runCatching { delete(it) } }
+    }
+
+    override fun deleteIfPresent(id: String) {
+        check()
+        if (id in nodes) delete(id)
     }
 
     override fun publish(fileId: String) {

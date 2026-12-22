@@ -58,6 +58,7 @@ class FakeDocumentsProvider : DocumentsProvider() {
     }
 
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor = MatrixCursor(projection ?: columns).also {
+        if (documentId == failingDocument) throw java.io.FileNotFoundException("temporarily unavailable")
         val target = file(documentId)
         if (!target.exists()) throw java.io.FileNotFoundException(documentId)
         row(it, target)
@@ -88,7 +89,10 @@ class FakeDocumentsProvider : DocumentsProvider() {
     }
 
     override fun deleteDocument(documentId: String) {
-        check(file(documentId).deleteRecursively())
+        if (documentId == failingDocument) throw IllegalStateException("temporarily unavailable")
+        val target = file(documentId)
+        if (!target.exists()) throw java.io.FileNotFoundException(documentId)
+        check(target.deleteRecursively())
     }
 
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean =
@@ -99,6 +103,7 @@ class FakeDocumentsProvider : DocumentsProvider() {
         const val ROOT_DOC = "root"
         lateinit var base: File
         var queries = 0
+        var failingDocument: String? = null
     }
 }
 
@@ -115,6 +120,7 @@ class SafTreeStoreTest {
         base = File(System.getProperty("java.io.tmpdir"), "continoid-saf-" + UUID.randomUUID()).apply { mkdirs() }
         FakeDocumentsProvider.base = base
         FakeDocumentsProvider.queries = 0
+        FakeDocumentsProvider.failingDocument = null
         val info = ProviderInfo().apply {
             authority = FakeDocumentsProvider.AUTHORITY
             exported = true
@@ -236,6 +242,35 @@ class SafTreeStoreTest {
         val again = RecordingLink()
         session(folder, again, FolderReceiveSettings(policy = ConflictPolicy.NEW_FOLDER))
         assertEquals("Photos (2)", again.last(FolderKinds.ACCEPT)!!.getString("rootName"))
+    }
+
+    @Test
+    fun deleteIfPresentIgnoresMissingDocumentsOnlyWhileTheTreeIsReachable() {
+        val file = store.createFile(store.rootId, "temp.txt")
+        File(base, "temp.txt").delete()
+        store.deleteIfPresent(file)
+
+        base.deleteRecursively()
+        assertFalse(store.reachable())
+        try {
+            store.deleteIfPresent(file)
+            org.junit.Assert.fail("expected an unreachable tree to keep failing")
+        } catch (_: java.io.IOException) {
+            // Expected when the tree itself is unavailable.
+        }
+    }
+
+    @Test
+    fun aTemporaryProviderFailureDoesNotCountAsSuccessfulDeletion() {
+        val file = store.createFile(store.rootId, "temp.txt")
+        FakeDocumentsProvider.failingDocument = file
+        assertTrue(store.reachable())
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { store.deleteIfPresent(file) }
+        assertTrue(File(base, "temp.txt").isFile)
+
+        FakeDocumentsProvider.failingDocument = null
+        store.deleteIfPresent(file)
+        assertFalse(File(base, "temp.txt").exists())
     }
 
     @Test

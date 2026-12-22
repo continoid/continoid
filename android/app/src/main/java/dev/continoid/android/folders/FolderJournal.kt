@@ -48,6 +48,8 @@ class FolderJournals(private val directory: File, private val clock: () -> Long 
         val openParts: Map<Int, String>,
         /** `r` lines without a later `f`: renames to finish. */
         val openReplaces: Map<Int, Replace>,
+        /** The transfer ended, but storage cleanup still needs to be retried. */
+        val cleanupOnly: Boolean = false,
     )
 
     private fun file(id: String): File = File(directory, "$id.journal")
@@ -83,24 +85,40 @@ class FolderJournals(private val directory: File, private val clock: () -> Long 
         file(folderTransferId).delete()
     }
 
+    /** End a transfer, retaining its journal only while storage cleanup is outstanding. */
+    fun endTransfer(folderTransferId: String): Boolean {
+        val record = read(folderTransferId)
+        if (record == null || (record.openParts.isEmpty() && record.openReplaces.isEmpty())) {
+            delete(folderTransferId)
+            return false
+        }
+        runCatching {
+            reopen(folderTransferId)?.let { writer ->
+                try { writer.cleanupOnly() } finally { writer.close() }
+            }
+        }
+        return true
+    }
+
     /** Forget device: its journals go at once. Returns the removed records (their one-off grants can be released). */
     fun deleteForPeer(peerId: String): List<Record> = all().filter { it.header.peerId == peerId }.onEach { delete(it.folderTransferId) }
 
     /**
-     * On start (and before a resume): drops journals older than the resume window, deletes unfinished files,
-     * finishes interrupted replaces. [storeFor] opens the record's storage, or null when it is gone.
+     * On start: deletes unfinished files, finishes interrupted replaces and drops expired journals.
+     * Cleanup-only journals are kept until their outstanding storage operations succeed or the resume window expires.
+     * [storeFor] opens the record's storage, or null when it is gone.
      * Returns the records that were dropped.
      */
     fun recover(storeFor: (Record) -> TreeStore?): List<Record> {
         val dropped = ArrayList<Record>()
         all().forEach { record ->
-            if (!FolderTimeouts.canResume(record.lastProgressMillis, clock())) {
+            val expired = !FolderTimeouts.canResume(record.lastProgressMillis, clock())
+            val store = runCatching { storeFor(record) }.getOrNull()
+            if (store != null) runCatching { repair(record, store) }
+            if (expired || (record.cleanupOnly && read(record.folderTransferId)?.let { it.openParts.isEmpty() && it.openReplaces.isEmpty() } == true)) {
                 delete(record.folderTransferId)
                 dropped += record
-                return@forEach
             }
-            val store = runCatching { storeFor(record) }.getOrNull() ?: return@forEach
-            repair(record, store)
         }
         return dropped
     }
@@ -109,17 +127,24 @@ class FolderJournals(private val directory: File, private val clock: () -> Long 
     fun repair(record: Record, store: TreeStore) {
         if (record.openParts.isEmpty() && record.openReplaces.isEmpty()) return
         val writer = reopen(record.folderTransferId) ?: return
-        record.openReplaces.forEach { (entry, replace) ->
-            runCatching { store.idOf(replace.oldUri)?.let { runCatching { store.delete(it) } } }
-            val part = store.idOf(replace.partUri)
-            if (part != null && runCatching { store.publish(store.rename(part, replace.finalName)) }.isSuccess) writer.done(entry)
+        try {
+            record.openReplaces.forEach { (entry, replace) ->
+                val part = store.idOf(replace.partUri) ?: return@forEach
+                // A stale journal may refer to a part that was deleted or already renamed. In either
+                // case the old URI may still refer to the only copy, so require a readable part first.
+                if (runCatching { store.openInput(part).use { } }.isFailure) return@forEach
+                val old = store.idOf(replace.oldUri)
+                if (old != null && runCatching { store.deleteIfPresent(old) }.isFailure) return@forEach
+                if (runCatching { store.renameAndPublish(part, replace.finalName) }.isSuccess) writer.done(entry)
+            }
+            record.openParts.forEach { (entry, uri) ->
+                if (entry in record.openReplaces) return@forEach
+                val id = store.idOf(uri) ?: return@forEach
+                if (runCatching { store.deleteIfPresent(id) }.isSuccess) writer.abandoned(entry)
+            }
+        } finally {
+            writer.close()
         }
-        record.openParts.forEach { (entry, uri) ->
-            if (entry in record.openReplaces) return@forEach
-            store.idOf(uri)?.let { id -> runCatching { store.delete(id) } }
-            writer.abandoned(entry)
-        }
-        writer.close()
     }
 
     private fun parse(id: String, lines: List<String>, modified: Long): Record? {
@@ -140,6 +165,7 @@ class FolderJournals(private val directory: File, private val clock: () -> Long 
         val done = LinkedHashSet<Int>()
         val parts = LinkedHashMap<Int, String>()
         val replaces = LinkedHashMap<Int, Replace>()
+        var cleanupOnly = false
         lines.drop(1).forEach { line ->
             val parts0 = line.split(' ')
             val entry = parts0.getOrNull(1)?.toIntOrNull() ?: return@forEach
@@ -153,9 +179,10 @@ class FolderJournals(private val directory: File, private val clock: () -> Long 
                     replaces.remove(entry)
                 }
                 "x" -> parts.remove(entry)
+                "c" -> cleanupOnly = true
             }
         }
-        return Record(id, header, modified, dirs, done, parts, replaces)
+        return Record(id, header, modified, dirs, done, parts, replaces, cleanupOnly)
     }
 
     /** Appends to one journal. Not thread safe: the folder session's storage thread owns it. */
@@ -176,6 +203,9 @@ class FolderJournals(private val directory: File, private val clock: () -> Long 
 
         /** An unfinished file was deleted (failure or repair). */
         fun abandoned(entry: Int) = line("x $entry")
+
+        /** Keep outstanding cleanup on disk without allowing a completed or cancelled transfer to resume. */
+        fun cleanupOnly() = line("c 0")
 
         internal fun line(text: String) {
             output.write((text + "\n").toByteArray(Charsets.UTF_8))

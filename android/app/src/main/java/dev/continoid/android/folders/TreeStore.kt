@@ -66,6 +66,10 @@ interface TreeStore {
     @Throws(IOException::class)
     fun delete(id: String)
 
+    /** Recovery may retry a deletion that succeeded before its journal entry was written. */
+    @Throws(IOException::class)
+    fun deleteIfPresent(id: String) = delete(id)
+
     /** Makes a verified file visible (MediaStore clears IS_PENDING). A no-op elsewhere. */
     @Throws(IOException::class)
     fun publish(fileId: String) = Unit

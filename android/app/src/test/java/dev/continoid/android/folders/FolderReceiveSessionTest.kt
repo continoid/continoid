@@ -787,6 +787,73 @@ class FolderReceiveSessionTest {
     }
 
     @Test
+    fun aFailedOfferWhoseFileCannotBeDeletedRetainsCleanupWithoutAllowingResume() {
+        val phone = phone()
+        val link = RecordingLink()
+        val session = phone.deliver(photos, link, toPictures)
+        val name = "IMG_0001.jpg"
+        val path = "Photos/2019/$name"
+        phone.pictures.failOpen += name
+        phone.pictures.failDelete += name
+        session.sendFile(photos, "2019/$name")
+        assertNotNull(phone.pictures.find(path))
+        val journal = phone.journals.read(session.id)!!
+        assertTrue(journal.cleanupOnly)
+        assertTrue(photos.index("2019/$name") in journal.openParts)
+        val resumed = RecordingLink()
+        phone.deliver(photos, resumed, toPictures, id = session.id, resume = true)
+        assertEquals("resume_unavailable", resumed.last(FolderKinds.REJECTED)!!.getString("code"))
+
+        phone.journals.recover { phone.pictures }
+        assertNotNull(phone.journals.read(session.id))
+        phone.clock.now += FolderTimeouts.RESUME_WINDOW_MILLIS - 1_000
+        phone.journals.recover { phone.pictures }
+        assertNotNull("cleanup is kept within the resume window", phone.journals.read(session.id))
+        phone.pictures.failDelete.clear()
+        phone.journals.recover { phone.pictures }
+        assertNull(phone.pictures.find(path))
+        assertNull(phone.journals.read(session.id))
+    }
+
+    @Test
+    fun aCancelledFileWhoseDeleteFailsRemainsInTheJournalUntilRecovery() {
+        val phone = phone()
+        val session = phone.deliver(photos, RecordingLink(), toPictures)
+        session.sendFile(photos, "2019/IMG_0001.jpg", complete = false)
+        phone.pictures.failDelete += "IMG_0001.jpg"
+        session.cancelHere()
+        assertTrue(phone.journals.read(session.id)!!.cleanupOnly)
+        assertTrue(phone.journals.read(session.id)!!.openParts.isNotEmpty())
+        phone.pictures.failDelete.clear()
+        phone.journals.recover { phone.pictures }
+        assertNull(phone.pictures.find("Photos/2019/IMG_0001.jpg"))
+        assertNull(phone.journals.read(session.id))
+    }
+
+    @Test
+    fun aFailedReplaceRetainsTheVerifiedPartForRecovery() {
+        val phone = phone(FolderReceiveSettings(policy = ConflictPolicy.REPLACE))
+        val folder = TestFolder("Photos", mapOf("a.txt" to "new".toByteArray()))
+        phone.pictures.put("Photos/a.txt", "old".toByteArray())
+        phone.pictures.failDelete += "a.txt"
+        val session = phone.deliver(folder, RecordingLink(), toPictures)
+        session.sendFile(folder, "a.txt")
+        session.completeFolder(1)
+
+        assertArrayEquals("old".toByteArray(), phone.pictures.find("Photos/a.txt")!!.content)
+        assertArrayEquals("new".toByteArray(), phone.pictures.find("Photos/.a.txt.continoid-part")!!.content)
+        assertTrue(phone.journals.read(session.id)!!.cleanupOnly)
+        phone.journals.recover { phone.pictures }
+        assertNotNull(phone.journals.read(session.id))
+
+        phone.pictures.failDelete.clear()
+        phone.journals.recover { phone.pictures }
+        assertArrayEquals("new".toByteArray(), phone.pictures.find("Photos/a.txt")!!.content)
+        assertNull(phone.pictures.find("Photos/.a.txt.continoid-part"))
+        assertNull(phone.journals.read(session.id))
+    }
+
+    @Test
     fun aOneOffFolderIsReleasedAfterTheTransferButKeptWhileItCanResume() {
         val phone = phone(FolderReceiveSettings(mode = DestinationMode.RECEIVER_ASKS))
         val tree = "content://tree/once"
