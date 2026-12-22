@@ -15,6 +15,22 @@ const t = (key, ...subs) => ext.i18n.getMessage(key, subs.map(String)) || key;
 /** Context menu items name at most this many devices; the popup lists them all. */
 const MENU_DEVICES = 8;
 const BADGE_MS = 4000;
+const BADGE_ALARM = 'clear-badge';
+
+let cachedDevices = null;
+let cachedLastDevice = '';
+
+async function hydrateCache() {
+  try {
+    const values = await ext.storage.local.get(['devices', 'lastDevice', 'badgeClearAt']);
+    if (cachedDevices === null && Array.isArray(values.devices)) cachedDevices = values.devices;
+    if (cachedLastDevice === '' && typeof values.lastDevice === 'string') cachedLastDevice = values.lastDevice;
+    if (!badgeUpdated && typeof values.badgeClearAt === 'number') {
+      badgeClearAt = values.badgeClearAt;
+      clearBadgeWhenDue();
+    }
+  } catch (e) {}
+}
 
 async function askHost(message) {
   try {
@@ -39,6 +55,7 @@ async function refreshDevices() {
     await rebuildMenus([]);
     return { error };
   }
+  cachedDevices = devices;
   await ext.storage.local.set({ devices });
   await rebuildMenus(devices);
   return { devices };
@@ -76,12 +93,48 @@ function rebuildMenus(devices) {
 }
 
 let badgeTimer = null;
+let badgeUpdated = false;
+let badgeClearAt = null;
+const cacheReady = hydrateCache();
+
+function clearBadgeWhenDue() {
+  clearTimeout(badgeTimer);
+  badgeTimer = null;
+  if (badgeClearAt === null) return;
+  const remaining = badgeClearAt - Date.now();
+  if (remaining > 0) {
+    badgeTimer = setTimeout(clearBadgeWhenDue, remaining);
+    return;
+  }
+  badgeUpdated = true;
+  badgeClearAt = null;
+  ext.action.setBadgeText({ text: '' });
+  ext.storage.local.remove('badgeClearAt').catch(() => {});
+  if (ext.alarms && typeof ext.alarms.clear === 'function') {
+    ext.alarms.clear(BADGE_ALARM);
+  }
+}
 
 function badge(ok) {
-  clearTimeout(badgeTimer);
+  badgeUpdated = true;
+  badgeClearAt = Date.now() + BADGE_MS;
   ext.action.setBadgeBackgroundColor({ color: ok ? '#006C49' : '#B3261E' });
   ext.action.setBadgeText({ text: ok ? '✓' : '!' });
-  badgeTimer = setTimeout(() => ext.action.setBadgeText({ text: '' }), BADGE_MS);
+  ext.storage.local.set({ badgeClearAt }).catch(() => {});
+  clearBadgeWhenDue();
+  // MV3 service workers may suspend before 4s; an alarm guarantees the badge clears on wake.
+  if (ext.alarms && typeof ext.alarms.create === 'function') {
+    ext.alarms.create(BADGE_ALARM, { delayInMinutes: 0.5 });
+  }
+}
+
+if (ext.alarms && ext.alarms.onAlarm && typeof ext.alarms.onAlarm.addListener === 'function') {
+  ext.alarms.onAlarm.addListener(async (alarm) => {
+    if (alarm && alarm.name === BADGE_ALARM) {
+      await cacheReady;
+      clearBadgeWhenDue();
+    }
+  });
 }
 
 /** Sends one address to one device, remembers it in the recent list and shows the outcome on the toolbar button. */
@@ -91,7 +144,10 @@ async function send(device, url, title) {
   if (request) {
     const recent = Lib.addRecent(await stored('recent', []), Lib.recentEntry(request.url, title, device, outcome, Date.now()));
     const values = { recent };
-    if (outcome.ok) values.lastDevice = device.id;
+    if (outcome.ok) {
+      values.lastDevice = device.id;
+      cachedLastDevice = device.id;
+    }
     await ext.storage.local.set(values);
   }
   badge(outcome.ok);
@@ -105,9 +161,23 @@ async function sendToChosen(url, title, deviceId) {
     badge(false);
     return;
   }
+  // Open the popup before any async native round-trip so user-gesture activation is preserved.
+  if (deviceId === '' && Array.isArray(cachedDevices) && cachedDevices.length > 0 && !Lib.pickDevice(cachedDevices, cachedLastDevice, kind)) {
+    try {
+      await ext.action.openPopup();
+      refreshDevices();
+      return;
+    } catch (e) {
+      // Fall through to refreshing devices and picking/reporting below.
+    }
+  }
   const fresh = await refreshDevices();
   const devices = fresh.devices || [];
   let device = deviceId ? devices.find((d) => d.id === deviceId) : null;
+  if (deviceId && (!device || !Lib.canSend(device, kind))) {
+    badge(false);
+    return;
+  }
   if (!device && deviceId === '') device = Lib.pickDevice(devices, await stored('lastDevice', ''), kind);
   if (!device) {
     // Several devices could take it: let the person choose in the popup where the browser allows opening it.

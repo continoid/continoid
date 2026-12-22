@@ -62,7 +62,7 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(data["key"], HOST["chromiumPublicKey"])
             self.assertEqual(data["version"], "1.0.0.7")
             self.assertEqual(data["version_name"], "1.0.0-beta.7")
-            self.assertEqual(sorted(data["permissions"]), ["activeTab", "contextMenus", "nativeMessaging", "storage"])
+            self.assertEqual(sorted(data["permissions"]), ["activeTab", "alarms", "contextMenus", "nativeMessaging", "storage"])
             self.assertNotIn("host_permissions", data)
             self.assertNotIn("tabs", data["permissions"])
             self.assertNotIn("browser_specific_settings", data)
@@ -71,6 +71,7 @@ class ManifestTests(unittest.TestCase):
     def test_firefox_manifest(self):
         data = build.manifest("firefox", "1.0.0")
         self.assertEqual(data["background"], {"scripts": ["lib.js", "background.js"]})
+        self.assertEqual(sorted(data["permissions"]), ["activeTab", "alarms", "contextMenus", "nativeMessaging", "storage"])
         gecko = data["browser_specific_settings"]["gecko"]
         self.assertEqual(gecko["id"], HOST["firefoxExtensionIds"][0])
         self.assertEqual(gecko["data_collection_permissions"], {"required": ["none"]})

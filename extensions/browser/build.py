@@ -97,7 +97,7 @@ def manifest(browser: str, version_name: str, *, store: bool = False, host_permi
             "default_icon": {size: f"icons/icon-{size}.png" for size in ("16", "32")},
         },
         # activeTab: the page's address only when the person clicks the button, a menu item or the shortcut.
-        "permissions": ["nativeMessaging", "contextMenus", "activeTab", "storage"],
+        "permissions": ["nativeMessaging", "contextMenus", "activeTab", "storage", "alarms"],
         "commands": {
             "_execute_action": {"suggested_key": {"default": "Alt+Shift+B"}},
             "send-page": {"suggested_key": {"default": "Alt+Shift+S"}, "description": "__MSG_commandSendPage__"},
