@@ -212,6 +212,7 @@ class ContinoidApplication : Application() {
         }
         if (BuildConfig.DEBUG) registerConnectDebugReceiver()
         pairing.localNetworks = networkWatcher::localNetworks
+        pairing.tailnetNetwork = networkWatcher::tailnetNetwork
         discovery.onEvent = pairing::discoveryEvent
         applicationScope.launch {
             discovery.peers.collect { peers -> if (isContinoidEnabled) pairing.discoveryChanged(peers) }

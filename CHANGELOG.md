@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed Android not reconnecting to a Mac reached over Tailscale after it was paired by address or set as a trusted device: tailnet addresses are now dialled through the active tailnet VPN, including on mobile data. Reconnects also retry when network access returns.
+
 ## 1.0.5
 
 - Added USB pairing and connections through Android Open Accessory, with automatic preference for a cable, Wi-Fi fallback and no USB debugging requirement.

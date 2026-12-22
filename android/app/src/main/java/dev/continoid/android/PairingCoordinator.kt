@@ -9,6 +9,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.os.PersistableBundle
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -27,6 +28,7 @@ import dev.continoid.core.discovery.DiscoveredPeer
 import java.io.OutputStream
 import java.math.BigInteger
 import java.net.InetSocketAddress
+import java.net.NoRouteToHostException
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -571,6 +573,9 @@ class PairingCoordinator(
 
     /** Set by the application: the Wi-Fi and Ethernet networks this phone is on. */
     @Volatile var localNetworks: () -> List<LocalIPv4Network> = { emptyList() }
+
+    /** Set by the application: the VPN network that can reach a tailnet host. */
+    @Volatile var tailnetNetwork: (String) -> Network? = { null }
     @Volatile private var reconnecting = false
     @Volatile private var lastPeers: List<DiscoveredPeer> = emptyList()
     private val discoveryLock = Any()
@@ -865,6 +870,7 @@ class PairingCoordinator(
         reconnect.isTrusted = { reconnecting && it in trust.trustedDeviceIds.value && !held.isHeld(it) }
         reconnect.isConnected = { registry.session(it) != null }
         reconnect.networks = { localNetworks() }
+        reconnect.tailnetReachable = { tailnetNetwork(it) != null }
         reconnect.dial = ::dialTrusted
         reconnect.onEvent = ::recordReconnect
         reconnect.onChange = ::publishReconnectStates
@@ -1288,7 +1294,21 @@ class PairingCoordinator(
     private fun dialTrusted(id: String, address: KnownAddress) {
         scope.launch {
             runCatching {
-                Socket().apply { connect(InetSocketAddress(address.host, address.port), ReconnectPolicy.CONNECT_TIMEOUT_MILLIS) }
+                val socket = Socket()
+                try {
+                    if (dev.continoid.android.agents.isTailnetAddress(address.host)) {
+                        // Recheck at dial time and bind to the VPN so a disappearing tunnel cannot
+                        // send the connection attempt over the carrier network instead.
+                        val vpn = tailnetNetwork(address.host)
+                        if (vpn != null) vpn.bindSocket(socket)
+                        else if (!isDialable(address.host, localNetworks())) throw NoRouteToHostException()
+                    }
+                    socket.connect(InetSocketAddress(address.host, address.port), ReconnectPolicy.CONNECT_TIMEOUT_MILLIS)
+                    socket
+                } catch (error: Throwable) {
+                    runCatching { socket.close() }
+                    throw error
+                }
             }.onSuccess { socket ->
                 handle(socket, initiatedLocally = true, peerHint = knownPeerName(id), dialDeviceId = id)
             }.onFailure { error ->

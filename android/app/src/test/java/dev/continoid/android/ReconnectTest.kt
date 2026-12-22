@@ -126,6 +126,20 @@ class ReconnectTest {
         assertTrue(isDialable("Test-Mac.local", homeLan))
     }
 
+    @Test fun offLinkTailnetAddressesRequireAVpnRoute() {
+        assertTrue(isDialable("100.94.132.85", emptyList(), tailnetReachable = true))
+        assertTrue(isDialable("fd7a:115c:a1e0::1", emptyList(), tailnetReachable = true))
+        assertTrue(isDialable("100.94.132.85", homeLan, tailnetReachable = true))
+        assertFalse(isDialable("100.94.132.85", emptyList()))
+        assertFalse(isDialable("100.94.132.85", homeLan))
+        assertFalse(isDialable("fd7a:115c:a1e0::1", homeLan))
+        // A directly connected IPv4 subnet, even within CGNAT, keeps the on-link rule.
+        val cgnatLan = listOf(LocalIPv4Network(parseIPv4("100.94.132.40")!!, 24))
+        assertTrue(isDialable("100.94.132.85", cgnatLan))
+        assertFalse(isDialable("100.128.0.1", emptyList(), tailnetReachable = true))
+        assertFalse(isDialable("192.168.29.148", emptyList(), tailnetReachable = true))
+    }
+
     // endregion
 
     // region Schedule and debounce
@@ -191,7 +205,7 @@ class ReconnectTest {
 
     // region Engine
 
-    private class Harness(trusted: Set<String>, networks: List<LocalIPv4Network>) {
+    private class Harness(trusted: Set<String>, networks: List<LocalIPv4Network>, var tailnetReachable: Boolean = false) {
         val clock = ManualClock()
         val engine = ReconnectEngine(KnownAddressBook(MemoryAddressBookStore()), clock)
         val connected = HashSet<String>()
@@ -202,6 +216,7 @@ class ReconnectTest {
             engine.isTrusted = { it in trusted }
             engine.isConnected = { it in connected }
             engine.networks = { networks }
+            engine.tailnetReachable = { tailnetReachable }
             engine.dial = { id, address -> dials += id to address.host }
             engine.onEvent = { events += it }
         }
@@ -333,6 +348,45 @@ class ReconnectTest {
         harness.clock.advance(600_000)
         assertTrue(harness.dials.isEmpty())
         assertEquals(ReconnectEvent.NoAddress(mac, 1, "backoff"), harness.events.first())
+    }
+
+    /** Paired by typing the Mac's tailnet address, then trusted (which drops the session): the phone dials it again. */
+    @Test fun aTrustedMacOnTheTailnetIsRedialledOnMobileData() {
+        val harness = Harness(setOf(mac), emptyList(), tailnetReachable = true)
+        harness.connected += mac
+        harness.engine.connected(mac, "100.94.132.85", 42_458, AddressSource.OUTBOUND)
+        harness.connected -= mac
+        harness.engine.disconnected(mac)
+        harness.clock.advance(2_100)
+        assertEquals(listOf(mac to "100.94.132.85"), harness.dials)
+    }
+
+    @Test fun aTailnetAddressWaitsForTheVpnAndRetriesAsSoonAsItReturns() {
+        val harness = Harness(setOf(mac), emptyList())
+        harness.engine.addressBook.learn(mac, "100.94.132.85", 42_458, AddressSource.OUTBOUND, harness.clock.wall)
+        harness.engine.disconnected(mac)
+        harness.clock.advance(3_600_000)
+        assertTrue(harness.dials.isEmpty())
+        harness.engine.dialEverywhere(mac, "retry_now")
+        assertTrue(harness.dials.isEmpty())
+
+        harness.tailnetReachable = true
+        // The network watcher notifies the coordinator, which resets disconnected devices.
+        harness.engine.resetAll(listOf(mac))
+        harness.clock.advance(0)
+        assertEquals(listOf(mac to "100.94.132.85"), harness.dials)
+
+        harness.tailnetReachable = false
+        harness.failDials()
+        harness.clock.advance(600_000)
+        assertTrue(harness.dials.isEmpty())
+    }
+
+    @Test fun discoveryDoesNotBypassTheTailnetRouteCheck() {
+        val harness = Harness(setOf(mac), homeLan)
+        harness.engine.discoveryChanged(listOf(LivePeer(mac, listOf("100.94.132.85", "192.168.29.148"), 42_458)))
+        harness.engine.dialEverywhere(mac, "retry_now")
+        assertEquals(listOf(mac to "192.168.29.148"), harness.dials)
     }
 
     @Test fun nsdFindingTheMacTriesItNowEvenOffTheKnownNetworks() {
