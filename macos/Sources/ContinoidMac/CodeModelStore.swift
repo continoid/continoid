@@ -442,6 +442,8 @@ final class CodeModelStore: ObservableObject {
 
     deinit {
         availabilityWatcher?.cancel()
+        task?.cancel()
+        monitor?.cancel()
     }
 
     var modelPath: String? { path.get() }
@@ -793,9 +795,9 @@ final class CodeModelStore: ObservableObject {
     func refreshManifest(force: Bool = false) async {
         guard let manifestURL else { return }
         if !force, let lastManifestFetch, Date().timeIntervalSince(lastManifestFetch) < Self.manifestInterval { return }
-        lastManifestFetch = Date()
         guard let result = try? await transport.fetch(manifestURL), result.0 == 200,
               let fetched = CodeModelManifest.parse(result.1, assetURLPrefix: assetURLPrefix), allows(fetched) else { return }
+        lastManifestFetch = Date()
         manifest = CodeModelManifest.newest(manifest, fetched)
     }
 

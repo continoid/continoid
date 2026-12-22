@@ -1,5 +1,6 @@
 #import "CAoaHost.h"
 #import <IOKit/IOKitLib.h>
+#import <IOKit/IOReturn.h>
 #import <IOUSBHost/IOUSBHost.h>
 #import <IOUSBHost/AppleUSBDescriptorParsing.h>
 
@@ -44,10 +45,28 @@ static BOOL androidVendor(NSNumber *vendor) {
         case 0x2e04: // HMD
         case 0x19d2: // ZTE
         case 0x0489: // Foxconn
+        case 0x2ae5: // Fairphone
             return YES;
         default:
             return NO;
     }
+}
+
+/// Returns YES when `word` appears in `text` as a standalone word (not inside e.g. "hdmi" or "program").
+static BOOL containsWord(NSString *text, NSString *word) {
+    NSCharacterSet *alnum = [NSCharacterSet alphanumericCharacterSet];
+    NSRange search = NSMakeRange(0, text.length);
+    while (search.length > 0) {
+        NSRange found = [text rangeOfString:word options:0 range:search];
+        if (found.location == NSNotFound) return NO;
+        BOOL startOK = found.location == 0 || ![alnum characterIsMember:[text characterAtIndex:found.location - 1]];
+        NSUInteger end = NSMaxRange(found);
+        BOOL endOK = end == text.length || ![alnum characterIsMember:[text characterAtIndex:end]];
+        if (startOK && endOK) return YES;
+        search.location = found.location + 1;
+        search.length = text.length - search.location;
+    }
+    return NO;
 }
 
 /// A vendor can also sell displays, audio devices, storage and security keys. Probe only a device
@@ -58,7 +77,17 @@ static BOOL looksLikeAndroid(io_service_t device, NSNumber *vendor) {
         NSString *name = [product lowercaseString];
         if ([name containsString:@"android"]) return YES;
         if (androidVendor(vendor)) {
-            for (NSString *word in @[@"pixel", @"nexus", @"galaxy", @"tablet", @"oneplus", @"moto", @"redmi", @"lenovo tb", @"kindle", @"fire hd", @"poco", @"realme", @"oppo", @"vivo", @"honor"]) {
+            if (containsWord(name, @"mi")) return YES;
+            // ROG is also used for ASUS storage, keyboards and other peripherals.
+            if (vendor.unsignedIntValue == 0x0b05 && containsWord(name, @"rog phone")) return YES;
+            for (NSString *word in @[
+                @"pixel", @"nexus", @"galaxy", @"tablet", @"oneplus", @"moto",
+                @"xiaomi", @"redmi", @"poco",
+                @"lenovo tb", @"kindle", @"fire hd", @"realme", @"oppo",
+                @"vivo", @"iqoo", @"honor", @"huawei", @"xperia",
+                @"zenfone", @"nokia", @"hmd", @"nothing", @"fairphone",
+                @"htc", @"tcl", @"zte"
+            ]) {
                 if ([name containsString:word]) return YES;
             }
         }
@@ -142,14 +171,15 @@ BOOL CTAOAStart(uint64_t registryID) {
     IOUSBHostInterface *_interface;
     IOUSBHostPipe *_input;
     IOUSBHostPipe *_output;
-    NSLock *_lock;
+    NSCondition *_condition;
+    NSUInteger _activeIO;
     BOOL _closed;
 }
 
 - (nullable instancetype)initWithRegistryID:(uint64_t)registryID {
     self = [super init];
     if (!self) return nil;
-    _lock = [[NSLock alloc] init];
+    _condition = [[NSCondition alloc] init];
     io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(registryID));
     if (!service) return nil;
     _interface = [[IOUSBHostInterface alloc] initWithIOService:service options:IOUSBHostObjectInitOptionsNone queue:nil error:nil interestHandler:nil];
@@ -171,35 +201,68 @@ BOOL CTAOAStart(uint64_t registryID) {
 }
 
 - (nullable NSData *)readPacket {
-    [_lock lock];
-    IOUSBHostPipe *pipe = _closed ? nil : _input;
-    [_lock unlock];
-    if (!pipe) return nil;
+    [_condition lock];
+    if (_closed || !_input) { [_condition unlock]; return nil; }
+    IOUSBHostPipe *pipe = _input;
+    _activeIO++;
+    [_condition unlock];
+
     NSMutableData *data = [NSMutableData dataWithLength:packetSize];
     NSUInteger length = 0;
-    if (![pipe sendIORequestWithData:data bytesTransferred:&length completionTimeout:0 error:nil] || length != packetSize) return nil;
-    return data;
+    BOOL ok = NO;
+    // Use a finite timeout so close can never stall waiting for an unsubmitted I/O request.
+    for (;;) {
+        [_condition lock];
+        BOOL closed = _closed;
+        [_condition unlock];
+        if (closed) break;
+        NSError *error = nil;
+        ok = [pipe sendIORequestWithData:data bytesTransferred:&length completionTimeout:1.0 error:&error];
+        if (ok || error.code != kIOReturnTimeout) break;
+    }
+
+    [_condition lock];
+    _activeIO--;
+    if (_closed && _activeIO == 0) [_condition broadcast];
+    [_condition unlock];
+    return (ok && length == packetSize) ? data : nil;
 }
 
 - (BOOL)writePacket:(NSData *)packet {
     if (packet.length != packetSize) return NO;
-    [_lock lock];
-    IOUSBHostPipe *pipe = _closed ? nil : _output;
-    [_lock unlock];
-    if (!pipe) return NO;
+    [_condition lock];
+    if (_closed || !_output) { [_condition unlock]; return NO; }
+    IOUSBHostPipe *pipe = _output;
+    _activeIO++;
+    [_condition unlock];
+
     NSUInteger length = 0;
-    return [pipe sendIORequestWithData:[packet mutableCopy] bytesTransferred:&length completionTimeout:5 error:nil] && length == packetSize;
+    BOOL ok = [pipe sendIORequestWithData:[packet mutableCopy] bytesTransferred:&length completionTimeout:5 error:nil] && length == packetSize;
+
+    [_condition lock];
+    _activeIO--;
+    if (_closed && _activeIO == 0) [_condition broadcast];
+    [_condition unlock];
+    return ok;
 }
 
 - (void)close {
-    [_lock lock];
-    if (_closed) { [_lock unlock]; return; }
+    [_condition lock];
+    if (_closed) { [_condition unlock]; return; }
     _closed = YES;
     IOUSBHostPipe *input = _input, *output = _output;
     IOUSBHostInterface *interface = _interface;
-    [_lock unlock];
-    [input abortWithOption:IOUSBHostAbortOptionSynchronous error:nil];
-    [output abortWithOption:IOUSBHostAbortOptionSynchronous error:nil];
+    while (_activeIO > 0) {
+        [_condition unlock];
+        [input abortWithOption:IOUSBHostAbortOptionSynchronous error:nil];
+        [output abortWithOption:IOUSBHostAbortOptionSynchronous error:nil];
+        [_condition lock];
+        if (_activeIO > 0) [_condition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+    _input = nil;
+    _output = nil;
+    _interface = nil;
+    [_condition unlock];
     [interface destroy];
 }
 

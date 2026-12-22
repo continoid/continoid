@@ -67,6 +67,25 @@ final class ShareAndServicesTests: XCTestCase {
         XCTAssertEqual(ShareHandoff.take(from: board), [])
     }
 
+    func testSharesWaitForTheCurrentChooserInArrivalOrder() {
+        var queue = QuickSendQueue()
+        queue.enqueue([.text("first")])
+        let first = queue.next()
+        queue.enqueue([.text("second")])
+        queue.enqueue([.text("third")])
+        XCTAssertEqual(first?.payloads, [.text("first")])
+        XCTAssertNil(queue.next())
+        XCTAssertEqual(queue.current?.id, first?.id)
+        queue.finish()
+        let second = queue.next()
+        XCTAssertEqual(second?.payloads, [.text("second")])
+        XCTAssertNotEqual(second?.id, first?.id)
+        queue.finish()
+        XCTAssertEqual(queue.next()?.payloads, [.text("third")])
+        queue.finish()
+        XCTAssertNil(queue.next())
+    }
+
     func testSharingPickerItemsBecomePayloads() {
         let file = URL(fileURLWithPath: "/tmp/a.pdf")
         let payloads = ContinoidSharing.payloads([file, URL(string: "https://example.com")!, "hello", NSAttributedString(string: "rich")])

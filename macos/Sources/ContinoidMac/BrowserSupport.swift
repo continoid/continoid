@@ -295,6 +295,10 @@ final class BrowserHostServer: @unchecked Sendable {
         self.handler = handler
     }
 
+    deinit {
+        stop()
+    }
+
     func start() throws {
         guard source == nil else { return }
         let directory = (path as NSString).deletingLastPathComponent
@@ -305,19 +309,51 @@ final class BrowserHostServer: @unchecked Sendable {
             if case let .success(fd) = UpdateControlSocket.connect(path) { close(fd); throw UpdateControlError.alreadyServed }
             guard unlink(path) == 0 || errno == ENOENT else { throw UpdateControlError.system("unlink", errno) }
         }
-        var address = try UpdateControlSocket.address(path)
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw UpdateControlError.system("socket", errno) }
-        // Created owner-only: no moment where another user could connect.
-        let previous = umask(0o177)
-        let bound = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        var started = false
+        defer { if !started { close(fd) } }
+        // Avoid process-wide umask(): bind inside a private 0700 temp directory when sun_path permits,
+        // chmod to 0600 and listen before publishing via link(2) so no other user can ever connect.
+        let templatePath = (directory as NSString).appendingPathComponent(".bXXXXXX")
+        let candidateLength = (templatePath as NSString).appendingPathComponent("s").utf8.count
+        let sunPathCapacity = MemoryLayout.size(ofValue: sockaddr_un().sun_path)
+        if candidateLength < sunPathCapacity {
+            var templateBytes = Array(templatePath.utf8CString)
+            guard let created = mkdtemp(&templateBytes) else {
+                throw UpdateControlError.system("mkdtemp", errno)
+            }
+            let tempDir = String(cString: created)
+            let tempSocket = (tempDir as NSString).appendingPathComponent("s")
+            defer {
+                unlink(tempSocket)
+                rmdir(tempDir)
+            }
+            var tempAddress = try UpdateControlSocket.address(tempSocket)
+            let bound = withUnsafePointer(to: &tempAddress) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            guard bound == 0 else { throw UpdateControlError.system("bind", errno) }
+            guard chmod(tempSocket, 0o600) == 0, listen(fd, 8) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
+                throw UpdateControlError.system("listen", errno)
+            }
+            guard link(tempSocket, path) == 0 else {
+                throw UpdateControlError.system("link", errno)
+            }
+        } else {
+            guard chmod(directory, 0o700) == 0 else {
+                throw UpdateControlError.system("chmod", errno)
+            }
+            var address = try UpdateControlSocket.address(path)
+            let bound = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            guard bound == 0 else { throw UpdateControlError.system("bind", errno) }
+            guard chmod(path, 0o600) == 0, listen(fd, 8) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
+                let code = errno; unlink(path); throw UpdateControlError.system("listen", code)
+            }
         }
-        umask(previous)
-        guard bound == 0 else { let code = errno; close(fd); throw UpdateControlError.system("bind", code) }
-        guard chmod(path, 0o600) == 0, listen(fd, 8) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
-            let code = errno; close(fd); unlink(path); throw UpdateControlError.system("listen", code)
-        }
+        started = true
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in self?.acceptOne(fd) }
         let path = self.path

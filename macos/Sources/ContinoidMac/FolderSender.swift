@@ -161,19 +161,24 @@ final class FolderSender {
     /// One phone disconnected: its folders stop where they are.
     func phoneDisconnected(_ phoneID: String) {
         places.cancelAll(phoneID: phoneID)
+        let disconnectedIDs = Set(items.values.filter { $0.phoneID == phoneID }.map(\.id))
+        pendingSheets.removeAll { disconnectedIDs.contains($0.id) }
+        placesWaiting.removeAll { disconnectedIDs.contains($0) }
+        var shouldCloseSheet = false
         for item in Array(items.values) where item.phoneID == phoneID {
             item.inQueue = false
+            let wasStarted = item.startWhenReady
             item.startWhenReady = false
             switch item.state {
             case .running:
                 interruptSession(item)
             case .preparing, .choosing, .queued:
                 if sheet?.id == item.id {
-                    // The sheet goes, and with it the folder (nothing was sent).
-                    closeSheet()
+                    // Closed after this phone's queued sheets are dropped, so no phantom sheet flashes.
+                    shouldCloseSheet = true
+                    if wasStarted { host?.folderEnded(item.id) }
                     continue
                 }
-                pendingSheets.removeAll { $0.id == item.id }
                 if item.journal != nil {
                     item.state = .interrupted
                     item.session = nil
@@ -181,11 +186,13 @@ final class FolderSender {
                     item.scanToken.cancel()
                     end(item, state: .incomplete, text: L10n.text("folders.end.lost", fallback: "Connection lost"), sendAgain: true)
                 }
+                if wasStarted { host?.folderEnded(item.id) }
             default:
                 break
             }
             publish(item)
         }
+        if shouldCloseSheet { closeSheet() }
     }
 
     /// Forget device: its journals, last destination and folders go.
@@ -438,10 +445,13 @@ final class FolderSender {
         }
         if item.resuming, let journal = item.journal, scan.manifestDigest != journal.manifestSha256 {
             // The folder changed since: the phone's journal cannot match. Offer Send again.
+            let started = item.startWhenReady
+            item.startWhenReady = false
             journals.delete(journal.folderTransferId)
             item.journal = nil
             end(item, state: .incomplete, text: L10n.text("folders.end.changed", fallback: "The folder changed since it was sent. Send it again."), sendAgain: true)
             record(item, .folderIncomplete, end: "changed")
+            if started { host?.folderEnded(id) }
             return
         }
         if item.startWhenReady {

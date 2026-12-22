@@ -45,7 +45,7 @@ final class ShareViewController: NSViewController {
         for provider in providers() {
             group.enter()
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                loadFileURL(from: provider) { url in
                     if let url, url.isFileURL { lock.withLock { files.append(url) } }
                     group.leave()
                 }
@@ -72,9 +72,32 @@ final class ShareViewController: NSViewController {
         group.notify(queue: .main) { done(files, links, images, texts) }
     }
 
+    private func loadFileURL(from provider: NSItemProvider, completion: @escaping (URL?) -> Void) {
+        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+            if let url, url.isFileURL {
+                completion(url)
+                return
+            }
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                if let url = item as? URL {
+                    completion(url.isFileURL ? url : nil)
+                } else if let data = item as? Data {
+                    let parsed = URL(dataRepresentation: data, relativeTo: nil)
+                        ?? String(data: data, encoding: .utf8).flatMap { URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                    completion(parsed?.isFileURL == true ? parsed : nil)
+                } else if let text = item as? String, let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    completion(url.isFileURL ? url : nil)
+                } else {
+                    completion(nil)
+                }
+            }
+        }
+    }
+
     /// One kind per hand-off, in Continoid's order: files, else a link, else an image, else text.
     private func handOff(files: [URL], links: [URL], images: [(Data, String)], texts: [String]) {
-        let board = NSPasteboard(name: pasteboardName)
+        let boardName = NSPasteboard.Name("\(pasteboardName.rawValue).\(UUID().uuidString.lowercased())")
+        let board = NSPasteboard(name: boardName)
         board.clearContents()
         if !files.isEmpty {
             board.writeObjects(files as [NSURL])
@@ -91,10 +114,23 @@ final class ShareViewController: NSViewController {
         } else if let text = texts.first {
             board.setString(text, forType: .string)
         } else {
+            board.releaseGlobally()
             extensionContext?.cancelRequest(withError: NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
             return
         }
-        NSWorkspace.shared.open(handoffURL)
-        extensionContext?.completeRequest(returningItems: nil)
+        var components = URLComponents(url: handoffURL, resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "board", value: boardName.rawValue)]
+        let targetURL = components?.url ?? handoffURL
+        NSWorkspace.shared.open(targetURL, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
+            DispatchQueue.main.async {
+                if let error {
+                    board.clearContents()
+                    board.releaseGlobally()
+                    self?.extensionContext?.cancelRequest(withError: error)
+                } else {
+                    self?.extensionContext?.completeRequest(returningItems: nil)
+                }
+            }
+        }
     }
 }

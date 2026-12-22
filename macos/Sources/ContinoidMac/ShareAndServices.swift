@@ -72,10 +72,31 @@ enum ShareHandoff {
         return nil
     }
 
+    /// Resolves the per-share pasteboard carried in `url`, falling back to the legacy shared board.
+    static func pasteboard(for url: URL) -> NSPasteboard {
+        let prefix = "\(pasteboardName.rawValue)."
+        if let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "board" })?.value,
+           value.hasPrefix(prefix) {
+            let suffix = value.dropFirst(prefix.count)
+            if !suffix.isEmpty, suffix.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) {
+                return NSPasteboard(name: NSPasteboard.Name(value))
+            }
+        }
+        return NSPasteboard(name: pasteboardName)
+    }
+
     /// Reads and clears what the extension left. Empty when nothing is waiting.
     static func take(from pasteboard: NSPasteboard = NSPasteboard(name: pasteboardName)) -> [DropPayload] {
         let payloads = DropPayload.from(pasteboard: pasteboard)
         pasteboard.clearContents()
+        return payloads
+    }
+
+    /// Reads, clears and releases a per-share pasteboard identified by `url`.
+    static func take(for url: URL) -> [DropPayload] {
+        let board = pasteboard(for: url)
+        let payloads = take(from: board)
+        if board.name != pasteboardName { board.releaseGlobally() }
         return payloads
     }
 }
@@ -85,8 +106,8 @@ enum ShareHandoff {
 @MainActor
 final class ContinoidAppDelegate: NSObject, NSApplicationDelegate {
     private let phone = PhoneURLHandler()
-    private var pendingShares = 0
-    private var onShare: (() -> Void)?
+    private var pendingShareURLs: [URL] = []
+    private var onShareURL: ((URL) -> Void)?
     private var onContactCall: ((String, String?) -> Void)?
     private var onOpenCallsWindow: ((String) -> Void)?
     private var onDidFinishLaunching: (() -> Void)?
@@ -104,9 +125,14 @@ final class ContinoidAppDelegate: NSObject, NSApplicationDelegate {
 
     /// Shares that arrived before the menu bar was ready are delivered once it is.
     func configure(onShare: @escaping () -> Void) {
-        self.onShare = onShare
-        for _ in 0..<pendingShares { onShare() }
-        pendingShares = 0
+        configure(onShareURL: { _ in onShare() })
+    }
+
+    func configure(onShareURL: @escaping (URL) -> Void) {
+        self.onShareURL = onShareURL
+        let queued = pendingShareURLs
+        pendingShareURLs.removeAll()
+        for url in queued { onShareURL(url) }
     }
 
     /// After launch (applying the menu-bar icon visibility), and reopening Continoid from Finder or Spotlight
@@ -123,7 +149,11 @@ final class ContinoidAppDelegate: NSObject, NSApplicationDelegate {
         if !others.isEmpty { phone.application(application, open: others) }
         for action in continoidCalls { handleContinoidCall(action) }
         guard !shares.isEmpty else { return }
-        if let onShare { onShare() } else { pendingShares += 1 }
+        if let onShareURL {
+            for url in shares { onShareURL(url) }
+        } else {
+            pendingShareURLs.append(contentsOf: shares)
+        }
     }
 
     private func handleContinoidCall(_ action: ShareHandoff.CallLinkAction) {
@@ -335,6 +365,30 @@ struct QuickSendView: View {
     }
 }
 
+/// Keep each Share/Services request separate until its chooser is accepted or dismissed.
+struct QuickSendQueue {
+    struct Request {
+        let id = UUID()
+        let payloads: [DropPayload]
+    }
+
+    private(set) var current: Request?
+    private var pending: [Request] = []
+
+    mutating func enqueue(_ payloads: [DropPayload]) {
+        guard !payloads.isEmpty else { return }
+        pending.append(Request(payloads: payloads))
+    }
+
+    mutating func next() -> Request? {
+        guard current == nil, !pending.isEmpty else { return nil }
+        current = pending.removeFirst()
+        return current
+    }
+
+    mutating func finish() { current = nil }
+}
+
 /// Shows the chooser for what came in through Share, Services or a share picker.
 @MainActor
 final class QuickSendController: NSObject, NSWindowDelegate {
@@ -347,11 +401,22 @@ final class QuickSendController: NSObject, NSWindowDelegate {
     private var override: SendOptimization?
     private let estimator = SendEstimator()
     private var savingObservation: AnyCancellable?
+    private var requests = QuickSendQueue()
 
-    func attach(pairing: PairingCoordinator) { self.pairing = pairing }
+    func attach(pairing: PairingCoordinator) {
+        self.pairing = pairing
+        presentNext()
+    }
 
     func present(_ payloads: [DropPayload]) {
-        guard let pairing, !payloads.isEmpty else { return }
+        requests.enqueue(payloads)
+        presentNext()
+    }
+
+    private func presentNext() {
+        guard let pairing, let request = requests.next() else { return }
+        let payloads = request.payloads
+        let requestID = request.id
         let preferences = SendPreferences.shared
         override = nil
         state = QuickSendState()
@@ -363,14 +428,19 @@ final class QuickSendController: NSObject, NSWindowDelegate {
         let urls = payloads.flatMap { payload -> [URL] in if case let .files(list) = payload { return list } else { return [] } }
         estimator.update(urls: urls, options: state.optimization)
         savingObservation = estimator.$saving.sink { [weak self] value in
-            self?.state.saving = value
-            DispatchQueue.main.async { self?.render() }
+            guard let self, self.requests.current?.id == requestID else { return }
+            self.state.saving = value
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.requests.current?.id == requestID else { return }
+                self.render()
+            }
         }
         Task.detached(priority: .userInitiated) { [weak self] in
             let bytes = SendSizing.bytes(payloads)
             await MainActor.run { [weak self] in
-                self?.state.bytes = bytes
-                self?.render()
+                guard let self, self.requests.current?.id == requestID else { return }
+                self.state.bytes = bytes
+                self.render()
             }
         }
         render()
@@ -382,16 +452,22 @@ final class QuickSendController: NSObject, NSWindowDelegate {
     }
 
     private func render() {
-        guard let pairing else { return }
+        guard let pairing, let requestID = requests.current?.id else { return }
         state.devices = sendTargets(pairing).map { target in
             DropTileDevice(id: target.id, name: target.name, battery: target.battery,
                            freeSpace: pairing.freeSpaceGate(needed: needed(), deviceID: target.id))
         }
         var actions = QuickSendActions()
-        actions.pick = { [weak self] target in self?.pick(target) }
-        actions.cancel = { [weak self] in self?.close() }
+        actions.pick = { [weak self] target in
+            guard let self, self.requests.current?.id == requestID else { return }
+            self.pick(target)
+        }
+        actions.cancel = { [weak self] in
+            guard let self, self.requests.current?.id == requestID else { return }
+            self.close()
+        }
         actions.changeOptimization = { [weak self] options in
-            guard let self else { return }
+            guard let self, self.requests.current?.id == requestID else { return }
             override = options
             state.optimization = options
             let urls = state.payloads.flatMap { payload -> [URL] in if case let .files(list) = payload { return list } else { return [] } }
@@ -452,8 +528,17 @@ final class QuickSendController: NSObject, NSWindowDelegate {
 
     func close() {
         ContinoidWindows.orderOut(panel)
-        savingObservation = nil
+        finishRequest()
     }
 
-    func windowWillClose(_ notification: Notification) { savingObservation = nil }
+    func windowWillClose(_ notification: Notification) { finishRequest() }
+
+    private func finishRequest() {
+        guard requests.current != nil else { return }
+        requests.finish()
+        savingObservation = nil
+        estimator.update(urls: [], options: state.optimization)
+        // Reopen only after AppKit has finished closing or ordering out the previous chooser.
+        DispatchQueue.main.async { [weak self] in self?.presentNext() }
+    }
 }

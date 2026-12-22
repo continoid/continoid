@@ -71,7 +71,7 @@ struct ContinoidApp: App {
             }
         )
         // The Share extension's hand-off: what it put on the private pasteboard goes to the chooser.
-        appDelegate.configure(onShare: { QuickSendController.shared.present(ShareHandoff.take()) })
+        appDelegate.configure(onShareURL: { QuickSendController.shared.present(ShareHandoff.take(for: $0)) })
         // Send screenshots automatically: new screenshots on this Mac go to the selected phone (ScreenshotAutoSync.swift).
         ScreenshotAutoSync.shared.start { [weak pairing] url in
             pairing?.sendAutomaticScreenshot(url)
