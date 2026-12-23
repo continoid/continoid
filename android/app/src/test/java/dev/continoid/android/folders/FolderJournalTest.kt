@@ -129,6 +129,22 @@ class FolderJournalTest {
     }
 
     @Test
+    fun cleanupOnlyJournalDropsUnresolvableOpenPart() {
+        val backing = MemoryTreeStore()
+        val store = object : TreeStore by backing {
+            override fun idOf(uri: String): String? = if (uri == "unresolvable") null else backing.idOf(uri)
+        }
+        val journals = FolderJournals(temp.newFolder(), clock::read)
+        journals.create(id, header()).apply {
+            part(0, "unresolvable")
+            cleanupOnly()
+            close()
+        }
+        journals.recover { store }
+        assertNull(journals.read(id))
+    }
+
+    @Test
     fun journalsOlderThanTheWindowAreDroppedAndForgetDeviceDropsItsOwn() {
         val dir = temp.newFolder()
         val journals = FolderJournals(dir, clock::read)

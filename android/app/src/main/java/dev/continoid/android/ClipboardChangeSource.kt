@@ -114,11 +114,11 @@ class LogcatClipboardSource(
                             false
                         } else {
                             process = proc
+                            mutableStatus.value = BackgroundClipboardStatus.READY
                             true
                         }
                     }
                     if (!shouldRead) return@runCatching
-                    mutableStatus.value = BackgroundClipboardStatus.READY
                     BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
                         while (active.get()) {
                             val line = reader.readLine() ?: break

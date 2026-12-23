@@ -63,7 +63,7 @@ pub fn parse_udp_url(url: &str) -> Option<(String, u16)> {
             tail.strip_prefix(':')?.parse().ok()?
         };
         (addr, port)
-    } else if hostport.bytes().filter(|&b| b == b':').count() > 1 {
+    } else if hostport.parse::<std::net::Ipv6Addr>().is_ok() {
         // Bare IPv6 literal without brackets: treat the whole string as the host with default port.
         (hostport, 3478)
     } else {
@@ -167,37 +167,38 @@ impl Allocation {
         let relayed = reply.xor_address(stun::ATTR_XOR_RELAYED_ADDRESS).ok_or("no relayed address")?;
         let mapped = reply.xor_address(stun::ATTR_XOR_MAPPED_ADDRESS).unwrap_or(server);
         let lifetime = Duration::from_secs(u64::from(reply.u32(stun::ATTR_LIFETIME).unwrap_or(600)));
+        if lifetime.is_zero() {
+            return Err("zero lifetime".into());
+        }
         mux.add_turn(server);
         let mut seed = [0u8; 2];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut seed).expect("random");
         mux.seed_channels(server, u16::from_be_bytes(seed));
-        let refresh_interval = if lifetime.is_zero() {
-            None
-        } else {
-            Some(Duration::from_secs((lifetime.as_secs() / 2).clamp(1, 240)))
-        };
+        let mut refresh_interval = Duration::from_secs((lifetime.as_secs() / 2).clamp(1, 240));
         let allocation = Arc::new(Allocation { relayed: canonical(relayed), mapped: canonical(mapped), lifetime, ..partial });
         let keeper = Arc::downgrade(&allocation);
-        if let Some(interval) = refresh_interval {
-            tokio::spawn(async move {
-                // Refresh before the server-granted lifetime lapses, and at least every 4 minutes so
-                // channels (10 minutes) and permissions (5) stay bound.
-                loop {
-                    tokio::time::sleep(interval).await;
-                    let Some(allocation) = keeper.upgrade() else { break };
-                    if !allocation.refresh_or_die(600).await {
+        tokio::spawn(async move {
+            // Refresh before the server-granted lifetime lapses, and at least every 4 minutes so
+            // channels (10 minutes) and permissions (5) stay bound.
+            loop {
+                tokio::time::sleep(refresh_interval).await;
+                let Some(allocation) = keeper.upgrade() else { break };
+                match allocation.refresh_lifetime(600).await {
+                    Ok(granted) if !granted.is_zero() => {
+                        refresh_interval = Duration::from_secs((granted.as_secs() / 2).clamp(1, 240));
+                    }
+                    _ => {
+                        allocation.dead.store(true, Ordering::Relaxed);
                         break;
                     }
-                    let permitted = allocation.mux.permitted(allocation.server);
-                    let _ = allocation.permit(&permitted).await;
-                    for peer in allocation.mux.channel_peers(allocation.server) {
-                        let _ = allocation.bind(peer).await;
-                    }
                 }
-            });
-        } else {
-            allocation.dead.store(true, Ordering::Relaxed);
-        }
+                let permitted = allocation.mux.permitted(allocation.server);
+                let _ = allocation.permit(&permitted).await;
+                for peer in allocation.mux.channel_peers(allocation.server) {
+                    let _ = allocation.bind(peer).await;
+                }
+            }
+        });
         Ok(allocation)
     }
 
@@ -274,14 +275,19 @@ impl Allocation {
         self.dead.load(Ordering::Relaxed)
     }
 
+    async fn refresh_lifetime(&self, lifetime: u32) -> Result<Duration, String> {
+        let reply = self
+            .authed(|| {
+                let mut m = Message::request(stun::REFRESH);
+                m.add(stun::ATTR_LIFETIME, lifetime.to_be_bytes().to_vec());
+                m
+            })
+            .await?;
+        Ok(Duration::from_secs(u64::from(reply.u32(stun::ATTR_LIFETIME).unwrap_or(lifetime))))
+    }
+
     pub async fn refresh(&self, lifetime: u32) -> Result<(), String> {
-        self.authed(|| {
-            let mut m = Message::request(stun::REFRESH);
-            m.add(stun::ATTR_LIFETIME, lifetime.to_be_bytes().to_vec());
-            m
-        })
-        .await
-        .map(|_| ())
+        self.refresh_lifetime(lifetime).await.map(|_| ())
     }
 
     /// Binds a channel to `peer` (which also installs the permission). Idempotent.
@@ -378,6 +384,8 @@ mod tests {
         assert_eq!(parse_udp_url("turn:[2001:db8::1]"), Some(("2001:db8::1".into(), 3478)));
         assert_eq!(parse_udp_url("turn:2001:db8::1"), Some(("2001:db8::1".into(), 3478)));
         assert_eq!(parse_udp_url("turn:[2001:db8::1"), None);
+        assert_eq!(parse_udp_url("turn:relay.example.com:3478:extra"), None);
+        assert_eq!(parse_udp_url("turn:foo:bar:baz"), None);
         assert_eq!(parse_udp_url("turn:a:3478?transport=tcp"), None);
         assert_eq!(parse_udp_url("turns:a:5349?transport=tcp"), None);
     }

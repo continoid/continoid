@@ -123,8 +123,9 @@ function badge(ok) {
   ext.storage.local.set({ badgeClearAt }).catch(() => {});
   clearBadgeWhenDue();
   // MV3 service workers may suspend before 4s; an alarm guarantees the badge clears on wake.
+  // Use 1 minute to match CHROME_MIN (116) and FIREFOX_MIN (115) without clamping or warnings.
   if (ext.alarms && typeof ext.alarms.create === 'function') {
-    ext.alarms.create(BADGE_ALARM, { delayInMinutes: 0.5 });
+    ext.alarms.create(BADGE_ALARM, { delayInMinutes: 1 });
   }
 }
 

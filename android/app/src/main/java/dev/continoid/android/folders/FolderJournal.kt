@@ -139,7 +139,11 @@ class FolderJournals(private val directory: File, private val clock: () -> Long 
             }
             record.openParts.forEach { (entry, uri) ->
                 if (entry in record.openReplaces) return@forEach
-                val id = store.idOf(uri) ?: return@forEach
+                val id = store.idOf(uri)
+                if (id == null) {
+                    writer.abandoned(entry)
+                    return@forEach
+                }
                 if (runCatching { store.deleteIfPresent(id) }.isSuccess) writer.abandoned(entry)
             }
         } finally {

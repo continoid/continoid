@@ -59,6 +59,7 @@ class FakeDocumentsProvider : DocumentsProvider() {
 
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor = MatrixCursor(projection ?: columns).also {
         if (documentId == failingDocument) throw java.io.FileNotFoundException("temporarily unavailable")
+        if (documentId == missingIllegalArgumentDocument) throw IllegalArgumentException("missing document")
         val target = file(documentId)
         if (!target.exists()) throw java.io.FileNotFoundException(documentId)
         row(it, target)
@@ -90,6 +91,7 @@ class FakeDocumentsProvider : DocumentsProvider() {
 
     override fun deleteDocument(documentId: String) {
         if (documentId == failingDocument) throw IllegalStateException("temporarily unavailable")
+        if (documentId == missingIllegalArgumentDocument) throw IllegalArgumentException("missing document")
         val target = file(documentId)
         if (!target.exists()) throw java.io.FileNotFoundException(documentId)
         check(target.deleteRecursively())
@@ -104,6 +106,7 @@ class FakeDocumentsProvider : DocumentsProvider() {
         lateinit var base: File
         var queries = 0
         var failingDocument: String? = null
+        var missingIllegalArgumentDocument: String? = null
     }
 }
 
@@ -121,6 +124,7 @@ class SafTreeStoreTest {
         FakeDocumentsProvider.base = base
         FakeDocumentsProvider.queries = 0
         FakeDocumentsProvider.failingDocument = null
+        FakeDocumentsProvider.missingIllegalArgumentDocument = null
         val info = ProviderInfo().apply {
             authority = FakeDocumentsProvider.AUTHORITY
             exported = true
@@ -271,6 +275,19 @@ class SafTreeStoreTest {
         FakeDocumentsProvider.failingDocument = null
         store.deleteIfPresent(file)
         assertFalse(File(base, "temp.txt").exists())
+    }
+
+    @Test
+    fun deleteIfPresentTreatsIllegalArgumentAsMissingWhenTreeIsReachable() {
+        val file = store.createFile(store.rootId, "gone.txt")
+        File(base, "gone.txt").delete()
+        FakeDocumentsProvider.missingIllegalArgumentDocument = file
+        assertTrue(store.reachable())
+        store.deleteIfPresent(file)
+
+        base.deleteRecursively()
+        assertFalse(store.reachable())
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { store.deleteIfPresent(file) }
     }
 
     @Test

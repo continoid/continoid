@@ -282,6 +282,7 @@ final class BrowserHostServer: @unchecked Sendable {
     private let handler: Handler
     private let peerUID: (Int32) -> uid_t?
     private let queue = DispatchQueue(label: "com.continoid.app.browser-host", attributes: .concurrent)
+    private let queueKey = DispatchSpecificKey<Void>()
     private let lock = NSLock()
     private var source: DispatchSourceRead?
     private var stopped: DispatchSemaphore?
@@ -293,10 +294,13 @@ final class BrowserHostServer: @unchecked Sendable {
         self.path = path
         self.peerUID = peerUID
         self.handler = handler
+        queue.setSpecific(key: queueKey, value: ())
     }
 
     deinit {
-        stop()
+        source?.cancel()
+        source = nil
+        stopped = nil
     }
 
     func start() throws {
@@ -341,8 +345,17 @@ final class BrowserHostServer: @unchecked Sendable {
                 throw UpdateControlError.system("link", errno)
             }
         } else {
-            guard chmod(directory, 0o700) == 0 else {
-                throw UpdateControlError.system("chmod", errno)
+            var dirInfo = stat()
+            guard lstat(directory, &dirInfo) == 0,
+                  (dirInfo.st_mode & S_IFMT) == S_IFDIR,
+                  dirInfo.st_uid == getuid(),
+                  (dirInfo.st_mode & 0o1000) == 0 else {
+                throw UpdateControlError.system("chmod", EPERM)
+            }
+            if (dirInfo.st_mode & 0o077) != 0 {
+                guard chmod(directory, 0o700) == 0 else {
+                    throw UpdateControlError.system("chmod", errno)
+                }
             }
             var address = try UpdateControlSocket.address(path)
             let bound = withUnsafePointer(to: &address) {
@@ -368,9 +381,12 @@ final class BrowserHostServer: @unchecked Sendable {
     func stop() {
         guard let source else { return }
         self.source = nil
-        source.cancel()
-        stopped?.wait()
+        let semaphore = stopped
         stopped = nil
+        source.cancel()
+        if DispatchQueue.getSpecific(key: queueKey) == nil {
+            semaphore?.wait()
+        }
     }
 
     private func acceptOne(_ listener: Int32) {

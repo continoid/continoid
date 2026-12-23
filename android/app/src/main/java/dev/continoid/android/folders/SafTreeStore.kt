@@ -118,22 +118,27 @@ class SafTreeStore(private val resolver: ContentResolver, val treeUri: Uri) : Tr
         guarded { if (!DocumentsContract.deleteDocument(resolver, documentUri(id))) throw IOException("delete failed") }
     }
 
+    private fun isNotFound(error: Throwable): Boolean =
+        error is FileNotFoundException || error is IllegalArgumentException ||
+            error.cause is FileNotFoundException || error.cause is IllegalArgumentException
+
     override fun deleteIfPresent(id: String) {
         try {
             delete(id)
         } catch (error: IOException) {
             // Only drop the journal entry when the document is gone while the tree itself is still reachable.
-            val deletionNotFound = error.cause is FileNotFoundException
+            val deletionNotFound = isNotFound(error)
             val missing = try {
                 val cursor = resolver.query(documentUri(id), arrayOf(Document.COLUMN_DOCUMENT_ID), null as android.os.Bundle?, null)
                 // A null cursor can also be a provider failure. Require an explicit not-found error
                 // from the deletion itself or a successful, empty query, and a reachable tree.
                 (cursor?.use {
-                    !it.moveToFirst() && !it.extras.getBoolean(DocumentsContract.EXTRA_LOADING) &&
-                        !it.extras.containsKey(DocumentsContract.EXTRA_ERROR)
+                    val extras = it.extras
+                    !it.moveToFirst() && extras?.getBoolean(DocumentsContract.EXTRA_LOADING) != true &&
+                        extras?.containsKey(DocumentsContract.EXTRA_ERROR) != true
                 } ?: deletionNotFound) && reachable()
             } catch (queryError: Exception) {
-                val notFound = queryError is FileNotFoundException || queryError.cause is FileNotFoundException
+                val notFound = isNotFound(queryError)
                 deletionNotFound && notFound && reachable()
             }
             if (!missing) throw error
