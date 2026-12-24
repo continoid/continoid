@@ -1,8 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.0.6
 
 - Fixed Android not reconnecting to a Mac reached over Tailscale after it was paired by address or set as a trusted device: tailnet addresses are now dialled through the active tailnet VPN, including on mobile data. Reconnects also retry when network access returns.
+- Improved on-device verification code model availability and clipboard reliability on macOS.
+- Hardened Android updater cancellation, clipboard log reading, and folder journal cleanup during storage recovery.
+- Fixed macOS share extension queuing, USB close races, global hotkeys, and browser helper socket setup.
+- Used alarms to clear the browser extension badge and preserved the popup user gesture.
+- Hardened rendezvous URL checks, TURN handling, FFI, and hub compaction in the Connect anywhere core.
+- Added coturn STUN health checks to relay compose files and applied `auto_updates` to all Macs in the Homebrew cask.
+- Updated Android Gradle Plugin (`com.android.application` and `com.android.library`) to `9.5.3` and added concurrency cancellation to CI workflows.
 
 ## 1.0.5
 

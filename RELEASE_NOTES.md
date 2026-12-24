@@ -1,14 +1,14 @@
-# Continoid 1.0.5
+# Continoid 1.0.6
 
 Continoid connects an Android phone and a Mac locally first: sync your clipboard, handle notifications, calls, and texts, share screens, and transfer files over Wi-Fi, USB, Tailscale, or an optional self-hosted encrypted relay.
 
-## What's new in 1.0.5
+## What's new in 1.0.6
 
-- **USB:** Pair Android with your Mac using a compatible USB data cable or connect an existing paired device. The app automatically prefers USB and reconnects over Wi-Fi when unplugged. Android Open Accessory uses the existing encrypted pairing and requires no USB debugging.
-- **Screen-sharing handoff:** Screen sharing in either direction and extended Mac displays on Android tablets can resume when you plug in or unplug during a brief handoff. Screen control can be started again after the switch. Active file transfers defer switching onto USB until they finish.
-- **Android support:** The APK now includes 32-bit ARM (`armeabi-v7a`) native libraries in addition to ARM64 and x86_64.
-- **Setup and settings:** Updated wording and controls across phone and tablet experiences on both apps.
-- **Updates:** Stable and Beta are the available channels. Existing Nightly selections migrate to Beta, and setup uses the built-in app updater.
+- **Tailscale reconnection:** Fixed Android not reconnecting to a Mac reached over Tailscale after pairing by address or marking it as a trusted device. Tailnet addresses now dial through the active tailnet VPN, including on mobile data, and retry when network access returns.
+- **macOS reliability:** Improved on-device verification code model availability and clipboard reliability, and fixed share extension queuing, USB close races, global hotkeys, and browser helper socket setup.
+- **Android reliability:** Hardened updater cancellation, clipboard change log reading, and folder journal cleanup so recovery state is retained until storage recovery succeeds.
+- **Browser extension & relay:** Used alarms to clear the browser extension badge while keeping the popup gesture, hardened Connect anywhere URL checks, TURN handling, FFI, and hub compaction, and added coturn STUN health checks.
+- **Packaging & tooling:** Applied `auto_updates` to all Macs in the Homebrew cask, updated Android Gradle Plugin (`com.android.application` and `com.android.library`) to `9.5.3`, and added CI concurrency cancellation.
 
 ## Install
 
