@@ -398,7 +398,7 @@ final class CodeModelTests: XCTestCase {
                        manifestURL: URL(string: prefix + "models/otp-model.json"), assetURLPrefix: prefix,
                        spaceQuery: { _ in space }, makeRunner: { runner }, pinned: pinned,
                        useAppleIntelligence: useAppleIntelligence, appleAvailability: appleAvailability,
-                       availabilityWatchInterval: availabilityWatchInterval, checksum: checksum)
+                       availabilityWatchInterval: availabilityWatchInterval, watchNetwork: false, checksum: checksum)
     }
 
     @MainActor

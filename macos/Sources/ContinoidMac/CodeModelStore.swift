@@ -334,6 +334,7 @@ final class CodeModelStore: ObservableObject {
     private var rate = TransferRate()
     private var lastPublish: TimeInterval = 0
     private var lastManifestFetch: Date?
+    private let watchNetwork: Bool
     private var monitor: NWPathMonitor?
     private var availabilityWatcher: Task<Void, Never>?
     private var readingEnabled = false
@@ -356,6 +357,7 @@ final class CodeModelStore: ObservableObject {
          useAppleIntelligence: Bool = false,
          appleAvailability: @escaping () -> AppleIntelligenceAvailability = { AppleCodeSource.availability },
          availabilityWatchInterval: UInt64 = CodeModelStore.defaultAvailabilityWatchInterval,
+         watchNetwork: Bool = true,
          checksum: @escaping @Sendable (URL) async -> String? = { url in
              await Task.detached(priority: .utility) { try? sha256Hex(of: url) }.value
          }) {
@@ -363,6 +365,7 @@ final class CodeModelStore: ObservableObject {
         self.useAppleIntelligence = useAppleIntelligence
         self.appleAvailability = appleAvailability
         self.availabilityWatchInterval = availabilityWatchInterval
+        self.watchNetwork = watchNetwork
         self.checksum = checksum
         self.pinned = pinned
         self.transport = transport
@@ -838,7 +841,7 @@ final class CodeModelStore: ObservableObject {
 
     /// Back online after a lost connection: the download carries on by itself.
     private func startMonitor() {
-        guard monitor == nil else { return }
+        guard watchNetwork, monitor == nil else { return }
         let created = NWPathMonitor()
         let owner = WeakCodeModelStore(self)
         created.pathUpdateHandler = { path in
