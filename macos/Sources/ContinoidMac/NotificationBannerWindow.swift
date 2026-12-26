@@ -312,6 +312,8 @@ final class NotificationBannerWindowController {
     var onOpenConversation: ((String, Int?) -> Void)?
     /// Lowest occupied Y edge in screen coordinates from higher-priority overlays (Call / Code cards).
     var avoidMinY: () -> CGFloat? = { nil }
+    /// Where the stack positions itself. Tests replace this with an off-screen rect.
+    var screenVisibleFrame: @MainActor () -> NSRect? = { (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame }
     var visiblePanels: [NSPanel] { entries.map(\.panel) }
 
     private struct Entry {
@@ -517,8 +519,7 @@ final class NotificationBannerWindowController {
     }
 
     private func layoutStack() {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let visible = screen.visibleFrame
+        guard let visible = screenVisibleFrame() else { return }
         let margin: CGFloat = 16
         let gap: CGFloat = 10
         var topY = visible.maxY - margin

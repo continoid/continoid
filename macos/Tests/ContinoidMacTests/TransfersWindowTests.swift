@@ -327,6 +327,7 @@ final class TransfersWindowChromeTests: XCTestCase {
         }
         .frame(width: 820, height: 640)
         window.contentView = NSHostingView(rootView: probe.ignoresSafeArea())
+        prepareInvisibleTestWindow(window)
         window.orderFrontRegardless()
         defer { window.orderOut(nil); window.close() }
         window.placeWindowButtons()

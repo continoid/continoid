@@ -64,14 +64,24 @@ final class WindowLifecycleTests: XCTestCase {
         wait(for: [waited], timeout: seconds + 5)
     }
 
-    /// A Tray-like panel: titled, closable, non-activating, with a button to anchor a popover.
-    private func makePanel() -> (StatusPanel, NSButton) {
-        let panel = StatusPanel(contentRect: NSRect(x: 200, y: 200, width: 340, height: 320),
-                                styleMask: [.titled, .closable, .fullSizeContentView, .resizable, .utilityWindow, .nonactivatingPanel],
+    /// A Tray-like panel: non-activating, with a button to anchor a popover. Kept off-screen unless
+    /// a test needs the titled close button (`performClose`), in which case it is rendered invisible.
+    private func makePanel(titled: Bool = false) -> (StatusPanel, NSButton) {
+        let style: NSWindow.StyleMask = titled
+            ? [.titled, .closable, .fullSizeContentView, .resizable, .utilityWindow, .nonactivatingPanel]
+            : [.borderless, .closable, .nonactivatingPanel]
+        let panel = StatusPanel(contentRect: NSRect(x: -10_000, y: -10_000, width: 340, height: 320),
+                                styleMask: style,
                                 backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.level = .floating
+        if titled {
+            prepareInvisibleTestWindow(panel)
+        } else {
+            panel.animationBehavior = .none
+            panel.hasShadow = false
+        }
         let button = NSButton(title: "Original, no location", target: nil, action: nil)
         button.frame = NSRect(x: 20, y: 20, width: 200, height: 28)
         panel.contentView?.addSubview(button)
@@ -90,6 +100,9 @@ final class WindowLifecycleTests: XCTestCase {
         controller.view = NSView(frame: NSRect(x: 0, y: 0, width: 326, height: 300))
         popover.contentViewController = controller
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+        if button.window?.alphaValue == 0, let popoverWindow = controller.view.window {
+            prepareInvisibleTestWindow(popoverWindow)
+        }
         XCTAssertTrue(popover.isShown, "the popover did not open")
         return popover
     }
@@ -114,7 +127,7 @@ final class WindowLifecycleTests: XCTestCase {
 
     /// The close button and Command-W go through AppKit, not ContinoidWindows.
     func testCloseButtonAlsoTakesThePopover() {
-        let (panel, button) = makePanel()
+        let (panel, button) = makePanel(titled: true)
         let popover = showPopover(from: button)
         panel.performClose(nil)
         spin(0.3)
@@ -172,9 +185,11 @@ final class WindowLifecycleTests: XCTestCase {
     func testSheetEndsBeforeItsWindowCloses() {
         let parent = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 500, height: 400), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         parent.isReleasedWhenClosed = false
+        prepareInvisibleTestWindow(parent)
         parent.orderFrontRegardless()
         let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         sheet.isReleasedWhenClosed = false
+        prepareInvisibleTestWindow(sheet)
         windows += [parent, sheet]
         parent.beginSheet(sheet)
         spin(0.4)
@@ -235,6 +250,7 @@ final class WindowLifecycleTests: XCTestCase {
         let toast = DropToastController()
         // Pinned: the machine's own Reduce Motion setting would otherwise pick the path under test.
         toast.reduceMotion = { false }
+        toast.screenVisibleFrame = { testOffscreenVisibleFrame }
         for round in 0..<20 {
             toast.show(DropToastModel(text: "Sent \(round)", actions: []), near: nil, seconds: 60)
             if round.isMultiple(of: 3) { pendingFades.forEach { $0() }; pendingFades = [] }
@@ -264,6 +280,7 @@ final class WindowLifecycleTests: XCTestCase {
         ContinoidWindows.fadeDeadline = 0.05
         let toast = DropToastController()
         toast.reduceMotion = { true }
+        toast.screenVisibleFrame = { testOffscreenVisibleFrame }
         for round in 0..<20 {
             toast.show(DropToastModel(text: "Sent \(round)", actions: []), near: nil, seconds: 60)
             toast.hide()

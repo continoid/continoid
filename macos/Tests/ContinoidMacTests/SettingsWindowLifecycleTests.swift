@@ -16,6 +16,7 @@ final class SettingsWindowLifecycleTests: XCTestCase {
         events = []
         let content = NSHostingController(rootView: Text("Synthetic fixture"))
         window = SettingsWindow.make(content: content, title: "Private fixture title", frameAutosaveName: nil)
+        prepareInvisibleTestWindow(window)
         window.onLifecycle = { [unowned self] in events.append($0) }
     }
 
@@ -56,6 +57,7 @@ final class SettingsWindowLifecycleTests: XCTestCase {
         let panel = MenuBarStatusController(content: NSHostingController(rootView: AnyView(Text("Panel fixture"))))
         panel.reduceMotion = { true }
         panel.currentEvent = { nil }
+        panel.screenVisibleFrame = { testOffscreenVisibleFrame }
         defer {
             panel.close(animated: false)
             NSStatusBar.system.removeStatusItem(panel.statusItem)
@@ -84,7 +86,8 @@ final class SettingsWindowLifecycleTests: XCTestCase {
     func testTitlebarTrafficLightsStayVisibleAndClickableAboveFullSizeContent() throws {
         func assertTrafficLightsOnTop(_ testWindow: NSWindow, headerHeight: CGFloat, label: String) throws {
             testWindow.isReleasedWhenClosed = false
-            ContinoidWindows.activateAndShow(testWindow)
+            prepareInvisibleTestWindow(testWindow)
+            testWindow.orderFrontRegardless()
             testWindow.layoutIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.15))
             defer {

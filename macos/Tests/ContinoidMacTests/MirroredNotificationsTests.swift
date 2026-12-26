@@ -88,11 +88,17 @@ final class MirroredNotificationsTests: XCTestCase {
         XCTAssertTrue(mirroredBannerActions([reply], smsReply: false, codeReference: nil)[0].allowsReply)
     }
 
+    private func makeBannerController() -> NotificationBannerWindowController {
+        let controller = NotificationBannerWindowController()
+        controller.screenVisibleFrame = { testOffscreenVisibleFrame }
+        return controller
+    }
+
     func testBannerUpdatesInPlaceAndRepostsCannotReopenIt() throws {
         _ = NSApplication.shared
         let savedUnavailable = ContinoidWindows.screenUnavailable
         ContinoidWindows.screenUnavailable = { false }
-        let controller = NotificationBannerWindowController()
+        let controller = makeBannerController()
         defer {
             controller.hideAll()
             ContinoidWindows.screenUnavailable = savedUnavailable
@@ -116,7 +122,7 @@ final class MirroredNotificationsTests: XCTestCase {
         _ = NSApplication.shared
         let savedUnavailable = ContinoidWindows.screenUnavailable
         ContinoidWindows.screenUnavailable = { false }
-        let controller = NotificationBannerWindowController()
+        let controller = makeBannerController()
         defer {
             controller.hideAll()
             ContinoidWindows.screenUnavailable = savedUnavailable
@@ -140,7 +146,7 @@ final class MirroredNotificationsTests: XCTestCase {
         _ = NSApplication.shared
         let savedUnavailable = ContinoidWindows.screenUnavailable
         ContinoidWindows.screenUnavailable = { false }
-        let controller = NotificationBannerWindowController()
+        let controller = makeBannerController()
         defer {
             controller.hideAll()
             ContinoidWindows.screenUnavailable = savedUnavailable
@@ -161,7 +167,7 @@ final class MirroredNotificationsTests: XCTestCase {
         _ = NSApplication.shared
         let savedUnavailable = ContinoidWindows.screenUnavailable
         ContinoidWindows.screenUnavailable = { false }
-        let controller = NotificationBannerWindowController()
+        let controller = makeBannerController()
         defer {
             controller.hideAll()
             ContinoidWindows.screenUnavailable = savedUnavailable

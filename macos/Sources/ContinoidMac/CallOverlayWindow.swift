@@ -16,6 +16,8 @@ struct CallOverlayEnvironment {
     var transitionDeadline: TimeInterval = 0.6
     /// How often the card is checked while it is on screen or not yet confirmed gone.
     var watchdogInterval: TimeInterval = 2
+    /// Where the card positions itself. Tests replace this with an off-screen rect.
+    var screenVisibleFrame: @MainActor () -> NSRect? = { (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame }
 
     static var live: CallOverlayEnvironment {
         CallOverlayEnvironment(
@@ -317,9 +319,8 @@ final class CallOverlayWindowController {
     }
 
     private func position(_ window: NSWindow) {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        guard let visible = environment.screenVisibleFrame() else { return }
         let frame = window.frame
-        let visible = screen.visibleFrame
         window.setFrameOrigin(NSPoint(
             x: visible.maxX - frame.width - 16,
             y: visible.maxY - frame.height - 16

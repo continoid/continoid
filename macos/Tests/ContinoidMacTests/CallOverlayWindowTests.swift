@@ -39,7 +39,8 @@ final class CallOverlayWindowTests: XCTestCase {
                 windowServerShows: { [unowned self] _ in windowServerShows },
                 fadeDuration: 0.01,
                 transitionDeadline: deadline,
-                watchdogInterval: watchdog
+                watchdogInterval: watchdog,
+                screenVisibleFrame: { testOffscreenVisibleFrame }
             )
         }
 
@@ -356,7 +357,7 @@ final class CallOverlayWindowTests: XCTestCase {
         ))
         let panel = try XCTUnwrap(controller.panel)
         let compactFrame = panel.frame
-        let visible = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first).visibleFrame
+        let visible = testOffscreenVisibleFrame
         XCTAssertGreaterThan(compactFrame.midX, visible.midX, "the call card sits on the right like the other notifications")
         XCTAssertEqual(compactFrame.maxX, visible.maxX - 16, accuracy: 1.5)
 

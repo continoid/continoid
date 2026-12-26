@@ -61,6 +61,7 @@ final class MenuBarStatusDropTests: XCTestCase {
         let hosting = NSHostingController(rootView: AnyView(Text("Continoid").frame(width: 200, height: 120)))
         controller = MenuBarStatusController(content: hosting)
         controller.reduceMotion = { true }
+        controller.screenVisibleFrame = { testOffscreenVisibleFrame }
         handler = RecordingHandler()
         controller.dropHandler = handler
         file = FileManager.default.temporaryDirectory.appendingPathComponent("menubar-drop-\(UUID().uuidString).txt")
@@ -139,6 +140,7 @@ final class MenuBarStatusToggleTests: XCTestCase {
         _ = NSApplication.shared
         controller = MenuBarStatusController(content: NSHostingController(rootView: AnyView(Text("Continoid").frame(width: 200, height: 120))))
         controller.reduceMotion = { true }
+        controller.screenVisibleFrame = { testOffscreenVisibleFrame }
         controller.currentEvent = { [weak self] in self?.event }
         controller.pointerLocation = { [weak self] in self?.pointer ?? .zero }
         controller.now = { [weak self] in self?.clock ?? 0 }

@@ -227,12 +227,11 @@ final class PanelShortcutTests: XCTestCase {
         let key = "settings.panel.shortcuts"
         let initial = "lock,files,link,calls,messages"
         defaults.set(initial, forKey: key)
-        let panel = StatusPanel(contentRect: NSRect(x: 50, y: 50, width: StreamPanelView.width, height: 493),
+        let panel = StatusPanel(contentRect: NSRect(x: -10_000, y: -10_000, width: StreamPanelView.width, height: 493),
                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
-        panel.animationBehavior = .none
         panel.hidesOnDeactivate = false
-        panel.alphaValue = 0.02
+        prepareInvisibleTestWindow(panel)
         var model = phone
         model.rings = [DeviceRing(id: "phone", deviceID: "phone", name: "Phone", state: .connected,
                                   trusted: true, platform: "android", peer: nil)]

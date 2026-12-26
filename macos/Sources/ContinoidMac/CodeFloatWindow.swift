@@ -74,6 +74,8 @@ struct CodeFloatEnvironment {
     var copiedLinger: TimeInterval = 1.2
     /// A fade that has not ended by then is cut short and the card emptied.
     var cleanupDelay: TimeInterval = ContinoidWindows.fadeDeadline + 0.2
+    /// Where the card positions itself. Tests replace this with an off-screen rect.
+    var screenVisibleFrame: @MainActor () -> NSRect? = { (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame }
 
     static var live: CodeFloatEnvironment {
         CodeFloatEnvironment(
@@ -124,6 +126,7 @@ final class CodeFloatWindowController {
 
     let content = CodeFloatContent()
     private let environment: CodeFloatEnvironment
+    private let distributed: NotificationCenter
     private(set) var panel: CodeFloatPanel?
     /// A code should be on screen.
     private(set) var isShowing = false
@@ -132,8 +135,10 @@ final class CodeFloatWindowController {
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var renderVersion = 0
 
-    init(environment: CodeFloatEnvironment? = nil) {
+    init(environment: CodeFloatEnvironment? = nil,
+         distributed: NotificationCenter = DistributedNotificationCenter.default()) {
         self.environment = environment ?? .live
+        self.distributed = distributed
         observeSystemChanges()
     }
 
@@ -281,9 +286,8 @@ final class CodeFloatWindowController {
     }
 
     private func position(_ window: NSWindow) {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        guard let visible = environment.screenVisibleFrame() else { return }
         let frame = window.frame
-        let visible = screen.visibleFrame
         let right = visible.maxX - frame.width - 16
         var top = visible.maxY - 16
         if let other = avoid(), other.minX < right + frame.width, other.maxX > right {
@@ -298,7 +302,7 @@ final class CodeFloatWindowController {
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             observe(workspace, name)
         }
-        observe(DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsLocked"))
+        observe(distributed, Notification.Name("com.apple.screenIsLocked"))
     }
 
     private func observe(_ center: NotificationCenter, _ name: Notification.Name) {

@@ -405,12 +405,13 @@ final class MenuBarStatusController: NSObject, NSWindowDelegate {
         return window.convertToScreen(button.convert(button.bounds, to: nil))
     }
 
+    /// Overrides the screen visible frame used by `fitToContent()`. Tests supply an off-screen rect.
+    var screenVisibleFrame: (() -> NSRect?)?
     private func fitToContent() {
         var size = hosting.preferredContentSize
         if size.width < 10 || size.height < 10 { size = hosting.view.fittingSize }
         guard size.width > 10, size.height > 10, let icon = iconFrame,
-              let screen = statusItem.button?.window?.screen ?? NSScreen.main else { return }
-        let visible = screen.visibleFrame
+              let visible = screenVisibleFrame?() ?? (statusItem.button?.window?.screen ?? NSScreen.main)?.visibleFrame else { return }
         var x = icon.midX - size.width / 2
         x = min(max(x, visible.minX + 8), visible.maxX - size.width - 8)
         let top = min(icon.minY - 4, visible.maxY)

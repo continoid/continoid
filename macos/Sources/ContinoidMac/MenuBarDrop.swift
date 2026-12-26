@@ -321,6 +321,8 @@ final class DropToastController {
     var reduceMotion: () -> Bool = {
         UserDefaults.standard.bool(forKey: "settings.reduceMotion") || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
+    /// Overrides the screen visible frame for layout. Tests supply an off-screen rect.
+    var screenVisibleFrame: (() -> NSRect?)?
 
     func show(_ model: DropToastModel, near icon: NSRect?, seconds: TimeInterval = DropRouter.undoSeconds) {
         hideWork?.cancel()
@@ -333,7 +335,7 @@ final class DropToastController {
         self.panel = panel
         panel.contentView = host
         let screen = NSScreen.screens.first { icon.map($0.frame.intersects) ?? false } ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? .zero
+        let visible = screenVisibleFrame?() ?? screen?.visibleFrame ?? .zero
         let anchorX = icon?.midX ?? visible.maxX - size.width / 2 - 16
         let x = min(max(anchorX - size.width / 2, visible.minX + 8), visible.maxX - size.width - 8)
         panel.setFrame(NSRect(x: x, y: visible.maxY - size.height - 8, width: size.width, height: size.height), display: true)

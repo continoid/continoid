@@ -33,7 +33,8 @@ final class CodeFloatWindowTests: XCTestCase {
                 screenUnavailable: { [unowned self] in locked },
                 reduceMotion: { [unowned self] in reduceMotion },
                 copiedLinger: 1.2,
-                cleanupDelay: 0.8
+                cleanupDelay: 0.8,
+                screenVisibleFrame: { testOffscreenVisibleFrame }
             )
         }
 
@@ -52,6 +53,7 @@ final class CodeFloatWindowTests: XCTestCase {
     }
 
     private var system = FakeSystem()
+    private var distributed = NotificationCenter()
     private var controller: CodeFloatWindowController!
     private var copied: [String] = []
     private var savedAnimate = ContinoidWindows.animateAlpha
@@ -86,7 +88,8 @@ final class CodeFloatWindowTests: XCTestCase {
         watchdog.start()
         watchdog.now = { [unowned self] in clock }
         watchdog.onRepair = { [unowned self] window, reason in repairs.append((window, reason)) }
-        controller = CodeFloatWindowController(environment: system.environment)
+        distributed = NotificationCenter()
+        controller = CodeFloatWindowController(environment: system.environment, distributed: distributed)
         controller.onCopy = { [unowned self] reference in
             copied.append(reference)
             controller.markCopied(reference)
@@ -160,7 +163,7 @@ final class CodeFloatWindowTests: XCTestCase {
         XCTAssertGreaterThan(panel.level.rawValue, 21, "above notification banners")
         XCTAssertLessThan(panel.level, callOverlayWindowLevel, "below the call card")
         XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces))
-        let visible = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first).visibleFrame
+        let visible = testOffscreenVisibleFrame
         XCTAssertGreaterThan(panel.frame.midX, visible.midX, "right half, like the notification banners")
         XCTAssertEqual(panel.frame.maxX, visible.maxX - 16, accuracy: 1.5, "aligned to the top-right margin")
         XCTAssertGreaterThan(panel.frame.midY, visible.midY, "top half")
@@ -304,7 +307,7 @@ final class CodeFloatWindowTests: XCTestCase {
     func testEachChoiceSetsTheTimeTheCardStays() {
         for setting in CodeFloatSetting.allCases {
             let system = FakeSystem()
-            let controller = CodeFloatWindowController(environment: system.environment)
+            let controller = CodeFloatWindowController(environment: system.environment, distributed: distributed)
             // What Pairing does with the setting.
             if let seconds = setting.seconds { controller.show(card("482913"), seconds: seconds) }
             switch setting {
@@ -352,7 +355,7 @@ final class CodeFloatWindowTests: XCTestCase {
 
     func testClosesAtOnceWhenTheScreenLocks() {
         controller.show(card("482913"), seconds: 60)
-        DistributedNotificationCenter.default().post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        distributed.post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
         spin(0.3)
         assertGone("screen lock")
     }

@@ -33,6 +33,7 @@ final class MenuBarPresentationTests: XCTestCase {
         controller.reduceMotion = { true }
         // Never the test runner's defaults: a leaked value there would change every run.
         controller.panelMotion = { .move }
+        controller.screenVisibleFrame = { testOffscreenVisibleFrame }
         controller.scheduleOpenRefresh = { [unowned self] refresh in refreshes.append(refresh) }
     }
 
