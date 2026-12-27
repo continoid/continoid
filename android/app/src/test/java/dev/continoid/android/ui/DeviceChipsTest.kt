@@ -74,6 +74,16 @@ class DeviceChipsTest {
         }
     }
 
+    @Test fun otherDeviceRefusingAlertsDoesNotDisableLocalPermissions() {
+        val settings = ContinoidSettings(context, "Phone")
+        for (feature in listOf(ContinoidFeature.FIND_DEVICE, ContinoidFeature.PING)) {
+            val state = state(settings, mapOf(feature to false))
+            val chip = featureChips(state, listOf(feature)) { _, _, _ -> }.single()
+            assertTrue(chip.enabled && chip.checked)
+            assertTrue(remotelyOffNames(state, listOf(feature)).isEmpty())
+        }
+    }
+
     @Test fun findAndPingAreIndependentChoices() {
         val settings = ContinoidSettings(context, "Phone")
         val chip = featureChips(state(settings), listOf(ContinoidFeature.FIND_DEVICE)) { id, f, on -> setDeviceChoice(settings, id, f, on) }.single()
@@ -82,15 +92,19 @@ class DeviceChipsTest {
         assertTrue(settings.isEnabled(ContinoidFeature.PING, "work"))
     }
 
-    @Test fun onlyExplicitGrantsNeedADeviceRowForOneMac() {
+    @Test fun oneMacUsesTheHeaderSwitchForExplicitGrantsToo() {
         assertTrue(DeviceChoices.none { it.showsFor(0) })
-        assertEquals(setOf(ContinoidFeature.CALL_QUIET, ContinoidFeature.DIALER),
-            DeviceChoices.filter { it.showsFor(1) }.flatMap { it.features }.toSet())
+        assertTrue(DeviceChoices.none { it.showsFor(1) })
         assertTrue(DeviceChoices.all { it.showsFor(2) })
         val settings = ContinoidSettings(context, "Phone")
         settings.setForDevice("work", ContinoidFeature.FILES, false)
         settings.setAutoClipboardForDevice("work", false)
         val single = state(settings).copy(devices = state(settings).devices.map { it.copy(sync = false) })
+        val grant = ContinoidFeature.DIALER
+        settings.setGlobal(grant, true)
+        assertFalse(state(settings).featureOn(grant))
+        settings.setForDevice("work", grant, true)
+        assertTrue(state(settings).featureOn(grant))
         assertFalse(single.featureOn(ContinoidFeature.FILES))
         assertFalse(single.autoClipboardOn)
         assertFalse(single.syncOn)

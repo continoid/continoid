@@ -39,8 +39,6 @@ import dev.continoid.android.ui.AgentDeviceScreen
 import dev.continoid.android.ui.AgentPageActions
 import dev.continoid.android.ui.AgentPageState
 import dev.continoid.android.ui.CodesSettingsState
-import dev.continoid.android.ui.ConnectSettingsState
-import dev.continoid.android.ui.ConnectState
 import dev.continoid.android.ui.DeviceActions
 import dev.continoid.android.ui.DeviceScreen
 import dev.continoid.android.ui.DeviceState
@@ -135,7 +133,6 @@ class SettingsSearchDriftTest {
             focus = FocusSettingsState(share = true, follow = true),
             messages = MessagesSettingsState(dualSim = true),
             setup = SetupSettingsState(oem = OemChecklist(OemVendor.ONEPLUS, listOf(OemStep(OemStepKind.AUTO_START, emptyList())))),
-            connect = ConnectSettingsState(on = true, state = ConnectState.ONLINE, reachable = 1),
             // The paired Mac's chips on every card, and the paired devices list.
             devices = listOf(work, home).map { SettingsDevice(it.id, it.name, on = ContinoidFeature.entries.associateWith { true }) },
             smartRouting = SmartRoutingSettingsState(devices = listOf(work, home).map { PreferredRoutingDevice(it.id, it.name) }),
@@ -264,7 +261,6 @@ class SettingsSearchDriftTest {
             globalFeatures = ContinoidFeature.entries.associateWith { false },
             autoClipboardEnabled = false,
             developerMenu = true,
-            connect = ConnectSettingsState(on = false),
         )
         val pages = linkedMapOf<String, List<Pair<String?, String>>>()
         SettingsGroup.entries.forEach { group ->
@@ -337,8 +333,8 @@ class SettingsSearchDriftTest {
     @Test fun synonymsReachTheirSettings() {
         val entries = SettingsSearchRegistry.resolve(context, developerMenu = false, sync = SyncUiState(), devices = devices)
         assertTrue(topIds("otp", entries).first().startsWith("notifications.codes"))
-        assertEquals("away.switch", topIds("relay", entries).first())
-        assertEquals("away.switch", topIds("hotspot", entries).first())
+        assertEquals("devices.tailscale", topIds("relay", entries).first())
+        assertEquals("devices.tailscale", topIds("hotspot", entries).first())
         assertEquals("devices.tailscale", topIds("tailscale", entries).first())
         assertEquals(BuildGates.selfUpdate, topIds("update", entries).any { it.startsWith("updates.") })
         assertEquals("general.reduceMotion", topIds("animation", entries).first())

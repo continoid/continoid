@@ -319,7 +319,7 @@ private fun QuestionPage(question: SetupQuestion, state: SetupUiState, actions: 
 /** Pair a Mac inside the questions: the Macs nearby, Pair new device and Look again. */
 private fun LazyListScope.pairQuestion(state: SetupUiState, actions: SetupActions) {
     if (state.pairedNames.isNotEmpty()) {
-        item(key = "paired") { StatusPill(stringResource(R.string.setup_pair_done, state.pairedNames.first()), ContinoidIcons.Check, Tint.GREEN) }
+        item(key = "paired") { StatusPill(stringResource(R.string.setup_pair_done, state.pairedNames.first()), null, Tint.GREEN) }
     }
     item(key = "pair.ready") { SetupPairingReady(state, actions, Modifier.padding(bottom = 10.dp)) }
     item(key = "pair.nearby") {
@@ -340,7 +340,7 @@ private fun LazyListScope.pairQuestion(state: SetupUiState, actions: SetupAction
                         Text(mac.name, style = ContinoidType.rowTitle, color = colors.onSurface)
                         Text(stringResource(if (mac.paired) R.string.home_paired else R.string.ring_nearby), style = ContinoidType.itemBody, color = colors.onSurfaceVariant)
                     }
-                    if (mac.paired) Icon(ContinoidIcons.Check, null, tint = colors.onTintGreen) else TonalPillButton(stringResource(R.string.setup_pair_action), { actions.pair(mac) })
+                    if (!mac.paired) TonalPillButton(stringResource(R.string.setup_pair_action), { actions.pair(mac) })
                 }
             }
         }
@@ -471,7 +471,7 @@ private fun PermissionsPage(state: SetupUiState, actions: SetupActions) {
                                     PermissionStatus.REFUSED -> R.string.setup_status_refused
                                 },
                             ),
-                            if (current == PermissionStatus.ALLOWED) ContinoidIcons.Check else null,
+                            null,
                             when (current) {
                                 PermissionStatus.ALLOWED -> Tint.GREEN
                                 PermissionStatus.NOT_YET -> Tint.NEUTRAL

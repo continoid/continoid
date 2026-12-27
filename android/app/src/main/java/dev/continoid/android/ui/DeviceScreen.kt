@@ -70,7 +70,7 @@ import dev.continoid.android.ui.theme.ContinoidType
 import dev.continoid.android.ui.theme.ScreenBackdrop
 import java.util.TimeZone
 
-/** One per-device permission row. Find and Ping share a row, as in the design. */
+/** One per-device permission row. */
 data class PermissionRow(
     val features: List<ContinoidFeature>,
     val checked: Boolean,
@@ -346,25 +346,29 @@ private fun QuickActionGroup(state: DeviceState, actions: DeviceActions) {
                 line.forEach { item ->
                     val label = stringResource(item.label)
                     val button = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(16.dp))
-                    if (item in locating || line.size == 1) {
+                    val isSharing = item in sharing
+                    val background = if (isSharing) colors.scheme.secondaryContainer else colors.surface2
+                    val iconColor = if (isSharing) colors.scheme.onSecondaryContainer else colors.primary
+                    val labelColor = if (isSharing) colors.scheme.onSecondaryContainer else colors.onSurface
+                    if (!isSharing || line.size == 1) {
                         Row(
-                            button.heightIn(min = 48.dp).background(colors.surface2)
+                            button.heightIn(min = 48.dp).background(background)
                                 .clickable(role = Role.Button, onClick = item.onClick).padding(8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(item.icon, null, tint = colors.primary, modifier = Modifier.size(20.dp))
-                            Text(label, style = ContinoidType.label)
+                            Icon(item.icon, null, tint = iconColor, modifier = Modifier.size(20.dp))
+                            Text(label, style = ContinoidType.label, color = labelColor, textAlign = TextAlign.Center)
                         }
                     } else {
                         Column(
-                            button.heightIn(min = 80.dp).background(colors.scheme.secondaryContainer)
-                                .clickable(role = Role.Button, onClick = item.onClick).padding(vertical = 10.dp, horizontal = 4.dp),
+                            button.heightIn(min = 80.dp).background(background)
+                                .clickable(role = Role.Button, onClick = item.onClick).padding(vertical = 14.dp, horizontal = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(item.icon, null, tint = colors.scheme.onSecondaryContainer, modifier = Modifier.size(22.dp))
-                            Text(label, style = ContinoidType.label, color = colors.scheme.onSecondaryContainer, textAlign = TextAlign.Center)
+                            Icon(item.icon, null, tint = iconColor, modifier = Modifier.size(22.dp))
+                            Text(label, style = ContinoidType.label, color = labelColor, textAlign = TextAlign.Center)
                         }
                     }
                 }

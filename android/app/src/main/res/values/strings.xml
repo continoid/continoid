@@ -163,8 +163,6 @@
     <string name="feature_calls_detail">Answer and hang up on %1$s</string>
     <string name="feature_media">Media controls</string>
     <string name="feature_media_detail">Control music on %1$s from here</string>
-    <string name="feature_find_ping">Find and Ping</string>
-    <string name="feature_find_ping_detail">Ring this device from %1$s, and back</string>
     <string name="feature_find">Find device</string>
     <string name="feature_ping">Ping</string>
     <string name="feature_links">Links</string>
@@ -222,6 +220,7 @@
     <string name="settings_app_notifications_on">Connection, transfers and Find device</string>
     <string name="settings_app_notifications_off">Recommended for controls in the background</string>
     <string name="auto_clipboard_title">Automatic clipboard</string>
+    <string name="auto_clipboard_devices">Sync automatically with</string>
     <string name="auto_clipboard_detail">Copy on one device, paste on the other.</string>
     <string name="auto_clipboard_explain">From other devices: always. From this device: when Continoid is open. Use the optional notification controls or Quick Settings tile to send from the background.</string>
     <string name="clipboard_notification_title">Send copied item notification</string>

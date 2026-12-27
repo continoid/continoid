@@ -193,14 +193,7 @@ object SettingsSearchRegistry {
         SettingsSearchEntry("devices.pair", SettingsCard.PAIR.place, null, R.string.devices_pair_new, R.string.devices_pair_new_detail, PAIR_WORDS),
 
         SettingsSearchEntry("devices.tailscale", SettingsCard.TAILSCALE.place, null, R.string.tailscale_title, R.string.tailscale_away_detail,
-            listOf("tailscale", "tailnet", "vpn", "private network", "away from home", "тейлскейл")),
-
-        // Connect away from home
-        SettingsSearchEntry("away.switch", SettingsCard.AWAY.place, null, R.string.settings_connect_away, R.string.connect_away_detail, AWAY_WORDS, syncKey = SyncKey.CONNECT_AWAY),
-        SettingsSearchEntry("away.status", SettingsCard.AWAY.place, null, R.string.connect_status, null, listOf("online", "relay", "в сети"), revealedBy = R.string.settings_connect_away),
-        SettingsSearchEntry("away.reset", SettingsCard.AWAY.more, null, R.string.connect_reset, R.string.connect_reset_detail, listOf("identity", "relay"), revealedBy = R.string.settings_connect_away),
-        // Was the Devices page's row to Connect away from home: now the same card, so one result with the switch's words.
-        SettingsSearchEntry("devices.away", SettingsCard.AWAY.place, null, R.string.settings_connect_away, R.string.connect_away_detail),
+            AWAY_WORDS + listOf("tailscale", "tailnet", "vpn", "private network", "away from home", "тейлскейл")),
 
         // Clipboard
         feature("clipboard.switch", SettingsCard.CLIPBOARD.place, R.string.feature_clipboard, R.string.feature_clipboard_detail, ContinoidFeature.CLIPBOARD, CLIPBOARD_WORDS),
@@ -456,7 +449,7 @@ object SettingsSearchRegistry {
         }
         // A device's own page first: on equal scores its name leads to it, then to its chips.
         out += devices.flatMap { deviceEntries(context, it, deviceCount) }
-        out += devices.filterNot { it.isAgent }.flatMap { macRows(context, it) }
+        if (deviceCount > 1) out += devices.filterNot { it.isAgent }.flatMap { macRows(context, it) }
         return merged(out)
     }
 

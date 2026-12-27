@@ -77,7 +77,7 @@ fun UpdatePrompts(updater: AppUpdater) {
                     Text(stringResource(R.string.update_prompt_body, VersionNames.label(update.versionName)))
                     if (update.notes.isNotBlank()) ReleaseNotesList(update.notes, update.versionName)
                     if (update.notesUrl.isNotEmpty()) {
-                        TextButton(onClick = { uriHandler.openUri(update.notesUrl) }) { Text(stringResource(R.string.updates_full_notes)) }
+                        TextButton(onClick = { runCatching { uriHandler.openUri(update.notesUrl) } }) { Text(stringResource(R.string.updates_full_notes)) }
                     }
                 }
             },
@@ -94,9 +94,11 @@ fun UpdatePrompts(updater: AppUpdater) {
             confirmButton = {
                 Button(onClick = {
                     updater.dismissInstallPermission()
-                    context.startActivity(
-                        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")),
-                    )
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")),
+                        )
+                    }
                 }) { Text(stringResource(R.string.update_permission_open)) }
             },
             dismissButton = { TextButton(onClick = updater::dismissInstallPermission) { Text(stringResource(R.string.action_not_now)) } },

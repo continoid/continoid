@@ -102,7 +102,6 @@ private fun CardContent(card: SettingsCard, state: SettingsState, actions: Setti
         SettingsCard.PAIRED -> PairedCard(state, actions)
         SettingsCard.PAIR -> PairCard(actions)
         SettingsCard.TAILSCALE -> TailscaleCard(state, actions)
-        SettingsCard.AWAY -> AwayCard(state, actions)
         SettingsCard.FIND -> ChoiceCard(card, ContinoidFeature.FIND_DEVICE, R.string.feature_find, state, actions)
         SettingsCard.PING -> ChoiceCard(card, ContinoidFeature.PING, R.string.feature_ping, state, actions)
         SettingsCard.BATTERY -> ChoiceCard(card, ContinoidFeature.BATTERY, R.string.feature_battery, state, actions, detail = false)
@@ -273,54 +272,6 @@ private fun TailscaleCard(state: SettingsState, actions: SettingsActions) {
     )
 }
 
-/** Connect away from home: the switch, where it stands and the identity reset under More options. */
-@Composable
-private fun AwayCard(state: SettingsState, actions: SettingsActions) {
-    var confirmReset by rememberSaveable { mutableStateOf(false) }
-    val connect = state.connect
-    val available = connect.state != ConnectState.UNAVAILABLE
-    FeatureCard(
-        SettingsCard.AWAY,
-        CardHeader(
-            stringResource(R.string.settings_connect_away),
-            detail = stringResource(R.string.connect_away_detail),
-            switch = CardSwitch(connect.on && available, actions.connect.setOn, enabled = available),
-        ),
-        CardGap,
-        rows = {
-            row { shape ->
-                val (text, tint) = connectStatusText(connect)
-                ListRow(shape, stringResource(R.string.connect_status), text, ContinoidIcons.Cloud, tint, compact = true)
-            }
-        },
-        more = {
-            if (connect.on && available) {
-                row { shape ->
-                    ListRow(
-                        shape, stringResource(R.string.connect_reset), stringResource(R.string.connect_reset_detail),
-                        ContinoidIcons.Refresh, Tint.NEUTRAL, onClick = { confirmReset = true },
-                    )
-                }
-            }
-        },
-        footer = { Note(stringResource(R.string.connect_how), Modifier.padding(start = 32.dp, end = 32.dp, top = 8.dp)) },
-    )
-    if (confirmReset) {
-        AlertDialog(
-            onDismissRequest = { confirmReset = false },
-            title = { Text(stringResource(R.string.connect_reset_confirm_title)) },
-            text = { Text(stringResource(R.string.connect_reset_confirm_body)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmReset = false
-                    actions.connect.resetIdentity()
-                }) { Text(stringResource(R.string.connect_reset_confirm)) }
-            },
-            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.action_cancel)) } },
-        )
-    }
-}
-
 // endregion
 
 // region Sharing
@@ -340,7 +291,10 @@ private fun ClipboardCard(state: SettingsState, actions: SettingsActions) {
                 )
             }
             syncRows(SyncKey.AUTO_CLIPBOARD, state.sync, actions.sync)
-            if (state.showsDeviceChoices) deviceChips(R.string.auto_clipboard_title, autoClipboardChips(state, actions.setDeviceAutoClipboard), title = R.string.auto_clipboard_title)
+            if (state.showsDeviceChoices) deviceChips(
+                R.string.auto_clipboard_title, autoClipboardChips(state, actions.setDeviceAutoClipboard),
+                title = R.string.auto_clipboard_devices,
+            )
             row { shape ->
                 SwitchRow(
                     shape, stringResource(R.string.clipboard_files_title), stringResource(R.string.clipboard_files_detail),
@@ -484,7 +438,7 @@ private fun NotificationsCard(state: SettingsState, actions: SettingsActions) {
                         stringResource(if (state.notificationAccessEnabled) R.string.settings_forwarding_on else R.string.settings_forwarding_off),
                         ContinoidIcons.Notifications, if (state.notificationAccessEnabled) Tint.GREEN else Tint.NEUTRAL,
                         detailWarning = !state.notificationAccessEnabled,
-                        onClick = actions.notificationAccess,
+                        onClick = actions.notificationAccess, stackActionAtLargeText = true,
                     ) { ManageLabel(state.notificationAccessEnabled) }
                 }
                 row { shape ->
@@ -504,7 +458,7 @@ private fun NotificationsCard(state: SettingsState, actions: SettingsActions) {
                     shape, stringResource(R.string.settings_app_notifications),
                     stringResource(if (state.appNotificationsEnabled) R.string.settings_app_notifications_on else R.string.settings_app_notifications_off),
                     ContinoidIcons.Notifications, if (state.appNotificationsEnabled) Tint.GREEN else Tint.NEUTRAL,
-                    onClick = actions.appNotifications,
+                    onClick = actions.appNotifications, stackActionAtLargeText = true,
                 ) { ManageLabel(state.appNotificationsEnabled) }
             }
         },
@@ -561,7 +515,7 @@ private fun CallsCard(state: SettingsState, actions: SettingsActions) {
                         shape, stringResource(R.string.dialer_controls_title),
                         stringResource(if (speakerAllowed) R.string.dialer_controls_enabled else R.string.dialer_controls_settings_detail),
                         ContinoidIcons.Call, if (speakerAllowed) Tint.GREEN else Tint.NEUTRAL,
-                        onClick = openSettings,
+                        onClick = openSettings, stackActionAtLargeText = true,
                     ) { ManageLabel(speakerAllowed) }
                 }
             }
@@ -653,7 +607,7 @@ private fun ActivityCard(state: SettingsState, actions: SettingsActions) {
             }
             syncRows(SyncKey.ACTIVITY_PREVIEWS, state.sync, actions.sync)
             row { shape ->
-                ListRow(shape, stringResource(R.string.settings_activity), stringResource(R.string.settings_activity_detail), ContinoidIcons.Update, Tint.PURPLE) {
+                ListRow(shape, stringResource(R.string.settings_activity), stringResource(R.string.settings_activity_detail), ContinoidIcons.Update, Tint.PURPLE, stackActionAtLargeText = true) {
                     OutlinePillButton(stringResource(R.string.action_clear), null, { confirmClear = true }, enabled = state.activityCount > 0,
                         label = stringResource(R.string.action_clear_activity))
                 }

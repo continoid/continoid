@@ -153,9 +153,9 @@ class SettingsPagesScreenshotTest {
     private fun group(group: SettingsGroup, state: SettingsState = this.state) =
         capture("group-${group.name.lowercase()}") { SettingsScreen(state = state, actions = SettingsActions(), group = group) }
 
-    @Test fun devicesLight() = group(SettingsGroup.DEVICES, connected())
+    @Test fun devicesLight() = group(SettingsGroup.DEVICES, state)
 
-    @Test @Config(qualifiers = "+night") fun devicesDark() = group(SettingsGroup.DEVICES, connected())
+    @Test @Config(qualifiers = "+night") fun devicesDark() = group(SettingsGroup.DEVICES, state)
 
     @Test fun sharingLight() = group(SettingsGroup.SHARING)
 
@@ -177,7 +177,6 @@ class SettingsPagesScreenshotTest {
 
     @Test @Config(qualifiers = "+night") fun appDark() = group(SettingsGroup.APP)
 
-    private fun connected() = state.copy(connect = ConnectSettingsState(on = true, state = ConnectState.ONLINE, reachable = 2))
 
     private fun controls() = state.copy(globalFeatures = state.globalFeatures + (ContinoidFeature.REMOTE_INPUT to true))
 
@@ -198,9 +197,9 @@ class SettingsPagesScreenshotTest {
 
     @Test @Config(qualifiers = "+night") fun updatesDark() = page(SettingsSection.UPDATES)
 
-    @Test fun connectAwayLight() = page(SettingsSection.AWAY, "connect-away", connected())
+    @Test fun tailscaleLight() = page(SettingsSection.TAILSCALE, "tailscale", state)
 
-    @Test @Config(qualifiers = "+night") fun connectAwayDark() = page(SettingsSection.AWAY, "connect-away", connected())
+    @Test @Config(qualifiers = "+night") fun tailscaleDark() = page(SettingsSection.TAILSCALE, "tailscale", state)
 }
 
 /** Every group's whole page, every card's More options closed, on a very tall phone screen: what each group holds. */
@@ -227,7 +226,6 @@ class SettingsGroupsFullScreenshotTest {
 
     private fun all() {
         val state = sampleSettingsState(now).copy(
-            connect = ConnectSettingsState(on = true, state = ConnectState.ONLINE, reachable = 2),
             developerMenu = false,
         )
         SettingsGroup.entries.forEach { group ->

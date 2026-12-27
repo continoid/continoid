@@ -265,6 +265,9 @@ class MainActivity : ComponentActivity() {
         linkRequest = intent.toLinkRequest()
         inviteLink = intent.toInviteLink()
         agentOpen = intent.toAgentOpen()
+        intent.removeExtra(SettingsDeepLink.EXTRA_SECTION)
+        intent.removeExtra(FolderNotifier.EXTRA_FOLDER_QUESTION)
+        if (linkRequest != null) intent.removeExtra(dev.continoid.android.codes.CodeLinkNotifier.EXTRA_DEVICE_ID)
         startForegroundService(Intent(this, ContinoidConnectionService::class.java))
         setContent {
             ContinoidTheme {
@@ -347,7 +350,12 @@ class MainActivity : ComponentActivity() {
         if (::pairing.isInitialized) (application as ContinoidApplication).codeAccess.refresh()
         // Connect anywhere: the foreground is a moment to try a better route (spec 4.6).
         dev.continoid.android.connect.ConnectTiming.mark("app.foreground")
-        if (::pairing.isInitialized) (application as ContinoidApplication).connect.takeIf { it.running }?.foreground()
+        if (::pairing.isInitialized) {
+            val connect = (application as ContinoidApplication).connect
+            if (connect.running) {
+                Thread({ runCatching { connect.foreground() } }, "continoid-connect-fg").apply { isDaemon = true; start() }
+            }
+        }
         screenshotAccess.onResume()
         autoSendClipboardOnResume()
     }
@@ -375,9 +383,18 @@ class MainActivity : ComponentActivity() {
             setIntent(Intent(this, MainActivity::class.java))
         }
         remoteTarget = intent.toRemoteTarget()
-        intent.getStringExtra(SettingsDeepLink.EXTRA_SECTION)?.let { settingsTarget = it }
-        intent.getStringExtra(FolderNotifier.EXTRA_FOLDER_QUESTION)?.let { folderQuestion = it }
-        intent.toLinkRequest()?.let { linkRequest = it }
+        intent.getStringExtra(SettingsDeepLink.EXTRA_SECTION)?.let {
+            settingsTarget = it
+            intent.removeExtra(SettingsDeepLink.EXTRA_SECTION)
+        }
+        intent.getStringExtra(FolderNotifier.EXTRA_FOLDER_QUESTION)?.let {
+            folderQuestion = it
+            intent.removeExtra(FolderNotifier.EXTRA_FOLDER_QUESTION)
+        }
+        intent.toLinkRequest()?.let {
+            linkRequest = it
+            intent.removeExtra(dev.continoid.android.codes.CodeLinkNotifier.EXTRA_DEVICE_ID)
+        }
         intent.toInviteLink()?.let { inviteLink = it }
         intent.toAgentOpen()?.let { agentOpen = it }
     }
@@ -847,7 +864,7 @@ private fun ContinoidApp(
         val connection = connectionOf(deviceId) ?: return emptySet()
         // This phone starts nothing towards an agent.
         if (trustedDevices.any { it.id == connection.deviceId && it.isAgent }) return emptySet()
-        return ContinoidFeature.entries.filter { settings.isEnabled(it, connection.deviceId) && connection.state.remoteFeatures[it] != false }.toSet()
+        return ContinoidFeature.entries.filter { it.canSend(settings.isEnabled(it, connection.deviceId), connection.state.remoteFeatures[it] != false) }.toSet()
     }
 
     val nameFor: (ActivityItem) -> String = { item ->
@@ -1034,7 +1051,6 @@ private fun ContinoidApp(
     val onSetGlobalFeature: (ContinoidFeature, Boolean) -> Unit = { feature, enabled ->
         settings.setGlobal(feature, enabled)
         if (feature == ContinoidFeature.CALL_QUIET && enabled && !quietPhoneAccess) quietPhonePermission.launch(Manifest.permission.READ_PHONE_STATE)
-        if (feature == ContinoidFeature.FIND_DEVICE && !enabled) pairing.stopFinding()
         if (feature == ContinoidFeature.CALLS && !enabled) {
             settings.setDirectCallsEnabled(false)
             ContinoidNotificationListenerService.callPermissionsChanged()
@@ -1121,7 +1137,7 @@ private fun ContinoidApp(
                                         features = features,
                                         checked = features.any { settings.isEnabled(it, deviceId) },
                                         globallyOff = features.all { settingsState.globalFeatures[it] == false },
-                                        remotelyOff = isConnected && features.all { connection?.state?.remoteFeatures?.get(it) == false },
+                                        remotelyOff = isConnected && features.all { !it.incomingAlert && connection?.state?.remoteFeatures?.get(it) == false },
                                     )
                                 },
                                 notificationAccess = notificationAccessEnabled,
@@ -1160,7 +1176,6 @@ private fun ContinoidApp(
                                 setPermission = { features, enabled ->
                                     val deviceId = ring.deviceId!!
                                     features.forEach { settings.setForDevice(deviceId, it, enabled) }
-                                    if (ContinoidFeature.FIND_DEVICE in features && !enabled && isConnected) pairing.stopFinding(deviceId)
                                 },
                                 setAutoClipboard = { enabled -> ring.deviceId?.let { settings.setAutoClipboardForDevice(it, enabled) } },
                                 notificationAccess = {
@@ -1199,7 +1214,6 @@ private fun ContinoidApp(
                     val (enabledApps, totalApps) = notificationAppCounts(notificationApplications, settingsState.disabledNotificationPackages)
                     val continoidApp = context.applicationContext as ContinoidApplication
                     val bgSourceStatus by continoidApp.backgroundClipboardSource.status.collectAsStateWithLifecycle()
-                    val connectStatus by continoidApp.connect.status.collectAsStateWithLifecycle()
                     val callMediaResult by pairing.callMediaResult.collectAsStateWithLifecycle()
                     val callQuietPeerResults by pairing.callQuietPeerResults.collectAsStateWithLifecycle()
                     val backgroundStatus = when {
@@ -1311,7 +1325,6 @@ private fun ContinoidApp(
                                     dev.continoid.android.ui.DialerMac(it.id, it.name, settingsState.deviceFeatures[it.id]?.get(ContinoidFeature.DIALER) == true)
                                 },
                             ),
-                            connect = connectSettingsState(settingsState.connectAway, connectStatus),
                             tailscale = tailscaleState,
                             developerMenu = developerOn,
                             transferPaths = transferPaths,
@@ -1340,7 +1353,6 @@ private fun ContinoidApp(
                             // The same writes as the device page's switches did.
                             setDeviceFeature = { deviceId, features, enabled ->
                                 dev.continoid.android.ui.setDeviceChoice(settings, deviceId, features, enabled)
-                                if (ContinoidFeature.FIND_DEVICE in features && !enabled && connectionOf(deviceId) != null) pairing.stopFinding(deviceId)
                             },
                             setDeviceAutoClipboard = { deviceId, enabled -> settings.setAutoClipboardForDevice(deviceId, enabled) },
                             setDeviceSync = { deviceId, on -> pairing.settingsSync.setDeviceEnabled(deviceId, on) },
@@ -1373,13 +1385,15 @@ private fun ContinoidApp(
                             rename = onDeviceNameChanged,
                             setGlobal = { feature, on ->
                                 onSetGlobalFeature(feature, on)
-                                // A single Mac uses the shared switch. An explicit On also clears an older
-                                // per-Mac Off choice, without changing grants or the settings of other devices.
-                                if (on && !feature.needsDeviceGrant && settings.state.value.globalFeatures[feature] == true) {
-                                    settingsUi.devices.singleOrNull()?.let { device ->
-                                        if (settings.state.value.deviceFeatures[device.id]?.get(feature) == false) {
-                                            settings.setForDevice(device.id, feature, true)
-                                        }
+                                // Only an explicit local tap may grant access to the sole paired Mac.
+                                settingsUi.devices.singleOrNull()?.let { device ->
+                                    val prefs = settings.state.value
+                                    if (feature.needsDeviceGrant && !on) {
+                                        settings.setForDevice(device.id, feature, false)
+                                    } else if (on && prefs.globalFeatures[feature] == true &&
+                                        (feature.needsDeviceGrant || prefs.deviceFeatures[device.id]?.get(feature) == false)
+                                    ) {
+                                        settings.setForDevice(device.id, feature, true)
                                     }
                                 }
                                 // Text messages asks for SMS and contacts only now, when it is turned on.
@@ -1464,10 +1478,6 @@ private fun ContinoidApp(
                                 allow = { stack.openSettings(Route.Permissions) },
                             ),
                             updateAll = updateAllActions,
-                            connect = dev.continoid.android.ui.ConnectSettingsActions(
-                                setOn = settings::setConnectAway,
-                                resetIdentity = continoidApp::resetConnectIdentity,
-                            ),
                             tailscale = tailscaleActions,
                             focus = FocusSettingsActions(
                                 setShare = settings::setFocusShare,
@@ -2086,18 +2096,4 @@ internal fun macActionMessage(
             else -> context.getString(R.string.mac_action_refused_failed, macName)
         }
     }
-}
-
-/** Settings > Connect away from home, from the setting and what the core reports. */
-internal fun connectSettingsState(on: Boolean, status: dev.continoid.android.connect.ConnectStatus): dev.continoid.android.ui.ConnectSettingsState {
-    val state = when {
-        !dev.continoid.android.connect.ConnectCore.loaded || status is dev.continoid.android.connect.ConnectStatus.Unavailable -> dev.continoid.android.ui.ConnectState.UNAVAILABLE
-        !on -> dev.continoid.android.ui.ConnectState.OFF
-        status is dev.continoid.android.connect.ConnectStatus.Online -> dev.continoid.android.ui.ConnectState.ONLINE
-        status is dev.continoid.android.connect.ConnectStatus.LocalOnly -> dev.continoid.android.ui.ConnectState.LOCAL_ONLY
-        status is dev.continoid.android.connect.ConnectStatus.Unreachable -> dev.continoid.android.ui.ConnectState.UNREACHABLE
-        else -> dev.continoid.android.ui.ConnectState.CONNECTING
-    }
-    val reachable = (status as? dev.continoid.android.connect.ConnectStatus.Online)?.peersOnline?.size ?: 0
-    return dev.continoid.android.ui.ConnectSettingsState(on, state, reachable)
 }

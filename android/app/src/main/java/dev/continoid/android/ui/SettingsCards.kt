@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.unit.dp
 import dev.continoid.android.ContinoidFeature
+import dev.continoid.android.incomingAlert
 import dev.continoid.android.needsDeviceGrant
 import dev.continoid.android.R
 import dev.continoid.android.ui.motion.LocalMotion
@@ -73,7 +74,6 @@ enum class SettingsCard(val group: SettingsGroup) {
     PAIRED(SettingsGroup.DEVICES),
     PAIR(SettingsGroup.DEVICES),
     TAILSCALE(SettingsGroup.DEVICES),
-    AWAY(SettingsGroup.DEVICES),
     CLIPBOARD(SettingsGroup.SHARING),
     FILES(SettingsGroup.SHARING),
     LINKS(SettingsGroup.SHARING),
@@ -113,7 +113,6 @@ val SettingsCard.titleRes: Int?
         SettingsCard.PAIRED -> R.string.devices_paired
         SettingsCard.PAIR -> R.string.devices_pair_new
         SettingsCard.TAILSCALE -> R.string.tailscale_title
-        SettingsCard.AWAY -> R.string.settings_connect_away
         SettingsCard.FIND -> R.string.feature_find
         SettingsCard.PING -> R.string.feature_ping
         SettingsCard.BATTERY -> R.string.feature_battery
@@ -150,9 +149,7 @@ fun cardTitle(context: android.content.Context, card: SettingsCard): String? = c
  * More options. Order and titles match SettingsSearchRegistry.devicePermissionRows.
  */
 data class DeviceChoice(@StringRes val titleRes: Int, val features: List<ContinoidFeature>, val card: SettingsCard, val more: Boolean = false) {
-    /** A single paired Mac only needs a separate control when the feature requires an explicit grant. */
-    fun showsFor(deviceCount: Int): Boolean =
-        deviceCount > 1 || (deviceCount == 1 && features.any { it.needsDeviceGrant })
+    fun showsFor(deviceCount: Int): Boolean = deviceCount > 1
 
     /** The shared setting a device-page link opens when there is no device selector. */
     val sharedAnchorRes: Int get() = when (card) {
@@ -228,7 +225,7 @@ data class DeviceChip(val id: String, val name: String, val checked: Boolean, va
 fun featureChips(state: SettingsState, features: List<ContinoidFeature>, set: (String, List<ContinoidFeature>, Boolean) -> Unit): List<DeviceChip> {
     val globallyOff = features.all { state.globalFeatures[it] == false }
     return state.devices.map { device ->
-        val remotelyOff = features.all { it in device.remoteOff }
+        val remotelyOff = features.all { !it.incomingAlert && it in device.remoteOff }
         val requiresGrant = features.any { it.needsDeviceGrant }
         val editable = !globallyOff && (requiresGrant || !remotelyOff)
         DeviceChip(
@@ -257,7 +254,7 @@ fun syncChips(state: SettingsState, set: (String, Boolean) -> Unit): List<Device
 
 /** "Off on Work MacBook": the devices that turned [features] off on their side. */
 fun remotelyOffNames(state: SettingsState, features: List<ContinoidFeature>): List<String> =
-    state.devices.filter { device -> features.isNotEmpty() && features.all { it in device.remoteOff } }.map { it.name }
+    state.devices.filter { device -> features.isNotEmpty() && features.all { !it.incomingAlert && it in device.remoteOff } }.map { it.name }
 
 /** Tests and screenshots: every feature drawn expanded (true) or collapsed (false); null in the app. */
 val LocalCardsExpanded = staticCompositionLocalOf<Boolean?> { null }
@@ -431,7 +428,6 @@ private fun DeviceChipView(chip: DeviceChip, anchor: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (chip.checked) Icon(ContinoidIcons.Check, null, tint = content, modifier = Modifier.size(16.dp))
         // The chip's description already says the name; the label is not read a second time.
         Text(chip.name, style = ContinoidType.label, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
     }

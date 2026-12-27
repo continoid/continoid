@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="tailscale_title">Use Tailscale</string>
-    <string name="tailscale_away_detail">Connect away from home using Tailscale. The Continoid service switch can stay off.</string>
+    <string name="tailscale_away_detail">Use Tailscale to connect paired devices on different networks.</string>
     <string name="tailscale_installed">Tailscale is installed. Open it to sign in or check your connection.</string>
     <string name="tailscale_not_installed">Get the official Tailscale app to connect over your private network.</string>
     <string name="tailscale_unknown">Open Tailscale to check setup. Continoid cannot read its sign-in status on Android.</string>

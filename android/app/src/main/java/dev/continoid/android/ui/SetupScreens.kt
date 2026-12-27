@@ -236,7 +236,7 @@ private fun QuickPairPage(state: SetupUiState, actions: SetupActions) {
         if (done) item(key = "paired") {
             Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 state.pairedNames.forEach { name ->
-                    StatusPill(stringResource(R.string.setup_pair_done, name), ContinoidIcons.Check, Tint.GREEN)
+                    StatusPill(stringResource(R.string.setup_pair_done, name), null, Tint.GREEN)
                 }
             }
         }
@@ -329,7 +329,7 @@ private fun QuickPermissionRow(
         onClickLabel = if (granted) null else stringResource(R.string.setup_allow),
         role = Role.Button,
     ) {
-        if (granted) Icon(ContinoidIcons.Check, stringResource(R.string.setup_status_allowed), tint = ContinoidTheme.colors.good)
+        if (granted) StatusPill(stringResource(R.string.setup_status_allowed), null, Tint.GREEN)
         else Icon(ContinoidIcons.ChevronRight, stringResource(R.string.setup_allow), tint = ContinoidTheme.colors.primary)
     }
 }
@@ -380,9 +380,7 @@ private fun LazyListScope.pairRows(state: SetupUiState, actions: SetupActions) {
                                 onClick = if (mac.paired) null else ({ actions.pair(mac) }),
                                 leading = { DeviceGlyph(if (mac.paired) RingStyle.SAME_WIFI else RingStyle.NEARBY, ContinoidIcons.LaptopMac, 40.dp, iconSize = 18.dp) },
                             ) {
-                                if (mac.paired) {
-                                    Icon(ContinoidIcons.Check, null, tint = colors.onTintGreen)
-                                } else {
+                                if (!mac.paired) {
                                     Icon(ContinoidIcons.ChevronRight, null, tint = colors.primary)
                                 }
                             }

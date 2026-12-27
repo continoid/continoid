@@ -102,7 +102,7 @@ class StreamScreenshotTest {
         }
     }
 
-    private fun home(history: Boolean = false) = capture((if (history) "activity" else "home") + (if (dark()) "-dark" else "-light")) {
+    private fun home(history: Boolean = false, suffix: String = "") = capture((if (history) "activity" else "home") + (if (dark()) "-dark" else "-light") + suffix) {
         val rings = rings
         HomeScreen(
             activityPage = history,
@@ -121,7 +121,7 @@ class StreamScreenshotTest {
         )
     }
 
-    private fun device(tab: DeviceTab) = capture("device-${tab.name.lowercase()}-${if (dark()) "dark" else "light"}") {
+    private fun device(tab: DeviceTab, suffix: String = "") = capture("device-${tab.name.lowercase()}-${if (dark()) "dark" else "light"}$suffix") {
         val ring = rings.first()
         val available = ContinoidFeature.entries.toSet() - ContinoidFeature.MEDIA
         DeviceScreen(
@@ -313,6 +313,13 @@ class StreamScreenshotTest {
     }
 
     @Test fun homeLight() = home()
+
+    @Test @Config(qualifiers = "ru-rRU-w320dp-h640dp-port-xhdpi")
+    fun compactRussian() {
+        home(suffix = "-compact-ru")
+        home(history = true, suffix = "-compact-ru")
+        device(DeviceTab.ACTIVITY, suffix = "-compact-ru")
+    }
 
     @Test @Config(qualifiers = "+night") fun homeDark() = home()
 

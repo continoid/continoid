@@ -178,7 +178,7 @@ private fun PermissionRowItem(shape: Shape, entry: PermissionEntry, textMessages
 @Composable
 fun PermissionStateChip(state: PermissionState) {
     when (state) {
-        PermissionState.ALLOWED -> StatusPill(stringResource(R.string.perm_state_allowed), ContinoidIcons.Check, Tint.GREEN)
+        PermissionState.ALLOWED -> StatusPill(stringResource(R.string.perm_state_allowed), null, Tint.GREEN)
         PermissionState.NOT_ALLOWED -> StatusPill(stringResource(R.string.perm_state_not_allowed), null, Tint.PURPLE)
         PermissionState.NOT_NEEDED_YET -> StatusPill(stringResource(R.string.perm_state_not_needed), null, Tint.NEUTRAL)
         PermissionState.NOT_ON_THIS_DEVICE -> StatusPill(stringResource(R.string.perm_state_not_on_device), null, Tint.NEUTRAL)

@@ -171,8 +171,6 @@
     <string name="feature_calls_detail">Отвечайте и завершайте звонки на %1$s</string>
     <string name="feature_media">Управление медиа</string>
     <string name="feature_media_detail">Управляйте музыкой на %1$s отсюда</string>
-    <string name="feature_find_ping">Поиск и пинг</string>
-    <string name="feature_find_ping_detail">Звонок на это устройство с %1$s и обратно</string>
     <string name="feature_find">Поиск устройства</string>
     <string name="feature_ping">Пинг</string>
     <string name="feature_links">Ссылки</string>
@@ -233,6 +231,7 @@
     <string name="settings_app_notifications_on">Подключение, передачи и поиск устройства</string>
     <string name="settings_app_notifications_off">Рекомендуются для управления в фоне</string>
     <string name="auto_clipboard_title">Автоматический буфер обмена</string>
+    <string name="auto_clipboard_devices">Автосинхронизация с устройствами</string>
     <string name="auto_clipboard_detail">Скопируйте на одном устройстве, вставьте на другом.</string>
     <string name="auto_clipboard_explain">С других устройств: всегда. С этого устройства: когда Continoid открыт. Для отправки в фоновом режиме используйте дополнительные кнопки в уведомлении или плитку быстрых настроек.</string>
     <string name="clipboard_notification_title">Уведомление «Отправить скопированное»</string>

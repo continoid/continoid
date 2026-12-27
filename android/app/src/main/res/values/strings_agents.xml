@@ -79,7 +79,7 @@
     <string name="agent_invite_invalid">This is not a Continoid pairing link.</string>
     <string name="agent_invite_expired">This link has expired. Run continoid pair again.</string>
     <string name="agent_invite_other_service">This link is for another Continoid connection service.</string>
-    <string name="agent_invite_needs_connect">Turn on Connect away from home in Settings, then open the link again.</string>
+    <string name="agent_invite_needs_connect">This invitation requires a configured Continoid connection service.</string>
     <string name="agent_invite_confirm_title">Pair with %1$s?</string>
     <string name="agent_invite_confirm_body">Only if you ran continoid pair yourself just now. Both screens will show a code to compare. It gets no permissions until you turn them on.</string>
     <string name="agent_invite_pair">Pair</string>

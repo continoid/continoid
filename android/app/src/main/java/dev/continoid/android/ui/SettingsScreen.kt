@@ -132,8 +132,6 @@ data class SettingsState(
     val messages: MessagesSettingsState = MessagesSettingsState(),
     /** Calls > Calls window: permissions, Ask on this phone first and the Macs allowed. */
     val dialer: DialerSettingsState = DialerSettingsState(),
-    /** Connect away from home (Connect anywhere). */
-    val connect: ConnectSettingsState = ConnectSettingsState(),
     /** External Tailscale package availability; never sign-in or VPN connection state. */
     val tailscale: dev.continoid.android.tailscale.TailscaleSetupState = dev.continoid.android.tailscale.TailscaleSetupState(),
     /** The hidden Developer and experimental menu is on (DeveloperMenu.kt); never synced. */
@@ -156,7 +154,7 @@ data class SettingsState(
     val showsDeviceChoices: Boolean get() = devices.size > 1
 
     fun featureOn(feature: ContinoidFeature): Boolean =
-        if (feature.needsDeviceGrant) globalFeatures[feature] == true
+        if (feature.needsDeviceGrant) globalFeatures[feature] == true && (devices.size != 1 || devices.single().on[feature] == true)
         else globalFeatures[feature] != false && devices.singleOrNull()?.on?.get(feature) != false
 
     val autoClipboardOn: Boolean get() = autoClipboardEnabled && devices.singleOrNull()?.autoClipboard != false
@@ -176,7 +174,7 @@ class SettingsActions(
     val openDevice: (DeviceRing) -> Unit = {},
     val addDevice: () -> Unit = {},
     val lookForDevices: () -> Unit = {},
-    /** A Devices chip: the feature (or Find and ping together) on or off for one device, as the device page's switch did. */
+    /** A Devices chip: the feature on or off for one device, as the device page's switch did. */
     val setDeviceFeature: (String, List<ContinoidFeature>, Boolean) -> Unit = { _, _, _ -> },
     /** Clipboard > More options > Automatic clipboard for one device. */
     val setDeviceAutoClipboard: (String, Boolean) -> Unit = { _, _ -> },
@@ -236,7 +234,6 @@ class SettingsActions(
     val updateAll: UpdateAllActions = UpdateAllActions(),
     val messages: MessagesSettingsActions = MessagesSettingsActions(),
     val dialer: DialerSettingsActions = DialerSettingsActions(),
-    val connect: ConnectSettingsActions = ConnectSettingsActions(),
     val tailscale: dev.continoid.android.tailscale.TailscaleSetupActions = dev.continoid.android.tailscale.TailscaleSetupActions(),
     val callQuiet: CallQuietSettingsActions = CallQuietSettingsActions(),
     val phoneControl: PhoneControlSettingsActions = PhoneControlSettingsActions(),
@@ -256,7 +253,7 @@ enum class SettingsSection(
 ) {
     THIS_PHONE(SettingsCard.THIS_PHONE, R.string.settings_this_phone, R.string.settings_this_phone),
     DEVICES(SettingsCard.PAIRED, null, R.string.settings_devices),
-    AWAY(SettingsCard.AWAY, R.string.settings_connect_away, R.string.settings_connect_away),
+    TAILSCALE(SettingsCard.TAILSCALE, R.string.tailscale_title, R.string.tailscale_title),
     CLIPBOARD(SettingsCard.CLIPBOARD, R.string.feature_clipboard, R.string.feature_clipboard),
     NOTIFICATIONS(SettingsCard.NOTIFICATIONS, R.string.settings_forwarding_title, R.string.settings_notifications),
     CODES(SettingsCard.CODES, R.string.codes_title, R.string.codes_title),
@@ -400,8 +397,7 @@ private data class SectionSummary(val text: String, val warning: Boolean = false
 private fun groupSummary(group: SettingsGroup, state: SettingsState): SectionSummary = when (group) {
     SettingsGroup.DEVICES -> {
         val paired = androidx.compose.ui.res.pluralStringResource(R.plurals.settings_group_devices_paired, state.pairedCount, state.pairedCount)
-        val connection = if (state.connect.on) stringResource(R.string.settings_group_devices_away, paired) else paired
-        SectionSummary(stringResource(R.string.settings_devices_contents, connection))
+        SectionSummary(stringResource(R.string.settings_devices_contents, paired))
     }
     SettingsGroup.SHARING -> SectionSummary(stringResource(R.string.settings_group_sharing_summary))
     SettingsGroup.PHONE -> {

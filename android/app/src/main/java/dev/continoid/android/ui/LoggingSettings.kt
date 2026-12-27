@@ -43,7 +43,7 @@ fun LoggingCard(
                 ) { Icon(ContinoidIcons.IosShare, null, tint = ContinoidTheme.colors.onSurfaceVariant, modifier = Modifier.size(20.dp)) }
             }
             row { shape ->
-                ListRow(shape, stringResource(R.string.logging_clear), stringResource(R.string.logging_clear_detail), ContinoidIcons.Delete, Tint.NEUTRAL) {
+                ListRow(shape, stringResource(R.string.logging_clear), stringResource(R.string.logging_clear_detail), ContinoidIcons.Delete, Tint.NEUTRAL, stackActionAtLargeText = true) {
                     OutlinePillButton(stringResource(R.string.action_clear), null, { confirmClear = true }, label = stringResource(R.string.logging_clear))
                 }
             }

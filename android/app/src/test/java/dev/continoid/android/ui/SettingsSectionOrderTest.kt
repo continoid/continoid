@@ -28,7 +28,7 @@ class SettingsSectionOrderTest {
         val expected = mapOf(
             SettingsSection.THIS_PHONE to SettingsGroup.DEVICES,
             SettingsSection.DEVICES to SettingsGroup.DEVICES,
-            SettingsSection.AWAY to SettingsGroup.DEVICES,
+            SettingsSection.TAILSCALE to SettingsGroup.DEVICES,
             SettingsSection.CLIPBOARD to SettingsGroup.SHARING,
             SettingsSection.FILES to SettingsGroup.SHARING,
             SettingsSection.MEDIA to SettingsGroup.SHARING,
@@ -60,7 +60,7 @@ class SettingsSectionOrderTest {
         assertEquals(listOf(SettingsCard.NOTIFICATIONS, SettingsCard.CODES, SettingsCard.FOCUS, SettingsCard.MESSAGES,
             SettingsCard.CALLS, SettingsCard.CALLS_WINDOW, SettingsCard.CALL_QUIET, SettingsCard.BATTERY,
             SettingsCard.FIND, SettingsCard.PING), SettingsCard.entries.filter { it.group == SettingsGroup.PHONE })
-        assertEquals(listOf(SettingsCard.THIS_PHONE, SettingsCard.PAIRED, SettingsCard.PAIR, SettingsCard.TAILSCALE, SettingsCard.AWAY),
+        assertEquals(listOf(SettingsCard.THIS_PHONE, SettingsCard.PAIRED, SettingsCard.PAIR, SettingsCard.TAILSCALE),
             SettingsCard.entries.filter { it.group == SettingsGroup.DEVICES })
         assertEquals(listOf(SettingsCard.ACTIVITY, SettingsCard.PERMISSIONS, SettingsCard.LOGGING, SettingsCard.RESET),
             SettingsCard.entries.filter { it.group == SettingsGroup.PRIVACY })

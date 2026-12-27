@@ -152,7 +152,7 @@ internal fun PhoneControlCard(state: PhoneControlSettingsState, actions: PhoneCo
                 val needsShare = mac.choice != null && mac.choice != PhoneControlGrantMode.OFF && !mac.sharing
                 row { shape ->
                     ListRow(
-                        shape, mac.name,
+                        shape, if (state.macs.size == 1) stringResource(R.string.control_access) else mac.name,
                         if (needsShare) stringResource(R.string.control_mac_needs_share) else choiceLabel(mac.choice, state.defaultMode),
                         ContinoidIcons.LaptopMac, if (mac.mode == PhoneControlGrantMode.OFF) Tint.NEUTRAL else Tint.PURPLE,
                         compact = true,

@@ -195,27 +195,37 @@ fun ListRow(
     /** A card header's larger title; rows use the standard one. */
     titleStyle: androidx.compose.ui.text.TextStyle? = null,
     containerColor: Color? = null,
+    /** Text actions need their own line at large font sizes. Icons and switches stay beside the title. */
+    stackActionAtLargeText: Boolean = false,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val colors = ContinoidTheme.colors
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = if (compact) 56.dp else 64.dp)
-            .clip(shape)
-            .background(containerColor ?: colors.surface1)
-            .settingsSearchHighlight(searchTitle ?: title, shape, searchable)
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable(onClickLabel = onClickLabel, role = role, onClick = onClick)
-                } else {
-                    Modifier
-                },
+    val expanded = largeText() && detail != null
+    val rowModifier = modifier
+        .fillMaxWidth()
+        .heightIn(min = if (compact) 56.dp else 64.dp)
+        .clip(shape)
+        .background(containerColor ?: colors.surface1)
+        .settingsSearchHighlight(searchTitle ?: title, shape, searchable)
+        .then(
+            if (onClick != null) {
+                Modifier.clickable(onClickLabel = onClickLabel, role = role, onClick = onClick)
+            } else {
+                Modifier
+            },
+        )
+        .padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 10.dp)
+    val description: @Composable () -> Unit = {
+        if (detail != null) {
+            Text(
+                detail,
+                style = ContinoidType.itemBody,
+                color = if (detailWarning) colors.warn else colors.onSurfaceVariant,
+                modifier = Modifier.padding(top = if (expanded) 4.dp else 1.dp),
             )
-            .padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+        }
+    }
+    val content: @Composable RowScope.() -> Unit = {
         when {
             leading != null -> leading()
             icon != null -> if (compact) {
@@ -234,16 +244,21 @@ fun ListRow(
             } else {
                 Text(title, style = style, color = colors.onSurface)
             }
-            if (detail != null) {
-                Text(
-                    detail,
-                    style = ContinoidType.itemBody,
-                    color = if (detailWarning) colors.warn else colors.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 1.dp),
-                )
+            if (!expanded) description()
+        }
+        if (!expanded || !stackActionAtLargeText) trailing?.invoke(this)
+    }
+    val spacing = Arrangement.spacedBy(14.dp)
+    if (expanded) {
+        Column(rowModifier, verticalArrangement = Arrangement.Center) {
+            Row(Modifier.fillMaxWidth(), spacing, Alignment.CenterVertically, content)
+            description()
+            if (stackActionAtLargeText && trailing != null) {
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End, content = trailing)
             }
         }
-        trailing?.invoke(this)
+    } else {
+        Row(rowModifier, spacing, Alignment.CenterVertically, content)
     }
 }
 

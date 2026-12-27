@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="tailscale_title">Использовать Tailscale</string>
-    <string name="tailscale_away_detail">Связь вне дома через Tailscale. Сервис Continoid можно оставить выключенным.</string>
+    <string name="tailscale_away_detail">Подключайте сопряжённые устройства в разных сетях через Tailscale.</string>
     <string name="tailscale_installed">Tailscale установлен. Откройте его, чтобы войти или проверить подключение.</string>
     <string name="tailscale_not_installed">Установите официальное приложение Tailscale для подключения через вашу частную сеть.</string>
     <string name="tailscale_unknown">Откройте Tailscale, чтобы проверить настройку. Continoid не может узнать статус входа в Android.</string>

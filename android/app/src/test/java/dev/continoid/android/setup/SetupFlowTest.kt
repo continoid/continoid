@@ -159,26 +159,9 @@ class SetupFlowTest {
     }
 
     @Test
-    fun connectAwayFromHomeIsOffByDefaultInTheSummaryAndAfterTheEssentials() {
-        // A fresh install: every other feature off, Connect away from home never set (off until chosen).
-        val facts = fresh().copy(current = allOff - SetupSetting.CONNECT_AWAY)
-        assertEquals("false", facts.value(SetupSetting.CONNECT_AWAY))
-        val walk = start(facts, emptyMap()).toTheEnd()
-        assertTrue(SetupSummary.items(walk.state, walk.facts).none { it is SummaryItem.FeatureOn })
-        // Nothing in the run set it: it stays unset, so it keeps following the default.
-        assertNull(SetupFlow.overlay(walk.state)[SetupSetting.CONNECT_AWAY])
-        // An explicit switch choice enables it.
-        val enabled = start(facts, mapOf("away" to Answers.PICK))
-            .send(SetupEvent.Answer("away", Answers.YES)).toTheEnd()
-        val away = SetupSummary.items(enabled.state, enabled.facts).filterIsInstance<SummaryItem.FeatureOn>().single()
-        assertEquals("away", away.feature.id)
-        assertTrue(away.on)
-        assertEquals("true", enabled.facts.value(SetupSetting.CONNECT_AWAY))
-        // Get started quickly never touches it, so it stays off.
-        assertTrue(SetupBundles.essentialChanges(Effective(facts)).none { it.setting == SetupSetting.CONNECT_AWAY })
-        // An explicit off from before stays off: the summary does not list it.
-        val chosenOff = fresh()
-        assertTrue(SetupSummary.items(start(chosenOff, emptyMap()).toTheEnd().state, chosenOff).none { it is SummaryItem.FeatureOn })
+    fun awayServiceIsAbsentFromSetup() {
+        assertNull(SetupFeatures.feature("away"))
+        assertTrue(SetupBundles.all.none { it.id == "away" })
     }
 
     @Test
@@ -205,8 +188,8 @@ class SetupFlowTest {
         }
         val everything = start(fresh(paired = false, codes = true, apps = true), SetupBundles.answers(SetupBundles.all.map { it.id }.toSet(), emptyMap())).toTheEnd()
         // Every bundle at once: the start, pairing, one card per follow-up (clipboard, notification apps, text messages,
-        // calls, files, screen, Connect away from home), then switches, permissions and the summary: 13.
-        assertTrue(everything.steps.toString(), everything.steps.size <= 13)
+        // calls, files, screen), then switches, permissions and the summary: 12.
+        assertTrue(everything.steps.toString(), everything.steps.size <= 12)
     }
 
     @Test

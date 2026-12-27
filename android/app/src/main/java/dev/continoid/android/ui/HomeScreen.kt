@@ -57,6 +57,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.continoid.android.R
@@ -308,12 +309,12 @@ private fun SendCard(target: DeviceRing, recipients: List<DeviceRing>, state: Ho
                     DropdownMenuItem(
                         text = {
                             Column {
-                                Text(ring.name, style = ContinoidType.rowTitle)
+                                Text(ring.name, style = ContinoidType.rowTitle, color = if (ring.deviceId == target.deviceId) ContinoidTheme.colors.primary else ContinoidTheme.colors.onSurface)
                                 Text(ringStatusLabel(ring), style = ContinoidType.itemBody, color = ringStateColor(ring.state))
                             }
                         },
                         leadingIcon = { Icon(deviceIcon(ring.platform), null) },
-                        trailingIcon = if (ring.deviceId == target.deviceId) ({ Icon(ContinoidIcons.Check, null) }) else null,
+                        modifier = Modifier.semantics { selected = ring.deviceId == target.deviceId },
                         onClick = { picking = false; ring.deviceId?.let(actions.pickTarget) },
                     )
                 }

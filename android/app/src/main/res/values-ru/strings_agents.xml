@@ -71,7 +71,7 @@
     <string name="agent_invite_invalid">Это не ссылка для связывания Continoid.</string>
     <string name="agent_invite_expired">Срок действия ссылки истёк. Запустите continoid pair ещё раз.</string>
     <string name="agent_invite_other_service">Эта ссылка для другого сервиса связи Continoid.</string>
-    <string name="agent_invite_needs_connect">Включите «Связь вне дома» в настройках и откройте ссылку снова.</string>
+    <string name="agent_invite_needs_connect">Для этого приглашения требуется настроенный сервис подключения Continoid.</string>
     <string name="agent_invite_confirm_title">Связать с %1$s?</string>
     <string name="agent_invite_confirm_body">Только если вы сами только что запустили continoid pair. На обоих экранах появится код для сравнения. Разрешений не будет, пока вы их не включите.</string>
     <string name="agent_invite_pair">Связать</string>

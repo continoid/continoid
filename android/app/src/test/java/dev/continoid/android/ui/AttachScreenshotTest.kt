@@ -423,10 +423,9 @@ class AttachScreenshotTest {
     private fun tailscaleSettings() = capture("android-tailscale-settings-${theme()}") {
         SettingsScreen(
             state = sampleSettingsState(now).copy(
-                connect = ConnectSettingsState(on = false, state = ConnectState.OFF),
                 tailscale = TailscaleSetupState(installed = true),
             ),
-            actions = SettingsActions(), section = SettingsSection.AWAY,
+            actions = SettingsActions(), section = SettingsSection.TAILSCALE,
         )
     }
 

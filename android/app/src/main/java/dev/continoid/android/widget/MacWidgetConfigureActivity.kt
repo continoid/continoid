@@ -44,7 +44,7 @@ class MacWidgetConfigureActivity : ComponentActivity() {
         fun choose(deviceId: String?) {
             WidgetTargets.set(this, appWidgetId, deviceId)
             lifecycleScope.launch {
-                MacWidget.refresh(applicationContext)
+                runCatching { MacWidget.refresh(applicationContext) }
                 setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
                 finish()
             }
