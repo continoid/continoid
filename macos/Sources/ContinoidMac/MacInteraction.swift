@@ -81,6 +81,39 @@ struct MacActionStyle: ButtonStyle {
     }
 }
 
+/// Overlays sit above text and icons. With Reduce Transparency use a contour
+/// alone so an opaque fill can never obscure the control.
+struct MacActionFeedback<Surface: InsettableShape>: View {
+    let surface: Surface
+    let active: Bool
+    let pressed: Bool
+    var subtle = false
+    var onAccent = false
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var fill: Color {
+        guard active, !opaque else { return .clear }
+        if #available(macOS 14, *) {
+            if pressed { return Color(nsColor: .systemFill) }
+            return Color(nsColor: subtle ? .tertiarySystemFill : .secondarySystemFill)
+        }
+        return Color(nsColor: pressed ? .tertiaryLabelColor : .quaternaryLabelColor)
+    }
+
+    private var border: Color {
+        guard active else { return .clear }
+        if opaque || contrast == .increased { return onAccent ? .white : .primary }
+        return subtle ? .clear : Color(nsColor: .separatorColor)
+    }
+
+    var body: some View {
+        surface.fill(fill)
+            .overlay(surface.strokeBorder(border, lineWidth: pressed ? 2 : 1))
+            .allowsHitTesting(false)
+    }
+}
+
 private struct ActionHighlight: ViewModifier {
     var pressed = false
     var radius: CGFloat = 6
@@ -90,20 +123,16 @@ private struct ActionHighlight: ViewModifier {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.brandReduceMotion) private var reduce
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         let hot = enabled && hovered && highlightsHover
         let down = enabled && pressed
-        let hoverOpacity = rowHighlight ? 0.055 : 0.075
         let surface = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
             .overlay {
-                surface.fill(Color.primary.opacity(down ? 0.16 : hot ? hoverOpacity : 0))
-                    .overlay(surface.strokeBorder(Color.primary.opacity(contrast == .increased && (hot || down) ? 0.55 : 0)))
+                MacActionFeedback(surface: surface, active: hot || down, pressed: down, subtle: rowHighlight)
                     .padding(.horizontal, rowHighlight ? -9 : 0)
                     .padding(.vertical, rowHighlight ? 3 : 0)
-                    .allowsHitTesting(false)
                     .animation(reduce || reduceMotion || down ? nil : .easeOut(duration: 0.10), value: hot)
             }
             .onHover { hovered = $0 }

@@ -258,7 +258,6 @@ struct ShortcutIcon: View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.brandReduceMotion) private var reduce
-    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.snapshotRendering) private var snapshot
     @Environment(\.brand) private var c
 
@@ -266,7 +265,7 @@ struct ShortcutIcon: View {
         let active = feedback != .idle
         let pressed = feedback == .pressed
         let still = reduce || reduceMotion
-        let highlight = checked ? Color.white : Color.primary
+        let highlight = checked ? c.onpri : Color.primary
         let image = Image(systemName: symbol)
             .font(.system(size: 19, weight: .medium))
             .foregroundStyle(highlight)
@@ -275,18 +274,12 @@ struct ShortcutIcon: View {
             if #available(macOS 26, *), !snapshot, !opaque {
                 image.glassEffect(.regular.tint(checked ? .accentColor : nil), in: Circle())
             } else {
-                image.background(Circle().fill(checked ? Color.accentColor : c.s1))
+                image.background(Circle().fill(checked ? Color.accentColor : opaque ? c.panel : c.s1))
                     .overlay(Circle().strokeBorder(c.olv, lineWidth: 0.5))
-                    .shadow(color: .black.opacity(0.08), radius: 1, y: 1)
             }
         }
         .overlay {
-            if active {
-                Circle()
-                    .fill(pressed ? Color.black.opacity(0.20) : highlight.opacity(0.13))
-                    .overlay(Circle().strokeBorder(highlight.opacity(contrast == .increased ? 0.75 : 0.32), lineWidth: 1))
-                    .allowsHitTesting(false)
-            }
+            MacActionFeedback(surface: Circle(), active: active, pressed: pressed, onAccent: checked)
         }
         .scaleEffect(still ? 1 : pressed ? 0.94 : active ? 1.05 : 1)
         .animation(still || pressed ? nil : .easeOut(duration: 0.12), value: feedback)
