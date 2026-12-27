@@ -116,10 +116,12 @@ final class SettingsSearchRegistryTests: XCTestCase {
         XCTAssertTrue(ids.contains("away.tailscaleSetup"))
         let primary = SettingsSearchOutcome.run("tailscale", entries: entries).rows.first?.entry
         XCTAssertEqual(primary?.id, "away.tailscaleSetup")
+        XCTAssertEqual(entries.first { $0.id == "devices.pairAddress" }?.card, .tailscale)
+        XCTAssertEqual(entries.first { $0.id == "devices.pairQR" }?.card, .pair)
     }
 
     /// Everything on: two phones, an agent, the developer card, Mac actions with an app and a Shortcut, Focus
-    /// following, text messages, Connect away from home in testing mode.
+    /// following, and text messages.
     private var fullModel: SettingsModel {
         var model = SettingsModel()
         model.deviceName = "Rahul\u{2019}s MacBook Pro"
@@ -137,8 +139,6 @@ final class SettingsSearchRegistryTests: XCTestCase {
         model.smsEnabled = true
         model.historyEnabled = true
         model.codesEnabled = true
-        model.connect = ConnectDisplay(available: true, controlConfigured: true)
-        model.connect.debug = true
         model.agents = AgentsDisplay(phones: [phoneID: AgentsMirrorPhoneState(agents: [
             AgentDevice(deviceId: "agent-1", name: "Contabo Europe", platform: "cli", app: "continoid 0.2.0", os: "linux x86_64",
                         pairedAt: 1, online: true, grants: [], activity: []),
@@ -317,11 +317,11 @@ final class SettingsSearchRegistryTests: XCTestCase {
         let ids = Set(SettingsSearchRegistry.staticEntries.map(\.id))
         XCTAssertFalse(ids.contains("remote.screen"))
         XCTAssertFalse(ids.contains("calls.dialer_draft1"))
-        for id in ["thisMac.name", "devices.lookAgain", "devices.away", "devices.pair", "clipboard.clipboard", "clipboard.auto", "clipboard.eager",
+        for id in ["thisMac.name", "devices.lookAgain", "devices.tailscaleSetup", "devices.pair", "clipboard.clipboard", "clipboard.auto", "clipboard.eager",
                    "notifications.notifications", "notifications.codes", "notifications.focusShare", "messages.switch", "calls.calls", "calls.call_quiet_draft1",
                    "files.files", "files.received", "media.media", "media.links", "media.ping", "media.find_device", "media.battery",
                    "media.mac_actions_draft1", "media.browsers", "remoteControl.remote_input_draft1", "remote.displayShare.unattended",
-                   "privacy.previews", "privacy.reset", "updates.status", "general.sync", "about.version", "away.switch", "developer.hide"] {
+                   "privacy.previews", "privacy.reset", "updates.status", "general.sync", "about.version", "away.tailscaleSetup", "developer.hide"] {
             XCTAssertTrue(ids.contains(id), id)
         }
         let dynamic = Set(SettingsSearchRegistry.dynamicEntries(fullModel).map(\.id))
@@ -331,26 +331,36 @@ final class SettingsSearchRegistryTests: XCTestCase {
         }
     }
 
-    func testMacOwnedGrantsStayVisibleForOneDevice() {
+    func testSingleDeviceUsesHeadersInsteadOfNamedGrantRows() {
         XCTAssertFalse(singleDeviceModel.showsDeviceChoices)
         XCTAssertTrue(fullModel.showsDeviceChoices)
         let single = SettingsSearchRegistry.entries(singleDeviceModel)
-        XCTAssertTrue(single.contains { $0.id == "remote.devices" })
-        XCTAssertTrue(single.contains { $0.id == "remote.device.\(phoneID)" })
+        XCTAssertFalse(single.contains { $0.id == "remote.devices" })
+        XCTAssertFalse(single.contains { $0.id == "remote.device.\(phoneID)" })
         XCTAssertFalse(single.contains { $0.id.hasPrefix("calls.device.") })
-        XCTAssertTrue(single.contains { $0.id == "media.devices" })
-        XCTAssertTrue(single.contains { $0.id == "media.device.\(phoneID)" })
+        XCTAssertFalse(single.contains { $0.id == "media.devices" })
+        XCTAssertFalse(single.contains { $0.id == "media.device.\(phoneID)" })
         XCTAssertTrue(single.contains { $0.id == "device.\(phoneID)" })
         // The rows that are not a Devices chip stay findable for a single phone.
         XCTAssertTrue(single.contains { $0.card == .battery && $0.scope == phoneID && $0.title == L10n.text("battery.alerts", fallback: "Battery alerts") })
         XCTAssertTrue(single.contains { $0.card == .macScreen && $0.title == MacScreenSettings.grantTitle })
 
         let drawn = SettingsGroup.allCases.flatMap { recorded($0, singleDeviceModel, expanded: true) }
-        XCTAssertTrue(drawn.contains(SearchAnchorID(scope: nil, title: L10n.text("remote.devices", fallback: "Devices allowed to control this Mac"))))
-        XCTAssertTrue(drawn.contains(SearchAnchorID(scope: phoneID, title: L10n.text("remote.grant", fallback: "Allow remote control"))))
-        XCTAssertTrue(drawn.contains(SearchAnchorID(scope: nil, title: L10n.text("actions.devices", fallback: "Devices allowed to use Mac actions"))))
-        XCTAssertTrue(drawn.contains(SearchAnchorID(scope: phoneID, title: L10n.text("actions.grant", fallback: "Allow Mac actions"))))
+        XCTAssertFalse(drawn.contains(SearchAnchorID(scope: nil, title: L10n.text("remote.devices", fallback: "Devices allowed to control this Mac"))))
+        XCTAssertFalse(drawn.contains(SearchAnchorID(scope: phoneID, title: L10n.text("remote.grant", fallback: "Allow remote control"))))
+        XCTAssertFalse(drawn.contains(SearchAnchorID(scope: nil, title: L10n.text("actions.devices", fallback: "Devices allowed to use Mac actions"))))
+        XCTAssertFalse(drawn.contains(SearchAnchorID(scope: phoneID, title: L10n.text("actions.grant", fallback: "Allow Mac actions"))))
         XCTAssertFalse(drawn.contains(SearchAnchorID(scope: phoneID, title: ContinoidFeature.clipboard.title)), "the phone's chip in Clipboard")
+
+        XCTAssertFalse(single.contains { $0.id.hasPrefix("display.device.") })
+        XCTAssertTrue(single.contains { $0.id == "remote.displayShare.unattended" && !$0.more })
+        for item in MacActionSwitch.allCases {
+            XCTAssertTrue(single.contains { $0.id == "media.macAction.\(item.rawValue)" && !$0.more })
+        }
+        for id in ["media.apps", "media.shortcuts", "media.log"] {
+            XCTAssertTrue(single.contains { $0.id == id && $0.more }, id)
+        }
+        XCTAssertTrue(drawn.contains(SearchAnchorID(scope: MacScreenSettings.scope, title: MacScreenSettings.grantTitle)))
 
         let both = SettingsSearchRegistry.entries(fullModel)
         XCTAssertTrue(both.contains { $0.id == "remote.devices" || $0.id == "media.devices" })
@@ -372,8 +382,8 @@ final class SettingsSearchRegistryTests: XCTestCase {
     func testSynonymsReachTheirRows() {
         XCTAssertEqual(top("otp")?.id, "notifications.codes")
         XCTAssertEqual(top("2fa")?.card, .codes)
-        XCTAssertEqual(top("relay")?.card, .away)
-        XCTAssertEqual(top("hotspot")?.card, .away)
+        XCTAssertEqual(top("relay")?.card, .tailscale)
+        XCTAssertEqual(top("hotspot")?.card, .tailscale)
         XCTAssertEqual(top("tailscale")?.card, .tailscale)
         XCTAssertEqual(top("update")?.group, .app)
         XCTAssertEqual(top("одноразовый код")?.id, "notifications.codes")
@@ -384,7 +394,7 @@ final class SettingsSearchRegistryTests: XCTestCase {
     func testOldSubPagesJoinTheirGroup() {
         let relay = SettingsSearchOutcome.run("relay", entries: SettingsSearchRegistry.entries(fullModel))
         let groups = relay.groups.map(\.group)
-        XCTAssertEqual(groups.first, .devices, "Connect away from home is listed under Devices")
+        XCTAssertEqual(groups.first, .devices, "Tailscale is listed under Devices")
         XCTAssertEqual(groups.count, Set(groups).count, "one heading per group")
     }
 
@@ -393,7 +403,9 @@ final class SettingsSearchRegistryTests: XCTestCase {
         let outcome = SettingsSearchOutcome.run("oneplus remote", entries: SettingsSearchRegistry.entries(fullModel))
         let rows = outcome.rows.filter { $0.entry.card == .remoteControl && $0.entry.scope == phoneID }
         XCTAssertEqual(rows.count, 1, rows.map(\.entry.id).joined(separator: ", "))
-        let away = SettingsSearchOutcome.run("connect away from home", entries: SettingsSearchRegistry.entries(fullModel))
+        let entries = SettingsSearchRegistry.entries(fullModel)
+        XCTAssertTrue(Set(entries.map(\.id)).isDisjoint(with: ["away.switch", "devices.away", "about.fonts", "about.data"]))
+        let away = SettingsSearchOutcome.run("tailscale", entries: entries)
         XCTAssertEqual(away.rows.filter { $0.entry.anchorTitle == SettingsPane.away.title }.count, 1)
     }
 
@@ -452,6 +464,9 @@ final class SettingsSearchRegistryTests: XCTestCase {
 
     /// A result inside More options opens them; one whose row hides behind its switch (feature off) goes to the switch.
     func testJumpsOpenMoreOptionsOnlyWhenTheRowIsThere() {
+        for entry in SettingsSearchRegistry.staticEntries where entry.card == .general {
+            XCTAssertNil(entry.expands(in: fullModel), entry.id)
+        }
         let eager = SettingsSearchRegistry.staticEntries.first { $0.id == "clipboard.eager" }!
         XCTAssertEqual(eager.expands(in: fullModel), .clipboard)
         let macContacts = SettingsSearchRegistry.staticEntries.first { $0.id == "calls.window.macContacts" }!
@@ -546,6 +561,45 @@ final class DeviceChoicesTests: XCTestCase {
         actions.setAutoClipboardForDevice = { id, on in recorder.calls.append(Call(device: id, what: "autoClipboard", on: on)) }
         actions.setSettingsSyncForDevice = { id, on in recorder.calls.append(Call(device: id, what: "sync", on: on)) }
         return actions
+    }
+
+    func testSoleDeviceRequiresExplicitGrantAndRevokesItFromTheHeader() {
+        for feature in [ContinoidFeature.remoteInput, .macActions, .callQuiet] {
+            var model = model()
+            model.trustedDevices = [model.trustedDevices[0]]
+            model.deviceFeatures = [:]
+            let recorder = Recorder()
+            let actions = recording(recorder)
+            let toggle = featureToggle(feature, model, actions)
+            XCTAssertFalse(toggle.isOn)
+            XCTAssertTrue(recorder.calls.isEmpty)
+            toggle.set(true)
+            model.deviceFeatures = [phoneID: [feature: true]]
+            let granted = featureToggle(feature, model, actions)
+            XCTAssertTrue(granted.isOn)
+            granted.set(false)
+            XCTAssertEqual(recorder.calls, [Call(device: phoneID, what: feature.rawValue, on: true),
+                                            Call(device: phoneID, what: feature.rawValue, on: false)])
+            model.restrictedDevices = [phoneID]
+            XCTAssertFalse(featureToggle(feature, model, actions).enabled)
+        }
+    }
+
+    func testAlertChoicesAreIndependentOfRemotePermission() {
+        for feature in [ContinoidFeature.ping, .findDevice] {
+            var model = model()
+            model.phoneFeatures = [phoneID: [feature: false]]
+            let chip = DeviceChoices.feature(feature, model, SettingsActions())[0]
+            XCTAssertTrue(chip.enabled && chip.isOn)
+            XCTAssertNil(chip.note)
+            model.trustedDevices = [model.trustedDevices[0]]
+            model.deviceFeatures = [phoneID: [feature: false]]
+            let recorder = Recorder()
+            let toggle = featureToggle(feature, model, recording(recorder))
+            XCTAssertFalse(toggle.isOn)
+            toggle.set(true)
+            XCTAssertEqual(recorder.calls, [Call(device: phoneID, what: feature.rawValue, on: true)])
+        }
     }
 
     func testFeatureChipsMatchTheOldPerDeviceSwitches() {

@@ -55,8 +55,10 @@ final class AccessibilityL10nScreenshots: XCTestCase {
                 try write(TransfersWindowView(state: transfers.state(), live: transfers.feed(true), filter: .constant(TransfersFilter()),
                                               selection: .constant("record"), pendingSend: .constant(nil)),
                           size: TransfersWindowView.size, scheme: scheme, language: language, name: "mac-transfers-\(tag)")
-                try write(CallsView(model: CallsScreenshots().model, actions: CallsActions()), size: CGSize(width: 420, height: 620),
+                try write(CallsView(model: CallsScreenshots().model, actions: CallsActions()), size: CallsModel.size,
                           scheme: scheme, language: language, name: "mac-calls-\(tag)")
+                try write(CallsView(model: CallsScreenshots().model, actions: CallsActions()), size: CallsModel.minimumSize,
+                          scheme: scheme, language: language, name: "mac-calls-minimum-\(tag)")
                 let call = CallCardContent()
                 call.call = RemoteCallStatus(notificationID: "n1", deviceID: "d1", applicationName: "Phone", caller: "Anna Kapoor", detail: "",
                                              type: "ongoing", actions: [RemoteCallAction(id: "hang", title: "Hang up")])

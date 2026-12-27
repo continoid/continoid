@@ -90,6 +90,8 @@ final class PermissionStateTests: XCTestCase {
         XCTAssertTrue(SetupPermission.localNetwork.settingsURL.absoluteString.hasSuffix("Privacy_LocalNetwork"))
         XCTAssertTrue(SetupPermission.bluetooth.settingsURL.absoluteString.hasSuffix("Privacy_Bluetooth"))
         XCTAssertTrue(SetupPermission.accessibility.settingsURL.absoluteString.hasSuffix("Privacy_Accessibility"))
+        XCTAssertTrue(SetupPermission.screenRecording.settingsURL.absoluteString.hasSuffix("Privacy_ScreenCapture"))
+        XCTAssertTrue(SetupPermission.contacts.settingsURL.absoluteString.hasSuffix("Privacy_Contacts"))
         XCTAssertTrue(SetupPermission.automation.settingsURL.absoluteString.hasSuffix("Privacy_Automation"))
         XCTAssertTrue(SetupPermission.browserAutomation.settingsURL.absoluteString.hasSuffix("Privacy_Automation"))
         XCTAssertEqual(SetupPermission.browserAutomation.name, "Automation (Safari, Chrome)")

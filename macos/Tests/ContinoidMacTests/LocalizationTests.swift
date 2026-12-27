@@ -109,6 +109,9 @@ final class LocalizationTests: XCTestCase {
 
     func testStatusLinesShowInRussian() throws {
         L10n.bundle = try bundle("ru")
+        XCTAssertEqual(remoteCallStatusTitle("ongoing"), "Идёт звонок")
+        XCTAssertEqual(RemoteCallAction(id: "hang", title: "Hang up").displayTitle, "Завершить")
+        XCTAssertEqual(RemoteCallAction(id: "custom", title: "Answer on headset").displayTitle, "Answer on headset")
         XCTAssertEqual(StatusText.localized("Ping delivered"), "Пинг доставлен")
         XCTAssertEqual(StatusText.localized("Saved photo.jpg to Downloads"), "Файл photo.jpg сохранён в Downloads")
         XCTAssertEqual(StatusText.localized("Sending report.pdf…"), "Отправляем report.pdf…")

@@ -206,26 +206,11 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertEqual(detail, SetupQuestions.question("media")?.answer(SetupAnswerKey.spotify)?.label)
     }
 
-    /// A fresh install defaults to off. Quick setup leaves it off, and an explicit on stays on.
-    func testConnectAwayIsOffInTheSummaryAndAfterTheEssentials() {
-        var facts = paired
-        facts.current[.connectAway] = nil
-        XCTAssertEqual(facts.value(.connectAway), "false")
-        let flow = walk(facts).flow
-        let on = SetupSummary.items(flow, facts: facts).compactMap { item -> (String, Bool)? in
-            if case let .featureOn(feature, on, _) = item { (feature.id, on) } else { nil }
-        }
-        XCTAssertTrue(on.isEmpty)
-        XCTAssertNil(flow.effective(facts).overlay[.connectAway], "nothing in the run sets it, so it keeps following the default")
-        XCTAssertTrue(flow.changes(for: .summarySwitch("away", true), facts: facts).contains(.on(.connectAway)))
-        XCTAssertFalse(SetupBundles.essentialChanges(SetupEffective(facts: facts)).contains { $0.setting == .connectAway })
-        XCTAssertFalse(SetupFlow().changes(for: .chooseQuick, facts: facts).contains { $0.setting == .connectAway })
-        facts.current[.connectAway] = "true"
-        let enabled = walk(facts).flow
-        XCTAssertTrue(SetupSummary.items(enabled, facts: facts).contains {
-            if case let .featureOn(feature, on, _) = $0 { return feature.id == "away" && on }
-            return false
-        })
+    func testFormerAwayServiceDoesNotAppearInSetup() {
+        XCTAssertNil(SetupFeatures.feature("away"))
+        XCTAssertNil(SetupQuestions.question("away"))
+        XCTAssertFalse(SetupBundles.all.contains { $0.id == "away" })
+        XCTAssertEqual(SettingsPane.away.card, .tailscale)
     }
 
     func testSummaryListsWhatIsOnChoicesAndRefusals() {
@@ -342,24 +327,6 @@ final class SetupFlowTests: XCTestCase {
             for (id, key) in bundle.answers { XCTAssertNotNil(SetupFeatures.feature(id), "\(bundle.id): \(id)=\(key)") }
         }
         for feature in SetupFeatures.all { XCTAssertTrue(names.contains(feature.title), feature.title) }
-    }
-
-    /// Connect away from home: off until chosen, its own switch, follow-up and bundle (same ids as
-    /// Android).
-    func testConnectAwayIsAFeatureAQuestionAndABundle() {
-        XCTAssertEqual(SetupSetting.connectAway.defaultValue, "false")
-        XCTAssertEqual(SetupFeatures.feature("away")?.on, [.on(.connectAway)])
-        let question = SetupQuestions.question("away")!
-        XCTAssertEqual(question.section, .devices)
-        XCTAssertEqual(question.feature, "away")
-        XCTAssertEqual(SetupQuestions.changes(question, SetupAnswerKey.yes), [.on(.connectAway)])
-        XCTAssertEqual(SetupQuestions.changes(question, SetupAnswerKey.no), [.off(.connectAway)])
-        XCTAssertEqual(SetupQuestions.coverage[.connectAway]?.place, "away")
-        let bundle = SetupBundles.all.first { $0.id == "away" }
-        XCTAssertEqual(bundle?.title, SettingsPane.away.title)
-        XCTAssertEqual(SetupBundles.answers(picked: ["away"], typed: []).map(\.id), ["away"])
-        XCTAssertEqual(SettingsPane.away.group, .devices)
-        XCTAssertEqual(SettingsPane.away.card, .away)
     }
 
     // MARK: Back, Escape and the close button

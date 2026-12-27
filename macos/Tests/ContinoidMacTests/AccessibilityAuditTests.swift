@@ -41,7 +41,7 @@ final class AccessibilityAuditTests: XCTestCase {
         list.append(("transfers", TransfersWindowView.size, AnyView(
             TransfersWindowView(state: transfers.state(), live: transfers.feed(true), filter: .constant(TransfersFilter()),
                                 selection: .constant("record"), pendingSend: .constant(nil)))))
-        list.append(("calls", CGSize(width: 420, height: 620), AnyView(CallsView(model: CallsScreenshots().model, actions: CallsActions()))))
+        list.append(("calls", CallsModel.minimumSize, AnyView(CallsView(model: CallsScreenshots().model, actions: CallsActions()))))
         let code = CodeFloatContent()
         code.card = LiveCodeCard(id: "a", code: "482913", sender: "HDFC Bank", deviceName: "OnePlus 11", receivedAt: Date())
         list.append(("code-float", CGSize(width: 360, height: 160), AnyView(CodeFloatView(content: code, copy: {}, close: {}))))
@@ -152,10 +152,8 @@ final class AccessibilityAuditTests: XCTestCase {
     /// by hand; a new one needs a Button or an entry with its reason.
     func testTapGesturesHaveAKeyboardWay() throws {
         let reviewed: [String: Int] = [
-            "MessagesWindow.swift": 2, // conversation rows and search hits: button role; Up and Down open conversations
             "CallsWindow.swift": 2, // recents rows: Up and Down move, Return calls (CallsWindow keyDown)
             "TransfersWindowView.swift": 2, // items: the arrow keys select, Return opens, Space previews
-            "SettingsWindow.swift": 1, // the hidden developer-settings counter on the version line
         ]
         var found: [String: Int] = [:]
         for (file, source) in try sourceFiles() {

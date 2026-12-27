@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import ContinoidMac
 
-/// Settings sync: the General switch, the sync marks, each phone's switch on the Devices page (one phone
+/// Settings sync: the General switch, sync status, each phone's switch on the Devices page (one phone
 /// with sync off on its side) and the activity item, light and dark. Runs only when CONTINOID_SCREENSHOT_DIR is set:
 ///   CONTINOID_SCREENSHOT_DIR=/tmp/shots swift test --filter SettingsSyncScreenshots
 final class SettingsSyncScreenshots: XCTestCase {

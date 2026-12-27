@@ -33,8 +33,6 @@ final class SettingsSearchScreenshots: XCTestCase {
         model.codesEmail = true
         model.shortVersion = "0.2.0"
         model.versionDescription = "0.2.0 (beta 22)"
-        model.connect = ConnectDisplay(available: true, controlConfigured: true, running: true, presence: "online")
-        model.connectAway = true
         model.deviceName = "Test MacBook Pro"
         model.deviceFeatures = [tabletID: [.clipboard: false, .notifications: false], phoneID: [.remoteInput: true]]
         model.notificationsAuthorized = true
