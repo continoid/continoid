@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## Local macOS builds
+
+- Run `./build-app.sh` from `macos/` and hand off the local development app at `macos/.build/debug/Continoid.app` each time. Keep this path stable for LuLu. Avoid launching or handing off copies from versioned directories.
+
 ## Containers and health checks
 
 - Every container reaps its children: set `init: true` on every long-running compose service to prevent zombie processes.
