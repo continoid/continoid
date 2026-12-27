@@ -47,14 +47,21 @@ sleep 1
 
 echo "== 1. relay only (both nodes block every direct path)"
 "$PROBE" --id aaaa --peer bbbb --side 0 --secret "$SECRET" --control "$CONTROL" --relay-only --seconds 20 > "$WORK/a1.log" &
+A1_PID=$!
 "$PROBE" --id bbbb --peer aaaa --side 1 --secret "$SECRET" --control "$CONTROL" --relay-only --seconds 20 > "$WORK/b1.log" &
-wait %2 %3 2>/dev/null || wait
+B1_PID=$!
+wait "$A1_PID" "$B1_PID"
 grep -h '"probe":"tunnel"\|first_echo\|echo_rtt\|race' "$WORK/a1.log" | cut -c1-220
 
 echo "== 2. direct (learned tailnet address), then failover to the relay at 8 s"
+if [ "$TEST_IP" = "127.0.0.1" ]; then
+  echo "note: TEST_IP=127.0.0.1 is loopback, so parse_learned drops --address; pass a non-loopback address to test direct learned dialling"
+fi
 "$PROBE" --id aaaa --peer bbbb --side 0 --secret "$SECRET" --control "$CONTROL" --port 42460 --address "$TEST_IP:42461" --relay-only-after 8 --seconds 22 > "$WORK/a2.log" &
+A2_PID=$!
 "$PROBE" --id bbbb --peer aaaa --side 1 --secret "$SECRET" --control "$CONTROL" --port 42461 --address "$TEST_IP:42460" --seconds 22 > "$WORK/b2.log" &
-wait
+B2_PID=$!
+wait "$A2_PID" "$B2_PID"
 grep -h '"probe":"tunnel"\|relay_only_on\|bridge_closed\|first_echo\|race' "$WORK/a2.log" | cut -c1-220
 
 sleep 1

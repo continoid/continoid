@@ -22,6 +22,7 @@ import json
 import os
 import socket
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -93,9 +94,21 @@ class State:
         return self.data["deviceId"]
 
     def save(self):
-        with open(self.path, "w") as f:
-            json.dump(self.data, f)
-        os.chmod(self.path, 0o600)
+        directory = os.path.dirname(os.path.abspath(self.path)) or "."
+        fd, tmp_path = tempfile.mkstemp(prefix=f".{os.path.basename(self.path)}.", suffix=".tmp", dir=directory)
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(self.data, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, self.path)
+            os.chmod(self.path, 0o600)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
 
 
 class Session:
@@ -281,6 +294,7 @@ class Session:
 
 class Peer:
     def __init__(self, args):
+        self.lock = threading.RLock()
         self.state = State(args.state, args.name, args.device_id)
         self.sessions = {}
         self.lib = ctypes.CDLL(args.lib)
@@ -314,48 +328,57 @@ class Peer:
         return json.loads(text) if text else None
 
     def sync(self):
-        peers = []
-        for device_id, secret in self.state.data["secrets"].items():
-            side = 0 if self.state.device_id < device_id else 1
-            addresses = [{"a": a["a"], "p": self.state.data["addresses"].get(device_id, {}).get("port", 42458), "kind": a["kind"]}
-                         for a in self.state.data["addresses"].get(device_id, {}).get("addrs", [])]
-            connected = any(s.authenticated and s.remote_id == device_id for s in self.sessions.values())
-            peers.append({"id": device_id, "side": side, "pairSecret": secret, "addresses": addresses, "connected": connected})
+        with self.lock:
+            peers = []
+            for device_id, secret in self.state.data["secrets"].items():
+                side = 0 if self.state.device_id < device_id else 1
+                addresses = [{"a": a["a"], "p": self.state.data["addresses"].get(device_id, {}).get("port", 42458), "kind": a["kind"]}
+                             for a in self.state.data["addresses"].get(device_id, {}).get("addrs", [])]
+                connected = any(s.authenticated and s.remote_id == device_id for s in self.sessions.values())
+                peers.append({"id": device_id, "side": side, "pairSecret": secret, "addresses": addresses, "connected": connected})
         self.core_command({"c": "peers", "peers": peers})
 
     def trust(self, device_id, name, identity_key):
-        self.state.data["trusted"][device_id] = {"name": name, "identityKey": identity_key}
-        self.state.save()
+        with self.lock:
+            self.state.data["trusted"][device_id] = {"name": name, "identityKey": identity_key}
+            self.state.save()
 
     def set_secret(self, device_id, secret):
-        self.state.data["secrets"][device_id] = b64(secret)
-        self.state.save()
+        with self.lock:
+            self.state.data["secrets"][device_id] = b64(secret)
+            self.state.save()
         self.sync()
 
     def learn(self, device_id, payload):
-        self.state.data["addresses"][device_id] = {"port": payload.get("port", 42458), "addrs": payload.get("addrs", [])}
-        self.state.save()
+        with self.lock:
+            self.state.data["addresses"][device_id] = {"port": payload.get("port", 42458), "addrs": payload.get("addrs", [])}
+            self.state.save()
         self.sync()
 
     def pair_check(self, device_id):
-        secret = self.state.data["secrets"].get(device_id)
+        with self.lock:
+            secret = self.state.data["secrets"].get(device_id)
         if not secret:
             return None
         return base64.urlsafe_b64encode(hmac256(unb64(secret), b"continoid-pair-check-v1")[:8]).rstrip(b"=").decode()
 
     def authenticated(self, session):
+        if session.tunnel and session.tunnel.get("tunnel"):
+            self.core_command({"c": "authenticated", "tunnel": session.tunnel["tunnel"]})
         log("authenticated", remote=session.remote_id[:8], over="tunnel" if session.tunnel else "tcp",
             route=(session.tunnel or {}).get("route"), relay=(session.tunnel or {}).get("relay"))
         self.sync()
 
     def ended(self, session, reason):
-        self.sessions.pop(id(session), None)
+        with self.lock:
+            self.sessions.pop(id(session), None)
         log("session_ended", remote=session.remote_id[:8], over="tunnel" if session.tunnel else "tcp", reason=reason)
         self.sync()
 
     def start_session(self, sock, initiated, tunnel=None):
         session = Session(self, sock, initiated, tunnel)
-        self.sessions[id(session)] = session
+        with self.lock:
+            self.sessions[id(session)] = session
         threading.Thread(target=session.run, daemon=True).start()
 
     def dial(self, address):
@@ -377,7 +400,9 @@ class Peer:
         threading.Thread(target=accept, daemon=True).start()
 
     def drop_tcp(self, everything=False):
-        for session in list(self.sessions.values()):
+        with self.lock:
+            sessions = list(self.sessions.values())
+        for session in sessions:
             if everything or not session.tunnel:
                 log("dropping_tcp", remote=session.remote_id[:8])
                 session.close()

@@ -17,7 +17,14 @@ SECTIONS = ["Devices and permissions", "Clipboard", "Notifications", "Calls", "F
 def main():
     serial, out, apk = sys.argv[1:4]
     os.makedirs(out, exist_ok=True)
-    log = open(os.path.join(out, "steps.txt"), "w")
+    log_file = open(os.path.join(out, "steps.txt"), "w")
+    try:
+        _run(serial, out, apk, log_file)
+    finally:
+        log_file.close()
+
+
+def _run(serial, out, apk, log):
     problems = []
     n = [0]
 
