@@ -64,6 +64,45 @@ final class NativeAppearanceTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(backdrop.bounds.width, view.bounds.width - 1)
     }
 
+    func testReducedTransparencyMakesCustomBackgroundsOpaque() throws {
+        for dark in [false, true] {
+            let appearance = try XCTUnwrap(NSAppearance(named: dark ? .darkAqua : .aqua))
+            appearance.performAsCurrentDrawingAppearance {
+                for contrast in [false, true] {
+                    let c = BrandPalette(isDark: dark, reduceTransparency: true, increasedContrast: contrast)
+                    for color in [c.bg, c.panel, c.s1, c.s2, c.s3, c.tp, c.tb, c.tg,
+                                  c.warningBackground, c.selection, c.mediaOverlay] {
+                        let resolved = NSColor(color).usingColorSpace(.sRGB)
+                        XCTAssertEqual(resolved?.alphaComponent ?? 0, 1, accuracy: 0.001, "\(color)")
+                    }
+                }
+            }
+        }
+    }
+
+    func testCompactButtonsMatchSystemButtonSize() throws {
+        let app = MenuAnchor(), system = MenuAnchor()
+        let content = HStack {
+            Button("Pair") {}.buttonStyle(PillButtonStyle(kind: .neutral, height: 24))
+                .background(MenuAnchorView(anchor: app))
+            Button("Pair") {}.buttonStyle(.bordered).controlSize(.small)
+                .background(MenuAnchorView(anchor: system))
+        }
+        try mount(content, size: CGSize(width: 280, height: 120), dark: false, name: "compact") { _ in
+            let size = try XCTUnwrap(app.view?.bounds.size)
+            XCTAssertGreaterThan(size.height, 0)
+            XCTAssertEqual(size, try XCTUnwrap(system.view?.bounds.size))
+        }
+    }
+
+    func testAdvancedSetupUsesWindowMaterial() throws {
+        let content = SetupWindowView(flow: .review(), model: SettingsModel(), actions: SettingsActions(),
+                                      setup: SetupActions(), pickedBundles: ["clipboard"])
+        try mount(content, size: SetupWindowView.size, dark: true, name: "setup-bundles") { view in
+            try checkBackdrop(view, material: .underWindowBackground)
+        }
+    }
+
     func testPopoverWindowUsesBehindWindowMaterial() throws {
         let content = Text("Send").frame(maxWidth: .infinity, maxHeight: .infinity).macWindowBackdrop(.popover)
         try mount(content, size: CGSize(width: 420, height: 280), dark: false, name: "popover") { view in

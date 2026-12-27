@@ -52,6 +52,20 @@ final class MacInteractionTests: XCTestCase {
         }
     }
 
+    func testSetupToggleRestoresIgnoredAnswersAndCanBeDeselected() throws {
+        let bundle = try XCTUnwrap(SetupBundles.all.first { $0.id == "remote" })
+        var picked: Set<String> = ["remote", "clipboard"]
+        var ignored: Set<String> = ["remote", "mac_actions", "clipboard"]
+        let toggle = SetupBundleToggle(bundle: bundle,
+                                       picked: Binding(get: { picked }, set: { picked = $0 }),
+                                       ignored: Binding(get: { ignored }, set: { ignored = $0 }))
+        try withWindow(toggle) { try click($0, x: $0.contentLayoutRect.midX) }
+        XCTAssertEqual(picked, ["remote", "clipboard"])
+        XCTAssertEqual(ignored, ["clipboard"])
+        try withWindow(toggle) { try click($0, x: $0.contentLayoutRect.midX) }
+        XCTAssertEqual(picked, ["clipboard"])
+    }
+
     func testRevokeAccessOpensTheSelectedPermissionPage() throws {
         for permission in SetupPermission.allCases {
             var opened: [URL] = []
