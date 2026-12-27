@@ -16,13 +16,22 @@ payload() {
   python3 -c 'import json, sys; print(json.dumps(dict(zip(sys.argv[1::2], sys.argv[2::2]))))' "$@"
 }
 
+if [ "$#" -gt 2 ]; then
+  echo "usage: $0 BRANCH [--redeploy-relays]" >&2
+  exit 2
+fi
+REDEPLOY_RELAYS=${2:-}
+case "$REDEPLOY_RELAYS" in
+  ""|--redeploy-relays) ;;
+  *) echo "usage: $0 BRANCH [--redeploy-relays]" >&2; exit 2 ;;
+esac
 api application.update -X POST --data "$(payload applicationId "$APP" branch "$BRANCH")" >/dev/null
 for relay in ${RELAYS[@]+"${RELAYS[@]}"}; do
   api compose.update -X POST --data "$(payload composeId "$relay" branch "$BRANCH")" >/dev/null
 done
 api application.deploy -X POST --data "$(payload applicationId "$APP" title "Follow $BRANCH")" >/dev/null
 echo "Control service redeploy queued"
-if [ "${2:-}" = --redeploy-relays ]; then
+if [ "$REDEPLOY_RELAYS" = --redeploy-relays ]; then
   for relay in ${RELAYS[@]+"${RELAYS[@]}"}; do
     api compose.deploy -X POST --data "$(payload composeId "$relay" title "Follow $BRANCH")" >/dev/null
   done

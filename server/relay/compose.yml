@@ -4,7 +4,7 @@
 # Environment (Dokploy):
 #   TURN_SECRET    hex, the relay's static-auth-secret
 #   EXTERNAL_IP    public IP, or "public/private" on hosts behind 1:1 NAT (oracle)
-#   LISTENING_IP  the public IPv4 (coturn then relays on it, not on Docker or tailnet addresses)
+#   LISTENING_IP  the host IPv4 to bind (public IP, or private IP when behind 1:1 NAT; not Docker or tailnet addresses)
 #   MIN_PORT, MAX_PORT, TOTAL_QUOTA, BPS_CAPACITY, COTURN_CPUS   per host, section 9.6
 #   (the relay range stays above Linux's ephemeral ports, 32768-60999)
 services:
@@ -24,7 +24,7 @@ services:
       EXTERNAL_IP: ${EXTERNAL_IP:?}
       MIN_PORT: ${MIN_PORT:-61000}
       MAX_PORT: ${MAX_PORT:-62999}
-      # The public IPv4 to listen and relay on (phase 1 relays IPv4 only); empty means every address.
+      # The host IPv4 to bind (public IP, or private IP when behind 1:1 NAT; not Docker or tailnet addresses); empty means every address.
       LISTENING_IP: ${LISTENING_IP:-}
       TOTAL_QUOTA: ${TOTAL_QUOTA:-300}
       BPS_CAPACITY: ${BPS_CAPACITY:-25000000}
