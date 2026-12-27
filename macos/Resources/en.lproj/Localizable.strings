@@ -1432,11 +1432,11 @@
 "updateAll.step.checking" = "Checking";
 "updateAll.step.downloading" = "Downloading";
 "updateAll.step.downloadingPercent" = "Downloading %d%%";
-"updateAll.step.ready" = "Ready, restarts last";
+"updateAll.step.ready" = "Ready to install";
 "updateAll.step.installing" = "Installing";
 "updateAll.step.restarting" = "Restarting";
 "updateAll.step.needsUser" = "Waiting for you";
-"updateAll.step.later" = "Restarts when Continoid quits";
+"updateAll.step.later" = "Installs when you quit Continoid";
 "updateAll.step.done" = "Updated to %@";
 "updateAll.step.upToDate" = "Already up to date";
 "updateAll.step.failed" = "Didn’t finish: %@";
@@ -1450,7 +1450,7 @@
 "updateAll.notAppliedOn" = "%@: update didn’t apply";
 "updateAll.failedOn" = "%@: update didn’t finish";
 "updateAll.failedMany" = "%d didn’t finish";
-"updateAll.macOnQuit" = "This Mac restarts when Continoid quits";
+"updateAll.macOnQuit" = "Continoid will update when you quit the app";
 "updateAll.allUpdated" = "All updated";
 "updateAll.progress" = "%1$d of %2$d updated";
 "updateAll.devices" = "Your devices";
@@ -1681,12 +1681,8 @@
 "autoUpdate.last.done" = "%1$d of %2$d updated to %3$@";
 "autoUpdate.last.count" = "%1$d of %2$d updated";
 "autoUpdate.last" = "Last automatic update: %1$@, %2$@";
-"autoUpdate.notice.title" = "Updating your devices";
-"autoUpdate.notice.titleTo" = "Updating your devices to %@";
-"autoUpdate.notice.oneFirst" = "%@ updates first.";
-"autoUpdate.notice.manyFirst" = "%d devices update first.";
-"autoUpdate.notice.macLast" = "This Mac restarts last.";
-"autoUpdate.notice.countdown" = "This Mac restarts in %d s";
+"autoUpdate.notice.titleTo" = "Updating Continoid to %@";
+"autoUpdate.notice.countdown" = "Continoid restarts in %d s";
 "autoUpdate.notice.startedBy" = "Started automatically by %@";
 "autoUpdate.notice.updating" = "Updating Continoid";
 "autoUpdate.activity.notApplied" = "Automatic update didn’t apply on %@";

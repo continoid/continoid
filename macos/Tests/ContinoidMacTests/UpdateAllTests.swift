@@ -331,6 +331,14 @@ final class UpdateAllTests: XCTestCase {
         XCTAssertTrue(run.phonesSettled)
     }
 
+    func testLaterDescribesAnAppUpdateOnQuit() throws {
+        var run = try XCTUnwrap(UpdateRun.start(plan: plan([], local: macReady), now: t0, auto: true, newID: ids())?.run)
+        run.local(macReady, now: t0)
+        XCTAssertEqual(UpdateAllText.step(try XCTUnwrap(run.local), countdownUntil: nil, now: t0), "Ready to install")
+        run.later(now: t0)
+        XCTAssertEqual(UpdateAllText.capsule(run, now: t0).label, "Continoid will update when you quit the app")
+    }
+
     func testThisMacCountsDownAfterThePhonesThenInstallsOrWaitsForLater() {
         let (initialRun, starts) = startedRun()
         var run = initialRun

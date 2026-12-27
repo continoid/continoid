@@ -672,11 +672,11 @@ enum UpdateAllText {
             return String(format: L10n.text("updateAll.step.downloadingPercent", fallback: "Downloading %d%%"), progress)
         case .ready:
             if let countdownUntil { return countdown(countdownUntil, now: now) }
-            return L10n.text("updateAll.step.ready", fallback: "Ready, restarts last")
+            return L10n.text("updateAll.step.ready", fallback: "Ready to install")
         case .installing: return L10n.text("updateAll.step.installing", fallback: "Installing")
         case .restarting: return L10n.text("updateAll.step.restarting", fallback: "Restarting")
         case .needsUser: return L10n.text("updateAll.step.needsUser", fallback: "Waiting for you")
-        case .later: return L10n.text("updateAll.step.later", fallback: "Restarts when Continoid quits")
+        case .later: return L10n.text("updateAll.step.later", fallback: "Installs when you quit Continoid")
         case let .done(app): return String(format: L10n.text("updateAll.step.done", fallback: "Updated to %@"), UpdateFlowText.label(app))
         case .upToDate: return L10n.text("updateAll.step.upToDate", fallback: "Already up to date")
         case let .failed(failure):
@@ -756,7 +756,7 @@ enum UpdateAllText {
                            action: failed.contains(where: \.canRetry) ? .retryAll : .dismiss)
         }
         if run.local?.step == .later {
-            return Capsule(tone: .normal, label: L10n.text("updateAll.macOnQuit", fallback: "This Mac restarts when Continoid quits"), action: .restartNow)
+            return Capsule(tone: .normal, label: L10n.text("updateAll.macOnQuit", fallback: "Continoid will update when you quit the app"), action: .restartNow)
         }
         if run.local?.step == .ready {
             return Capsule(tone: .normal, label: progressLine(run.updatedCount, total), action: nil)

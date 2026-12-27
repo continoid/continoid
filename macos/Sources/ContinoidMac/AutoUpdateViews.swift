@@ -137,27 +137,16 @@ enum AutoUpdateText {
     // MARK: The notice
 
     static func noticeTitle(_ run: UpdateRun, currentVersion: String) -> String {
-        let target = run.items.compactMap(\.targetApp).max { $0.compare($1, options: .numeric) == .orderedAscending }
-        guard let target else { return L10n.text("autoUpdate.notice.title", fallback: "Updating your devices") }
-        return String(format: L10n.text("autoUpdate.notice.titleTo", fallback: "Updating your devices to %@"),
-                      UpdateFlowText.shortVersion(target, comparedTo: currentVersion))
-    }
-
-    /// "OnePlus 11 updates first. This Mac restarts last." or "2 phones update first. ..."
-    static func noticeOrder(_ run: UpdateRun) -> String {
-        let phones = run.phones
-        let first: String? = switch phones.count {
-        case 0: nil
-        case 1: String(format: L10n.text("autoUpdate.notice.oneFirst", fallback: "%@ updates first."), phones[0].name)
-        default: String.localizedStringWithFormat(L10n.text("autoUpdate.notice.manyFirst", fallback: "%d devices update first."), phones.count)
+        guard let target = run.items.first?.targetApp, run.items.allSatisfy({ $0.targetApp == target }) else {
+            return L10n.text("autoUpdate.notice.updating", fallback: "Updating Continoid")
         }
-        let last: String? = run.local == nil ? nil : L10n.text("autoUpdate.notice.macLast", fallback: "This Mac restarts last.")
-        return [first, last].compactMap { $0 }.joined(separator: " ")
+        return String(format: L10n.text("autoUpdate.notice.titleTo", fallback: "Updating Continoid to %@"),
+                      UpdateFlowText.shortVersion(target, comparedTo: currentVersion))
     }
 
     static func countdown(_ until: Date, now: Date) -> String {
         let seconds = max(0, Int(until.timeIntervalSince(now).rounded(.up)))
-        return String(format: L10n.text("autoUpdate.notice.countdown", fallback: "This Mac restarts in %d s"), seconds)
+        return String(format: L10n.text("autoUpdate.notice.countdown", fallback: "Continoid restarts in %d s"), seconds)
     }
 
     static func startedBy(_ name: String) -> String {
@@ -235,9 +224,9 @@ struct AutoUpdateSettingsRows: View {
 /// What the notice shows now.
 enum AutoNoticeState: Equatable {
     case hidden
-    /// An automatic run started: who goes first; Later puts off this Mac's restart.
+    /// Devices in this run. Later defers the local app update.
     case starting(title: String, detail: String, canLater: Bool)
-    /// This Mac restarts at `until`.
+    /// Continoid relaunches at `until`.
     case countdown(title: String, until: Date)
     /// Another device started this Mac's update.
     case startedBy(String)
@@ -250,7 +239,8 @@ enum AutoNoticeState: Equatable {
         if let until = run.countdownUntil { return .countdown(title: title, until: until) }
         guard run.id != closedRunID, now.timeIntervalSince(run.startedAt) < AutoUpdateRules.noticeSeconds, !run.finished else { return .hidden }
         // Later works once this Mac's update is downloaded (it then waits for Install or quitting).
-        return .starting(title: title, detail: AutoUpdateText.noticeOrder(run), canLater: run.local?.step == .ready)
+        let devices = run.items.map(\.name).joined(separator: " · ")
+        return .starting(title: title, detail: devices, canLater: run.local?.step == .ready)
     }
 }
 
@@ -371,6 +361,7 @@ struct AutoUpdateNoticeView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if let detail {
                         Text(detail)
+                            .lineLimit(2)
                             .font(BrandFont.body(12).monospacedDigit())
                             .foregroundStyle(c.on2)
                             .fixedSize(horizontal: false, vertical: true)

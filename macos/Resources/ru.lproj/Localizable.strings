@@ -1432,11 +1432,11 @@
 "updateAll.step.checking" = "Проверка";
 "updateAll.step.downloading" = "Загрузка";
 "updateAll.step.downloadingPercent" = "Загрузка %d%%";
-"updateAll.step.ready" = "Готово, перезапустится последним";
+"updateAll.step.ready" = "Готово к установке";
 "updateAll.step.installing" = "Установка";
 "updateAll.step.restarting" = "Перезапуск";
 "updateAll.step.needsUser" = "Ждёт вас";
-"updateAll.step.later" = "Перезапустится при выходе из Continoid";
+"updateAll.step.later" = "Установится при выходе из Continoid";
 "updateAll.step.done" = "Обновлён до %@";
 "updateAll.step.upToDate" = "Уже обновлён";
 "updateAll.step.failed" = "Не завершено: %@";
@@ -1450,7 +1450,7 @@
 "updateAll.notAppliedOn" = "%@: обновление не установилось";
 "updateAll.failedOn" = "%@: обновление не завершено";
 "updateAll.failedMany" = "Не обновились: %d";
-"updateAll.macOnQuit" = "Этот Mac перезапустится при выходе из Continoid";
+"updateAll.macOnQuit" = "Continoid обновится при выходе из приложения";
 "updateAll.allUpdated" = "Всё обновлено";
 "updateAll.progress" = "Обновлено %1$d из %2$d";
 "updateAll.devices" = "Ваши устройства";
@@ -1681,12 +1681,8 @@
 "autoUpdate.last.done" = "обновлено %1$d из %2$d до %3$@";
 "autoUpdate.last.count" = "обновлено %1$d из %2$d";
 "autoUpdate.last" = "Последнее автоматическое обновление: %1$@, %2$@";
-"autoUpdate.notice.title" = "Обновляем ваши устройства";
-"autoUpdate.notice.titleTo" = "Обновляем ваши устройства до %@";
-"autoUpdate.notice.oneFirst" = "Сначала обновится %@.";
-"autoUpdate.notice.manyFirst" = "Сначала обновятся устройства (%d).";
-"autoUpdate.notice.macLast" = "Этот Mac перезапустится последним.";
-"autoUpdate.notice.countdown" = "Этот Mac перезапустится через %d с";
+"autoUpdate.notice.titleTo" = "Обновляем Continoid до %@";
+"autoUpdate.notice.countdown" = "Continoid перезапустится через %d с";
 "autoUpdate.notice.startedBy" = "Запущено автоматически с устройства %@";
 "autoUpdate.notice.updating" = "Continoid обновляется";
 "autoUpdate.activity.notApplied" = "Автоматическое обновление не применилось на %@";
