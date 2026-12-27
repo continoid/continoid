@@ -15,42 +15,6 @@ import AppKit
  * windows that stayed on screen after they were closed.
  */
 
-/// Full-size-content macOS window that keeps its traffic lights centered inside a tall header
-/// bar and above SwiftUI/AppKit backdrops.
-@MainActor
-class ContinoidChromeWindow: NSWindow {
-    var titlebarHeaderHeight: CGFloat = 52
-    var titlebarLeadingInset: CGFloat = 18
-    private var placingButtons = false
-
-    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
-        super.setFrame(frameRect, display: flag)
-        placeWindowButtons()
-    }
-
-    override func layoutIfNeeded() {
-        super.layoutIfNeeded()
-        placeWindowButtons()
-    }
-
-    override func becomeKey() {
-        super.becomeKey()
-        placeWindowButtons()
-    }
-
-    override func resignKey() {
-        super.resignKey()
-        placeWindowButtons()
-    }
-
-    func placeWindowButtons() {
-        guard !placingButtons else { return }
-        placingButtons = true
-        defer { placingButtons = false }
-        ContinoidWindows.layoutTitlebarButtons(in: self, headerHeight: titlebarHeaderHeight, leadingInset: titlebarLeadingInset)
-    }
-}
-
 @MainActor
 enum ContinoidWindows {
     /// This app's windows the window server draws now, whatever AppKit believes. One query per call.
@@ -91,8 +55,15 @@ enum ContinoidWindows {
     /// The step that ends each running fade, run once by the fade's end or its deadline.
     private static var pendingFades: [ObjectIdentifier: (generation: Int, finish: () -> Void)] = [:]
 
-    /// Creates a window with `styleMask` applied before `contentViewController` so AppKit layers
-    /// the titlebar container (and traffic-light buttons) above `.fullSizeContentView`.
+    /// Let the system split view extend its sidebar through the toolbar. AppKit
+    /// still owns the title, safe area, dragging and traffic lights.
+    static var splitWindowStyle: NSWindow.StyleMask {
+        var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
+        if #available(macOS 26, *) { style.insert(.fullSizeContentView) }
+        return style
+    }
+
+    /// Sizes are in content coordinates. AppKit owns the title bar and its controls.
     static func makeWindow<WindowType: NSWindow>(
         _ type: WindowType.Type = NSWindow.self,
         content: NSViewController,
@@ -105,51 +76,13 @@ enum ContinoidWindows {
                                backing: .buffered,
                                defer: false)
         window.title = title
-        if styleMask.contains(.fullSizeContentView) {
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-        }
         window.contentViewController = content
         window.setContentSize(size)
-        (window as? ContinoidChromeWindow)?.placeWindowButtons()
-        ensureTitlebarAboveContent(window)
         return window
-    }
-
-    /// Ensures the titlebar container sits above `contentView` in the theme frame so traffic
-    /// lights remain visible and clickable above full-size backdrops.
-    static func ensureTitlebarAboveContent(_ window: NSWindow?) {
-        guard let window,
-              let close = window.standardWindowButton(.closeButton),
-              let container = close.superview?.superview,
-              let themeFrame = window.contentView?.superview,
-              container.superview === themeFrame,
-              themeFrame.subviews.last !== container else { return }
-        themeFrame.addSubview(container, positioned: .above, relativeTo: nil)
-    }
-
-    /// Sizes the titlebar container to `headerHeight` and centers the traffic-light buttons inside it.
-    static func layoutTitlebarButtons(in window: NSWindow, headerHeight: CGFloat, leadingInset: CGFloat = 18) {
-        guard !window.styleMask.contains(.fullScreen),
-              let close = window.standardWindowButton(.closeButton),
-              let titlebar = close.superview,
-              let container = titlebar.superview else { return }
-        let target = NSRect(x: 0, y: window.frame.height - headerHeight, width: window.frame.width, height: headerHeight)
-        if container.frame != target { container.frame = target }
-        let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
-        guard let first = buttons.first else { return }
-        let step = buttons.count > 1 ? max(buttons[1].frame.minX - first.frame.minX, 20) : 20
-        for (index, button) in buttons.enumerated() {
-            let origin = NSPoint(x: leadingInset + CGFloat(index) * step, y: ((titlebar.frame.height - button.frame.height) / 2).rounded())
-            if button.frame.origin != origin { button.setFrameOrigin(origin) }
-        }
-        ensureTitlebarAboveContent(window)
     }
 
     /// Activates Continoid reliably (even from a non-activating LSUIElement panel) and brings `window` key & front.
     static func activateAndShow(_ window: NSWindow?) {
-        (window as? ContinoidChromeWindow)?.placeWindowButtons()
-        ensureTitlebarAboveContent(window)
         if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
         window?.makeKeyAndOrderFront(nil)
     }
@@ -317,7 +250,7 @@ final class WindowWatchdog: NSObject {
             closeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
                 let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-                guard flags == .command, (key == "w" || event.keyCode == 13) else { return event }
+                guard flags == .command, key == "w" || event.keyCode == 13 else { return event }
                 return MainActor.assumeIsolated { ContinoidWindows.closeKeyWindow(event.window) } ? nil : event
             }
         }

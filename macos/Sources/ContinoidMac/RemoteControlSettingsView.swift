@@ -25,12 +25,12 @@ struct RemoteControlCard: View {
                 }
                 .settingsSearchSkip()
             }
-            AccessibilityRow(trusted: model.accessibilityTrusted, open: actions.openAccessibilitySettings)
+            AccessibilityRow(trusted: model.accessibilityTrusted, openURL: actions.openURL, open: actions.openAccessibilitySettings)
             SettingsRow(title: L10n.text("remote.stop.title", fallback: "Stop at any time"),
                         info: L10n.text("remote.stop.detail", fallback: "Press Control-Option-Escape, or Stop in the pill at the top of the screen. The pill shows for the whole session.")) {
                 KeyCap(text: "\u{2303}\u{2325}\u{238B}")
             }
-            if !model.trustedDevices.isEmpty {
+            if model.showsDeviceChoices {
                 DeviceChoicesRow(feature: SettingsCardID.remoteControl.title, chips: DeviceChoices.remoteControl(model, actions),
                                anchor: L10n.text("remote.devices", fallback: "Devices allowed to control this Mac"),
                                subtitle: model.globalFeatures[.remoteInput] != true && model.trustedDevices.contains(where: { model.remoteGrant(for: $0.id) })
@@ -66,8 +66,8 @@ struct RemoteControlCard: View {
 
 private struct AccessibilityRow: View {
     let trusted: Bool
+    let openURL: (URL) -> Void
     let open: () -> Void
-    @Environment(\.brand) private var c
 
     var body: some View {
         SettingsRow(title: L10n.text("remote.accessibility", fallback: "Accessibility access"),
@@ -77,15 +77,8 @@ private struct AccessibilityRow: View {
                         ? L10n.text("remote.accessibility.on", fallback: "macOS requires it for any app that moves the pointer or types; Continoid uses it only during a session you can see.")
                         : L10n.text("remote.accessibility.off", fallback: "Needed to move the pointer and type. macOS asks when you first allow a device. If you said no, turn on Continoid in Privacy & Security > Accessibility.")) {
             if trusted {
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
-                    Text(L10n.text("remote.accessibility.allowed", fallback: "Allowed"))
-                }
-                .font(BrandFont.body(12, .semibold))
-                .foregroundStyle(c.tgi)
-                .padding(.horizontal, 10)
-                .frame(height: 24)
-                .background(Capsule().fill(c.tg))
+                PermissionChipView(chip: .allowed)
+                RevokeAccessButton(permission: .accessibility, openURL: openURL)
             } else {
                 Button(L10n.text("remote.accessibility.open", fallback: "Open System Settings"), action: open)
                     .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
@@ -283,8 +276,10 @@ struct MacScreenSettingsCard: View {
                 }
                 .settingsSearchSkip()
             }
-            SettingsToggle(title: MacScreenSettings.unattendedTitle, subtitle: MacScreenSettings.unattendedDetail,
-                           isOn: model.screenUnattended, set: actions.setScreenUnattended)
+            if devices.count == 1, let device = devices.first {
+                // Keep Off / Ask / Allow available without a second, named override row.
+                MacScreenGrantRow(device: device, model: model, actions: actions)
+            }
             SettingsRow(title: MacScreenSettings.displayTitle) {
                 ChoiceButton(value: model.screenDisplays.first { $0.id == model.screenDisplayID }?.name
                                  ?? L10n.text("display.name.fallback", fallback: "Display")) {
@@ -293,13 +288,17 @@ struct MacScreenSettingsCard: View {
                     }
                 }
             }
-            ScreenRecordingRow(allowed: model.screenRecordingAllowed, open: actions.openScreenRecordingSettings)
+            ScreenRecordingRow(allowed: model.screenRecordingAllowed, openURL: actions.openURL, open: actions.openScreenRecordingSettings)
+            SettingsToggle(title: MacScreenSettings.unattendedTitle, subtitle: MacScreenSettings.unattendedDetail,
+                           isOn: model.screenUnattended, set: actions.setScreenUnattended)
             if devices.isEmpty {
                 SettingsRow(title: L10n.text("devices.none", fallback: "No paired devices yet")) { EmptyView() }
                     .settingsSearchSkip()
             }
-            ForEach(devices, id: \.id) { device in
-                MacScreenGrantRow(device: device, model: model, actions: actions, title: device.name)
+            if devices.count > 1 {
+                ForEach(devices, id: \.id) { device in
+                    MacScreenGrantRow(device: device, model: model, actions: actions, title: device.name)
+                }
             }
         }
         .settingsSearchScope(MacScreenSettings.scope)
@@ -332,8 +331,8 @@ struct MacScreenGrantRow: View {
 
 private struct ScreenRecordingRow: View {
     let allowed: Bool
+    let openURL: (URL) -> Void
     let open: () -> Void
-    @Environment(\.brand) private var c
 
     var body: some View {
         SettingsRow(title: MacScreenSettings.recordingTitle,
@@ -343,15 +342,8 @@ private struct ScreenRecordingRow: View {
                         ? L10n.text("display.settings.recording.on", fallback: "Continoid captures the screen only while a device you allow is watching.")
                         : L10n.text("display.settings.recording.off", fallback: "Needed to share this screen. Turn on Continoid in Privacy & Security > Screen & System Audio Recording.")) {
             if allowed {
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
-                    Text(L10n.text("remote.accessibility.allowed", fallback: "Allowed"))
-                }
-                .font(BrandFont.body(12, .semibold))
-                .foregroundStyle(c.tgi)
-                .padding(.horizontal, 10)
-                .frame(height: 24)
-                .background(Capsule().fill(c.tg))
+                PermissionChipView(chip: .allowed)
+                RevokeAccessButton(permission: .screenRecording, openURL: openURL)
             } else {
                 Button(L10n.text("remote.accessibility.open", fallback: "Open System Settings"), action: open)
                     .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))

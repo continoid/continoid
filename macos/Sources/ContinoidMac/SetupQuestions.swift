@@ -34,8 +34,6 @@ enum SetupSection: String, CaseIterable {
 enum SetupSetting: String, CaseIterable {
     // Devices
     case pairing, deviceFeatures, deviceAutoClipboard, batteryAlerts
-    /// Devices > Connect away from home (connect_draft1), off until chosen.
-    case connectAway
     // Clipboard
     case featureClipboard, autoClipboard, clipboardFiles, clipboardEagerLimit, shortcutClipboard
     // Notifications
@@ -180,9 +178,6 @@ enum SetupFeatures {
                      on: [.on(.featurePing)], off: [.off(.featurePing)], main: .featurePing, pane: .media),
         SetupFeature(id: "battery", title: ContinoidFeature.battery.title, detail: ContinoidFeature.battery.subtitle,
                      on: [.on(.featureBattery)], off: [.off(.featureBattery)], main: .featureBattery, pane: .media),
-        SetupFeature(id: "away", title: SettingsPane.away.title,
-                     detail: L10n.setup("setup.feature.away.service", fallback: "Use a configured Continoid service away from home. Tailscale also works with this off."),
-                     on: [.on(.connectAway)], off: [.off(.connectAway)], main: .connectAway, pane: .away),
     ]
 
     static func feature(_ id: String) -> SetupFeature? { all.first { $0.id == id } }
@@ -256,17 +251,6 @@ enum SetupQuestions {
             summary: L10n.setup("setup.q.pair.summary", fallback: "Paired with your device"),
             answers: [], pane: .devices, covers: [.pairing],
             asks: { !$0.paired }
-        ),
-        SetupQuestion(
-            id: "away", section: .devices, feature: "away",
-            title: L10n.setup("setup.q.away.title", fallback: "Use Continoid’s away-from-home connection service?"),
-            context: L10n.setup("setup.q.away.context", fallback: "This optional service needs to be configured. It connects paired devices directly or through an encrypted relay. If you use Tailscale, you can leave this off."),
-            summary: L10n.setup("setup.q.away.summary", fallback: "Connect away from home (Continoid)"),
-            answers: [
-                SetupAnswer(key: SetupAnswerKey.yes, label: L10n.setup("setup.a.yes", fallback: "Yes"), changes: [.on(.connectAway)]),
-                SetupAnswer(key: SetupAnswerKey.no, label: L10n.setup("setup.a.notNow", fallback: "Not now"), changes: [.off(.connectAway)]),
-            ],
-            pane: .away, covers: [.connectAway]
         ),
         SetupQuestion(
             id: "clipboard", section: .clipboard, feature: "clipboard",
@@ -590,9 +574,6 @@ enum SetupBundles {
         SetupBundle(id: "remote", pane: .remoteControl,
                     detail: L10n.setup("setup.bundle.remote", fallback: "Your device as a touchpad and slide clicker, and Mac actions."),
                     answers: [("remote", SetupAnswerKey.pick), ("mac_actions", SetupAnswerKey.pick)]),
-        SetupBundle(id: "away", pane: .away,
-                    detail: L10n.setup("setup.bundle.away.service", fallback: "Use a configured Continoid service away from home, or use Tailscale independently."),
-                    answers: [("away", SetupAnswerKey.pick)]),
     ]
 
     /// "Get started quickly": pair, then clipboard when you click Send, and your phone's
@@ -661,7 +642,6 @@ extension SetupFacts {
             .featureFindDevice: feature(.findDevice),
             .featurePing: feature(.ping),
             .featureBattery: feature(.battery),
-            .connectAway: bool(model.connectAway),
             .showPreviews: bool(model.showPreviews),
             .loggingConnection: bool(model.logging.connection),
             .updateChannel: model.channel.rawValue,

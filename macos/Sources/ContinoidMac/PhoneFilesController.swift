@@ -212,7 +212,7 @@ final class PhoneFilesController: PhoneFilesService {
             // Marked active before sending: a transport that answers at once finds the request in place.
             guard let wire = host?.browseTransport(for: phoneID),
                   wire.send(kind: pending.kind, payload: pending.payload, transferID: nil, sequence: nil) else {
-                finish(id, .notConnected)
+                finish(id, .notConnected, pump: false)
                 continue
             }
         }
@@ -227,7 +227,7 @@ final class PhoneFilesController: PhoneFilesService {
     }
 
     /// Ends a request with a failure (nil: finished normally). Frees its media slot.
-    private func finish(_ id: String, _ failure: PhoneFilesError?) {
+    private func finish(_ id: String, _ failure: PhoneFilesError?, pump: Bool = true) {
         guard let request = requests.removeValue(forKey: id) else { return }
         request.timer?.cancel()
         if request.media {
@@ -235,7 +235,7 @@ final class PhoneFilesController: PhoneFilesService {
             mediaQueue[request.phoneID]?.removeAll { $0 == id }
         }
         if let failure { request.fail(failure) }
-        if request.media { pumpMedia(request.phoneID) }
+        if pump && request.media { pumpMedia(request.phoneID) }
     }
 
     /// Stops a request on the caller's behalf: dropped if still queued, media.cancel if the phone has it.
@@ -516,6 +516,7 @@ final class PhoneFilesController: PhoneFilesService {
         }
         // Ranges over 4 MiB go as several requests, one after another.
         func next() {
+            guard !done else { return }
             let start = offset + Int64(received.count)
             let remaining = length - Int64(received.count)
             guard remaining > 0 else { return complete(.success(received)) }
@@ -528,7 +529,8 @@ final class PhoneFilesController: PhoneFilesService {
                   answer: { kind, data in
                       guard kind == BrowseKind.mediaRangePart else { return false }
                       guard let parsed = MediaRangePartPayload.parse(data), parsed.part.offset == expectedOffset,
-                            Int64(parsed.bytes.count) <= start + piece - expectedOffset else {
+                            Int64(parsed.bytes.count) <= start + piece - expectedOffset,
+                            !(parsed.bytes.isEmpty && !parsed.part.last) else {
                           complete(.failure(.code(FolderCode.invalidMessage)))
                           return true
                       }

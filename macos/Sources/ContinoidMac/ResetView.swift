@@ -103,7 +103,7 @@ struct ResetConfirmView: View {
         }
         .padding(28)
         .frame(width: Self.width, alignment: .leading)
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
     }
 }
 

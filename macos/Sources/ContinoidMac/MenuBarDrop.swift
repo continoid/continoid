@@ -396,7 +396,7 @@ struct DropTilesView: View {
                 ForEach(devices) { device in
                     DropTile(target: .device(device.id), highlighted: highlighted == .device(device.id), warning: device.freeSpace.message != nil,
                              onDrop: onDrop, onPick: device.freeSpace.refuses ? nil : onPick, disabled: onPick != nil && device.freeSpace.refuses) {
-                        DeviceRingView(state: .connected, platform: "android", size: 44)
+                        MacDeviceIcon(size: 44)
                         Text(device.name)
                             .font(BrandFont.body(13, .semibold))
                             .foregroundStyle(c.on)
@@ -469,11 +469,12 @@ private struct DropTile<Content: View>: View {
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(lit ? c.tb : c.s2))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(warning ? c.warn : (lit ? c.pri : c.olv), lineWidth: lit || warning ? 2 : 1))
-            .scaleEffect(lit && !reduce ? 1.04 : 1)
+            .scaleEffect(targeted && !reduce ? 1.04 : 1)
             .animation(BrandMotion.animation(BrandMotion.pop, reduce: reduce), value: lit)
         if let onPick, !snapshot {
             Button { onPick(target) } label: { tile.contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous)) }
-                .buttonStyle(.plain)
+                .buttonStyle(MacActionStyle(highlightsHover: false))
+                .disabled(disabled)
                 .onHover { hovered = $0 }
         } else if disabled {
             tile.opacity(0.6)

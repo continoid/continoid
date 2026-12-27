@@ -239,64 +239,6 @@ func searchHighlighted(_ text: String, _ ranges: [Range<Int>], accent: Color) ->
 
 // MARK: - Sidebar pieces
 
-/// The sidebar's search field, styled as the sidebar's own rows.
-struct SettingsSearchField: View {
-    @Binding var query: String
-    var focused: FocusState<Bool>.Binding
-    /// Drawn as focused (the field has the keyboard, or a screenshot shows it typing).
-    var showsFocus = false
-    @Environment(\.brand) private var c
-    @Environment(\.snapshotRendering) private var snapshot
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(c.on2)
-            if snapshot {
-                // ImageRenderer cannot draw an AppKit text field: screenshots show its text and caret instead.
-                HStack(spacing: 1) {
-                    Text(query.isEmpty ? L10n.text("settings.search", fallback: "Search") : query)
-                        .font(BrandFont.body(13))
-                        .foregroundStyle(query.isEmpty ? c.on2 : c.on)
-                    if showsFocus { Rectangle().fill(c.pri).frame(width: 1.5, height: 15) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                TextField("", text: $query, prompt: Text(L10n.text("settings.search", fallback: "Search")).foregroundColor(c.on2))
-                    .textFieldStyle(.plain)
-                    .font(BrandFont.body(13))
-                    .foregroundStyle(c.on)
-                    .focused(focused)
-                    .accessibilityLabel(L10n.text("settings.search.label", fallback: "Search settings"))
-            }
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                    focused.wrappedValue = true
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(c.on2)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.text("settings.search.clear", fallback: "Clear search"))
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 32)
-        .macGlassSurface(cornerRadius: 10, material: .thinMaterial, interactive: true,
-                         tint: showsFocus ? c.pri.opacity(0.08) : nil, showBorder: !showsFocus)
-        .overlay {
-            if showsFocus {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(c.pri.opacity(0.75), lineWidth: 1.25)
-                    .allowsHitTesting(false)
-            }
-        }
-    }
-}
-
 /// The results in place of the pane list: a heading per pane, then its rows.
 struct SettingsSearchResultsList: View {
     let query: String
@@ -402,7 +344,7 @@ struct SettingsSearchResultsList: View {
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? c.tb : Color.clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MacActionStyle(highlightsHover: false))
         .onHover { inside in if inside { hover(index) } }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
@@ -444,7 +386,8 @@ final class SettingsSearchKeys: ObservableObject {
             commands.send(.focus)
             return true
         }
-        guard flags.isEmpty, fieldFocused, hasQuery else { return false }
+        guard flags.isEmpty, fieldFocused, hasQuery,
+              (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
         switch event.keyCode {
         case 125: commands.send(.move(1))
         case 126: commands.send(.move(-1))

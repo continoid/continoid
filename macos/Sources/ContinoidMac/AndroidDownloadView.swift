@@ -83,7 +83,7 @@ struct AndroidDownloadCode: View {
                     Button(L10n.text("androidDownload.link", fallback: "Open download link")) {
                         openURL(displayed.url)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MacLinkStyle())
                     .font(BrandFont.body(12, .medium))
                     .foregroundStyle(c.pri)
                 }
@@ -92,6 +92,7 @@ struct AndroidDownloadCode: View {
                         webOnly = true
                         generation = UUID()
                     }
+                    .macClickPointer()
                 }
                 if localUnavailable {
                     Text(L10n.text("androidDownload.webFallback", fallback: "The local download is unavailable. This link uses the web."))
@@ -100,6 +101,7 @@ struct AndroidDownloadCode: View {
                         webOnly = false
                         generation = UUID()
                     }
+                    .macClickPointer()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

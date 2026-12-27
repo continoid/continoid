@@ -47,11 +47,10 @@ struct SettingsCardView: View {
         case .thisMac: ThisMacCard(model: model, actions: actions)
         case .pairedDevices: PairedDevicesSection(model: model, actions: actions)
         case .pair: PairNewCard(model: model, actions: actions)
-        case .tailscale: TailscaleSetupCard(display: model.tailscaleSetup, actions: actions)
-        case .away: ConnectAwayCard(model: model, actions: actions)
+        case .tailscale: TailscaleSetupCard(display: model.tailscaleSetup, actions: actions, pairingFlow: model.pairingFlow)
         case .battery: BatteryCard(model: model, actions: actions)
         case .find: SimpleFeatureCard(card: .find, feature: .findDevice, model: model, actions: actions)
-        case .ping: PingCard(model: model, actions: actions)
+        case .ping: SimpleFeatureCard(card: .ping, feature: .ping, model: model, actions: actions)
         case .clipboard: ClipboardCard(model: model, actions: actions)
         case .files: FilesCard(model: model, actions: actions)
         case .media: MediaCard(model: model, actions: actions)
@@ -82,12 +81,22 @@ struct SettingsCardView: View {
 
 // MARK: - Shared pieces
 
-/// A feature's switch for its card's header. Granted features (Remote control, Mac actions) are off until chosen.
+/// A single paired device uses the header switch. A saved denial stays off until a local tap.
 func featureToggle(_ feature: ContinoidFeature, _ model: SettingsModel, _ actions: SettingsActions) -> CardToggle {
-    CardToggle(title: feature.title,
-               isOn: feature.needsDeviceGrant ? model.globalFeatures[feature] == true : model.globalFeatures[feature] != false,
-               synced: model.syncs(SyncKey.key(for: feature)),
-               set: { actions.setGlobal(feature, $0) })
+    let sole = model.trustedDevices.count == 1 ? model.trustedDevices.first : nil
+    let restricted = sole.map { model.restrictedDevices.contains($0.id) } ?? false
+    let global = feature.needsDeviceGrant ? model.globalFeatures[feature] == true : model.globalFeatures[feature] != false
+    let controlsDevice = feature.needsDeviceGrant || feature.incomingAlert
+    let on = controlsDevice ? sole.map { !restricted && model.isEnabled(feature, for: $0.id) } ?? global : global
+    return CardToggle(title: feature.title, isOn: on,
+                      enabled: !controlsDevice || !restricted) { enabled in
+        guard !controlsDevice || !restricted else { return }
+        actions.setGlobal(feature, enabled)
+        guard let sole else { return }
+        if feature.needsDeviceGrant || (feature.incomingAlert && enabled && model.deviceFeatures[sole.id]?[feature] == false) {
+            actions.setForDevice(sole.id, feature, enabled)
+        }
+    }
 }
 
 /// The sync line of a feature's switch ("Different on OnePlus 11"), first in its card.
@@ -101,7 +110,7 @@ struct FeatureSyncLine: View {
     }
 }
 
-/// A feature with nothing but its switch and its devices (Find device).
+/// A feature with nothing but its switch and its devices (Find device and Ping).
 struct SimpleFeatureCard: View {
     let card: SettingsCardID
     let feature: ContinoidFeature
@@ -181,20 +190,6 @@ struct BatteryCard: View {
     }
 }
 
-struct PingCard: View {
-    let model: SettingsModel
-    let actions: SettingsActions
-
-    var body: some View {
-        FeatureCard(card: .ping, toggle: featureToggle(.ping, model, actions)) {
-            FeatureSyncLine(feature: .ping, model: model, actions: actions)
-            if model.showsDeviceChoices {
-                DeviceChoicesRow(feature: SettingsCardID.ping.title, chips: DeviceChoices.feature(.ping, model, actions))
-            }
-        }
-    }
-}
-
 // MARK: - Sharing
 
 struct ClipboardCard: View {
@@ -206,12 +201,12 @@ struct ClipboardCard: View {
         FeatureCard(card: .clipboard, toggle: featureToggle(.clipboard, model, actions),
                     info: L10n.text("settings.autoClipboard.note", fallback: "Works while both devices are connected and Clipboard is on for both. Passwords and other concealed clips are never sent.")) {
             FeatureSyncLine(feature: .clipboard, model: model, actions: actions)
-            AutoClipboardToggle(isOn: model.autoClipboard, synced: model.syncs(.autoClipboard), set: actions.setAutoClipboard)
+            AutoClipboardToggle(isOn: model.autoClipboard, set: actions.setAutoClipboard)
                 .disabled(!on)
             SyncStatusLine(key: .autoClipboard, model: model, actions: actions)
             SettingsToggle(title: L10n.text("settings.clipboardFiles", fallback: "Copy images and files"),
                            info: L10n.text("settings.clipboardFiles.detail", fallback: "Images, videos, files and long text. Big items move when you paste."),
-                           synced: model.syncs(.clipboardFiles), isOn: model.clipboardFiles, set: actions.setClipboardFiles)
+                           isOn: model.clipboardFiles, set: actions.setClipboardFiles)
                 .disabled(!on)
             SyncStatusLine(key: .clipboardFiles, model: model, actions: actions)
             if model.showsDeviceChoices {
@@ -268,17 +263,17 @@ struct FilesCard: View {
                          info: L10n.text("settings.folders.note", fallback: "These are the defaults; the send sheet can change them for one folder. Links and Finder aliases are never sent.")) {
                 SettingsToggle(title: L10n.text("settings.folders.hidden", fallback: "Include hidden files when sending folders"),
                                info: L10n.text("settings.folders.hidden.detail", fallback: "Files and folders whose names start with a dot, such as .gitignore or .config."),
-                               divider: false, synced: model.syncs(.folderIncludeHidden), isOn: model.folderIncludeHidden, set: actions.setFolderIncludeHidden)
+                               divider: false, isOn: model.folderIncludeHidden, set: actions.setFolderIncludeHidden)
                 SyncStatusLine(key: .folderIncludeHidden, model: model, actions: actions)
                 SettingsToggle(title: L10n.text("settings.folders.system", fallback: "Include system files when sending folders"),
                                info: L10n.text("settings.folders.system.detail", fallback: "Clutter the system makes, such as .DS_Store, ._ files and Thumbs.db."),
-                               synced: model.syncs(.folderIncludeSystem), isOn: model.folderIncludeSystem, set: actions.setFolderIncludeSystem)
+                               isOn: model.folderIncludeSystem, set: actions.setFolderIncludeSystem)
                 SyncStatusLine(key: .folderIncludeSystem, model: model, actions: actions)
             }
             SettingsCard(title: L10n.text("settings.folders.receiving", fallback: "Receiving folders"),
                          info: L10n.text("settings.folders.receive.note", fallback: "Folders from other devices keep their structure. Received files get a Where from line in Finder.")) {
                 SettingsRow(title: L10n.text("settings.folders.receive", fallback: "Folders sent to this Mac"),
-                            subtitle: nil, divider: false, synced: model.syncs(.folderDestination)) {
+                            subtitle: nil, divider: false) {
                     ChoiceButton(value: folderReceiveModeTitle(model.folderReceiveMode)) {
                         MacFolderReceiveMode.allCases.map { mode in
                             PopUpMenuItem(title: folderReceiveModeTitle(mode), checked: mode == model.folderReceiveMode) { actions.setFolderReceiveMode(mode) }
@@ -286,8 +281,7 @@ struct FilesCard: View {
                     }
                 }
                 SyncStatusLine(key: .folderDestination, model: model, actions: actions)
-                SettingsRow(title: L10n.text("settings.folders.conflict", fallback: "When a folder already exists"), subtitle: nil,
-                            synced: model.syncs(.folderConflict)) {
+                SettingsRow(title: L10n.text("settings.folders.conflict", fallback: "When a folder already exists"), subtitle: nil) {
                     ChoiceButton(value: folderConflictTitle(model.folderConflictPolicy)) {
                         MacFolderConflictPolicy.allCases.map { policy in
                             PopUpMenuItem(title: folderConflictTitle(policy), checked: policy == model.folderConflictPolicy) { actions.setFolderConflictPolicy(policy) }
@@ -371,6 +365,7 @@ struct NotificationsCard: View {
                     ForEach(NotificationQuietDuration.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
+                .macClickPointer()
                 .accessibilityLabel(NotificationQuietText.row)
                 .frame(maxWidth: 220)
             }
@@ -439,7 +434,7 @@ struct ActivityCard: View {
         FeatureCard(card: .activity) {
             SettingsToggle(title: L10n.text("settings.previews", fallback: "Show previews in activity"),
                            info: L10n.text("settings.previews.detail", fallback: "Clipboard text, app names and callers. Off keeps only what happened."),
-                           synced: model.syncs(.activityPreviews), isOn: model.showPreviews, set: actions.setShowPreviews)
+                           isOn: model.showPreviews, set: actions.setShowPreviews)
             SyncStatusLine(key: .activityPreviews, model: model, actions: actions)
             SettingsRow(title: L10n.text("settings.activity.clear", fallback: "Clear activity"),
                         info: L10n.text("settings.activity.detail", fallback: "Kept only on this Mac, for 7 days. Never in diagnostics.")) {
@@ -464,17 +459,30 @@ struct GeneralCard: View {
 
     var body: some View {
         FeatureCard(card: .general) {
+            let approvalText = L10n.text("settings.launchAtLogin.approval",
+                                         fallback: "Allow Continoid in System Settings > General > Login Items so it starts when you log in.")
+            let loginErrorText = model.loginItemNeedsApproval
+                ? (model.loginItemMessage != approvalText ? model.loginItemMessage : nil)
+                : model.loginItemMessage
             SettingsToggle(title: L10n.text("settings.launchAtLogin", fallback: "Launch at login"),
-                           subtitle: model.loginItemMessage, subtitleIsWarning: model.loginItemMessage != nil,
+                           subtitle: loginErrorText,
+                           subtitleIsWarning: loginErrorText != nil,
                            isOn: model.launchAtLogin, set: actions.setLaunchAtLogin)
+            if model.loginItemNeedsApproval {
+                SettingsRow(title: L10n.text("settings.launchAtLogin.approval.title", fallback: "Waiting for approval"),
+                            subtitle: approvalText,
+                            subtitleIsWarning: true) {
+                    Button(L10n.text("settings.launchAtLogin.openLoginItems", fallback: "Open Login Items"),
+                           action: actions.openLoginItems)
+                        .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
+                }
+                .settingsSearchSkip()
+            }
             SettingsToggle(title: L10n.text("settings.reduceMotion", fallback: "Reduce motion"),
-                           info: L10n.text("settings.reduceMotion.detail", fallback: "Fade between screens; nothing moves or bounces"),
-                           synced: model.syncs(.reduceMotion), isOn: model.reduceMotion, set: actions.setReduceMotion)
+                           isOn: model.reduceMotion, set: actions.setReduceMotion)
             SyncStatusLine(key: .reduceMotion, model: model, actions: actions)
             SettingsToggle(title: L10n.text("settings.menuBarIcon", fallback: "Show icon in the menu bar"),
-                           info: L10n.text("settings.menuBarIcon.detail", fallback: "Off hides it. Open Continoid from Finder or Spotlight to open Settings."),
                            isOn: !model.menuBarIconHidden, set: { actions.setMenuBarIconHidden(!$0) })
-        } more: {
             SettingsToggle(title: L10n.text("settings.panelMotion", fallback: "Animate the menu bar panel"),
                            isOn: model.panelMoves, set: actions.setPanelMoves)
             SettingsToggle(title: L10n.text("settings.shortcuts.shift", fallback: "Also require Shift for shortcuts"),

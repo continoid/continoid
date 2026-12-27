@@ -2,6 +2,7 @@
 set -eu
 
 SDK_PATH="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
+SDK_VERSION=$(xcrun --sdk "$SDK_PATH" --show-sdk-version)
 CACHE_ROOT="${TMPDIR:-/private/tmp}/continoid-swift-build"
 CONFIGURATION="${CONFIGURATION:-debug}"
 BUILD_PATH=".build/$CONFIGURATION"
@@ -39,16 +40,25 @@ fi
 # Extra swift build flags from the release script (word-split on purpose, e.g. "--disable-index-store").
 # shellcheck disable=SC2086
 [ -z "${CONTINOID_SWIFT_BUILD_FLAGS:-}" ] || set -- "$@" $CONTINOID_SWIFT_BUILD_FLAGS
+# Swift Build can pass the deployment target as both the minimum and SDK
+# version. AppKit uses the linked SDK to choose the appearance of controls.
 build_swift() {
   env SDKROOT="$SDK_PATH" \
     CLANG_MODULE_CACHE_PATH="$CACHE_ROOT/clang" \
     SWIFTPM_MODULECACHE_OVERRIDE="$CACHE_ROOT/swift" \
-    swift build -c "$CONFIGURATION" "$@"
+    swift build -c "$CONFIGURATION" --sdk "$SDK_PATH" "$@" \
+      -Xlinker -platform_version -Xlinker macos -Xlinker 13.0 -Xlinker "$SDK_VERSION"
 }
 if [ -n "$TARGET_ARCH" ]; then
   build_swift "$@" --arch "$TARGET_ARCH"
 else
   build_swift "$@"
+fi
+
+LINKED_SDK=$(xcrun vtool -show-build "$BUILD_PATH/ContinoidMac" | awk '$1 == "sdk" { print $2; exit }')
+if [ "${LINKED_SDK%%.*}" != "${SDK_VERSION%%.*}" ]; then
+  echo "error: linked macOS SDK $LINKED_SDK does not match selected SDK $SDK_VERSION" >&2
+  exit 1
 fi
 
 rm -rf "$APP_PATH"

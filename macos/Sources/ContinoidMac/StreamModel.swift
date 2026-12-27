@@ -5,20 +5,9 @@ import Foundation
  * Mirrors android/.../ui/StreamModel.kt.
  */
 
-/// How a device is reached right now. Each has its own ring style.
+/// Device glyphs use a distinct status symbol for each connection state.
 enum RingState: Equatable {
-    /// Connected over the local network: the aurora gradient ring.
-    case connected
-    /// Pairing or reconnecting.
-    case connecting
-    /// Seen on the network but not connected: dashed green ring.
-    case nearby
-    /// Paired but not seen: plain grey ring.
-    case offline
-    /// Reached through the relay: dashed purple ring. Defined for the design; Continoid has no relay yet.
-    case relay
-    /// Reached over a private network: solid blue ring. Defined for the design; not used yet.
-    case privateNetwork
+    case connected, connecting, nearby, offline, relay, privateNetwork
 }
 
 /// A trusted device that is not connected while both apps keep trying to reach it.

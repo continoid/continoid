@@ -95,18 +95,6 @@ struct SetupWindowView: View {
             Text(L10n.setup("setup.leave.body", fallback: "Your choices so far are kept."))
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .overlay(alignment: .topLeading) {
-            if snapshot {
-                HStack(spacing: 8) {
-                    ForEach([0xFF5F57, 0xFEBC2E, 0x28C840], id: \.self) { Circle().fill(Color(hex: UInt32($0))).frame(width: 12, height: 12) }
-                }
-                .padding(.leading, 18)
-                .padding(.top, 18)
-            } else {
-                ContinoidWindowDragArea()
-                    .frame(height: 48)
-            }
-        }
         .animation(BrandMotion.animation(BrandMotion.page, reduce: reduce), value: flow.screen)
         .animation(BrandMotion.animation(BrandMotion.effects, reduce: reduce), value: flow.confirmLeave)
         .animation(BrandMotion.animation(BrandMotion.page, reduce: reduce), value: morePane)
@@ -125,9 +113,9 @@ struct SetupWindowView: View {
                                   send: send, more: { morePane = $0 })
             }
         case .switches:
-            SetupSwitchesView(flow: flow, facts: facts, connect: model.connect, send: send, more: { morePane = $0 })
+            SetupSwitchesView(flow: flow, facts: facts, send: send, more: { morePane = $0 })
         case .permissions:
-            SetupPermissionsView(flow: flow, facts: facts, model: model, setup: setup, send: send)
+            SetupPermissionsView(flow: flow, facts: facts, model: model, openURL: actions.openURL, setup: setup, send: send)
         case .summary:
             SetupSummaryView(flow: flow, facts: facts, model: model, actions: actions, setup: setup, send: send, change: { morePane = $0 })
         case .done: SetupDoneView(model: model, setup: setup)
@@ -172,7 +160,7 @@ private struct SetupBackdrop: View {
             RadialGradient(colors: [BrandPalette.auroraBlue.opacity(c.isDark ? 0.10 : 0.06), .clear],
                            center: .bottomTrailing, startRadius: 0, endRadius: 420)
         }
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
     }
 }
 
@@ -188,7 +176,7 @@ private struct SetupWelcomeView: View {
             AuroraMark(size: 64)
                 .padding(.bottom, 20)
             Text(L10n.setup("setup.welcome.title", fallback: "Welcome to Continoid"))
-                .font(BrandFont.heading(30))
+                .font(.largeTitle.bold())
                 .foregroundStyle(c.on)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.bottom, 10)
@@ -217,6 +205,7 @@ private struct SetupWelcomeView: View {
             }
             Spacer(minLength: 0)
             Text(L10n.setup("setup.welcome.later", fallback: "You can run setup again from Settings > General."))
+                .multilineTextAlignment(.center)
                 .font(BrandFont.body(12))
                 .foregroundStyle(c.on2)
                 .padding(.bottom, 28)
@@ -268,12 +257,13 @@ private struct SetupChoiceCard: View {
             }
             .padding(20)
             .frame(width: 300, height: 244, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(c.s1))
+            .macGlassSurface(cornerRadius: 16, material: .thinMaterial)
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(highlighted ? c.pri : c.ol, lineWidth: highlighted ? 1.5 : 1))
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(PressScaleStyle())
+        .buttonStyle(MacActionStyle(radius: 16))
+        .keyboardShortcut(highlighted ? .defaultAction : nil)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
     }
@@ -359,7 +349,7 @@ private struct SetupQuickStepView: View {
         VStack(spacing: 0) {
             SetupTopBar(title: L10n.setup("setup.quick.title", fallback: "Get started quickly"), position: flow.position)
                 .padding(.horizontal, 32)
-                .padding(.top, 36)
+                .padding(.top, 18)
             SetupProgressDots(count: SetupFlow.quickSteps.count, index: (flow.position?.index ?? 1) - 1)
                 .padding(.top, 10)
             BoundedScroll {
@@ -466,10 +456,7 @@ private struct SetupDoneBadge: View {
     @Environment(\.brand) private var c
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 15))
-            Text(text).font(BrandFont.body(13, .semibold))
-        }
+        Text(text).font(BrandFont.body(13, .semibold))
         .foregroundStyle(c.tgi)
         .padding(.horizontal, 12)
         .frame(height: 32)
@@ -507,11 +494,11 @@ private struct SetupPairing: View {
             switch model.pairingFlow {
             case .idle, .connected:
                 SetupPairFromPhoneLine()
-                PairNewCard(model: model, actions: actions, showsAddress: false)
+                PairNewCard(model: model, actions: actions, showsAllowPairing: false)
                 DisclosureGroup(L10n.setup("setup.pair.other", fallback: "Pair over Tailscale")) {
                     TailscaleSetupCard(display: model.tailscaleSetup, actions: actions)
-                    PairAddressRow(actions: actions)
                 }
+                .disclosureGroupStyle(MacDisclosureStyle())
             default:
                 SettingsCard {
                     VStack(alignment: .leading, spacing: 12) {
@@ -649,7 +636,7 @@ private struct SetupDoneView: View {
                     .font(BrandFont.body(13, .semibold))
                     .foregroundStyle(c.on2)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MacActionStyle())
             .padding(.bottom, 28)
         }
         .padding(.horizontal, 48)
@@ -679,23 +666,11 @@ private struct SetupQuestionHeader: View {
                     .foregroundStyle(c.on2)
                     .monospacedDigit()
             }
-            Capsule()
-                .fill(c.s4)
-                .frame(height: 4)
-                .overlay(alignment: .leading) {
-                    GeometryReader { proxy in
-                        Capsule()
-                            .fill(c.pri)
-                            .frame(width: proxy.size.width)
-                            .scaleEffect(x: max(fraction, 0.02), y: 1, anchor: .leading)
-                            .animation(BrandMotion.animation(BrandMotion.small, reduce: reduce), value: fraction)
-                    }
-                }
-                .clipShape(Capsule())
+            UpdateProgressBar(progress: Double(fraction))
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, 32)
-        .padding(.top, 38)
+        .padding(.top, 20)
         .accessibilityElement(children: .combine)
     }
 
@@ -796,7 +771,7 @@ private struct SetupAnswerButton: View {
                 .strokeBorder(selected ? c.pri : c.ol, lineWidth: selected ? 1.5 : 1))
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(PressScaleStyle())
+        .buttonStyle(MacActionStyle(radius: 14))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
@@ -817,7 +792,7 @@ private struct SetupLink: View {
             .foregroundStyle(c.pri)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MacActionStyle())
     }
 }
 
@@ -896,7 +871,7 @@ private struct SetupIntroView: View {
                         .overlay(Capsule().strokeBorder(on ? Color.clear : c.ol, lineWidth: 1))
                         .contentShape(Capsule())
                     }
-                    .buttonStyle(PressScaleStyle())
+                    .buttonStyle(MacActionStyle(radius: 100))
                     .help(bundle.detail)
                     .accessibilityHint(bundle.detail)
                     .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
@@ -917,18 +892,13 @@ private struct SetupIntroView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     TextField(placeholder, text: $text, axis: .vertical)
-                        .textFieldStyle(.plain)
+                        .textFieldStyle(.roundedBorder)
                         .lineLimit(2...3)
                         .foregroundStyle(c.on)
                         .onChange(of: text) { _ in ignored.removeAll() }
                 }
             }
-            .font(BrandFont.body(14))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(c.s1))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(c.ol, lineWidth: 1))
+            .controlSize(.large)
         }
     }
 
@@ -1097,7 +1067,6 @@ private struct SetupQuestionView: View {
 private struct SetupSwitchesView: View {
     let flow: SetupFlow
     let facts: SetupFacts
-    let connect: ConnectDisplay
     let send: (SetupEvent) -> Void
     let more: (SettingsPane) -> Void
 
@@ -1113,9 +1082,7 @@ private struct SetupSwitchesView: View {
                 SettingsCard {
                     ForEach(Array(features.enumerated()), id: \.element.id) { index, feature in
                         SettingsToggle(title: feature.title,
-                                       subtitle: feature.id == "away"
-                                            ? connectStatusText(connect, enabled: effective.on(.connectAway))
-                                            : feature.detail, divider: index > 0,
+                                       subtitle: feature.detail, divider: index > 0,
                                        isOn: SetupFeatures.isOn(feature, effective)) { send(.setSwitch(feature.id, $0)) }
                     }
                 }
@@ -1164,6 +1131,7 @@ private struct SetupPermissionsView: View {
     let flow: SetupFlow
     let facts: SetupFacts
     let model: SettingsModel
+    let openURL: (URL) -> Void
     let setup: SetupActions
     let send: (SetupEvent) -> Void
     @Environment(\.brand) private var c
@@ -1214,7 +1182,9 @@ private struct SetupPermissionsView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             chip(status)
-            if status != .allowed {
+            if status == .allowed {
+                RevokeAccessButton(permission: need.permission, openURL: openURL)
+            } else {
                 Button(status == .refused
                        ? L10n.setup("setup.step.openSettings", fallback: "Open System Settings")
                        : L10n.setup("setup.step.allow", fallback: "Allow")) { setup.requestFromPage(need.permission) }
@@ -1347,7 +1317,7 @@ private struct SetupSummaryView: View {
 
     private func changeLink(_ pane: SettingsPane) -> some View {
         Button(L10n.setup("setup.summary.change", fallback: "Change in Settings")) { change(pane) }
-            .buttonStyle(.plain)
+            .buttonStyle(MacLinkStyle())
             .font(BrandFont.body(12, .semibold))
             .foregroundStyle(c.pri)
             .fixedSize()
@@ -1377,7 +1347,7 @@ private struct SetupMorePanel: View {
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 32)
-            .padding(.top, 40)
+            .padding(.top, 16)
             .padding(.bottom, 14)
             .overlay(alignment: .bottom) { Rectangle().fill(c.olv).frame(height: 1) }
             BoundedScroll {
@@ -1393,6 +1363,6 @@ private struct SetupMorePanel: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
     }
 }

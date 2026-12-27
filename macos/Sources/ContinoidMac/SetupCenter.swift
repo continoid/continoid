@@ -328,9 +328,7 @@ final class SetupCenter: ObservableObject {
         case .mediaPlayer: MediaPlayer(rawValue: change.value).map { pairing.mediaController.player = $0 }
         case .featureLinks: settings.setGlobal(.links, enabled: on)
         case .openLinksRightAway: settings.setOpenLinksRightAway(on)
-        case .featureFindDevice:
-            settings.setGlobal(.findDevice, enabled: on)
-            if !on { pairing.stopFinding() }
+        case .featureFindDevice: settings.setGlobal(.findDevice, enabled: on)
         case .featurePing: settings.setGlobal(.ping, enabled: on)
         case .featureBattery: settings.setGlobal(.battery, enabled: on)
         case .showPreviews: settings.setShowActivityPreviews(on)
@@ -345,7 +343,6 @@ final class SetupCenter: ObservableObject {
         case .reduceMotion: settings.setReduceMotion(on)
         case .settingsSync: pairing.settingsSync.setEnabled(on)
         case .handoffTakeover: HandoffTakeover.shared.set(on)
-        case .connectAway: settings.setConnectAway(on)
         case .pairing, .macNotifications, .accessibility, .deviceFeatures, .deviceAutoClipboard, .batteryAlerts,
              .clipboardEagerLimit, .shortcutClipboard, .codesAutoCopy, .codesModel, .codesPhoneLink, .focusShortcuts,
              .shortcutCall, .receiveFolder, .folderIncludeHidden, .folderIncludeSystem, .folderConflict, .tagReceivedFiles,
@@ -369,12 +366,11 @@ final class SetupCenter: ObservableObject {
             let hosting = NSHostingController(rootView: content)
             hosting.sizingOptions = []
             let size = NSSize(width: SetupWindowView.size.width, height: SetupWindowView.size.height)
-            let created = ContinoidWindows.makeWindow(ContinoidChromeWindow.self,
+            let created = ContinoidWindows.makeWindow(NSWindow.self,
                                                   content: hosting,
                                                   title: L10n.setup("setup.window", fallback: "Set up Continoid"),
                                                   size: size,
-                                                  styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView])
-            created.titlebarHeaderHeight = 48
+                                                  styleMask: [.titled, .closable, .miniaturizable])
             created.isReleasedWhenClosed = false
             created.center()
             created.delegate = windowDelegate
@@ -434,12 +430,11 @@ final class SetupCenter: ObservableObject {
                 onDone: { [weak self] in self?.closeWhatsNew() }
             )
         }
-        let created = ContinoidWindows.makeWindow(ContinoidChromeWindow.self,
+        let created = ContinoidWindows.makeWindow(NSWindow.self,
                                               content: NSHostingController(rootView: view),
                                               title: L10n.setup("whatsNew.title", fallback: "What\u{2019}s new"),
                                               size: WhatsNewView.size,
-                                              styleMask: [.titled, .closable, .fullSizeContentView])
-        created.titlebarHeaderHeight = 48
+                                              styleMask: [.titled, .closable])
         created.isReleasedWhenClosed = false
         created.center()
         whatsNewWindow = created
@@ -660,6 +655,7 @@ final class SetupCenter: ObservableObject {
             pairing?.clearConnectionHealth()
             // Text messages kept on this Mac, in memory and on disk.
             pairing?.textMessages.deleteAll()
+            ClipboardHistory.shared.clear()
             reset.perform(.activity)
         case .caches:
             pairing?.codeModel.remove()

@@ -92,13 +92,13 @@ struct ContinoidApp: App {
         MenuBarExtra("Continoid", systemImage: "link.circle", isInserted: .constant(false)) { EmptyView() }
             .commands {
                 CommandGroup(replacing: .appSettings) {
-                    Button(L10n.text("panel.settings.help", fallback: "Settings") + "…") {
+                    Button(L10n.text("panel.settings", fallback: "Settings")) {
                         settingsWindow.show()
                     }
                     .keyboardShortcut(",", modifiers: .command)
                 }
                 CommandGroup(after: .appInfo) {
-                    Button(L10n.text("settings.search.checkUpdates", fallback: "Check for updates") + "…") {
+                    Button(L10n.text("settings.search.checkUpdates", fallback: "Check for updates")) {
                         updater.checkForUpdates()
                     }
                     .disabled(!updater.isAvailable)

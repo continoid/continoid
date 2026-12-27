@@ -276,9 +276,11 @@ struct AllowPairingRow: View {
             if armed {
                 Button(PairingCopy.stop, action: onStop)
                     .buttonStyle(PillButtonStyle(kind: .neutral, height: 26))
+                    .fixedSize()
             } else {
                 Button(PairingCopy.allow, action: onAllow)
                     .buttonStyle(PillButtonStyle(kind: .tonal, height: 26))
+                    .fixedSize()
             }
         }
         .padding(.leading, 12)

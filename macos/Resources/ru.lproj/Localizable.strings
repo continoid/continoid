@@ -144,7 +144,6 @@
 "devices.pair" = "Связать новое устройство";
 "devices.pair.detail" = "Откройте Continoid на обоих устройствах в одной сети Wi-Fi или Tailscale. Подтверждайте сопряжение, только если коды совпадают.";
 "devices.pair.discovery" = "Поиск устройств";
-"devices.pair.networks" = "В сетях Wi-Fi и Tailscale";
 "devices.pair.manual" = "Сопряжение вручную";
 "devices.pair.android" = "Приложение для Android";
 "devices.pair.address" = "Имя или IP-адрес в Tailscale";
@@ -152,7 +151,6 @@
 "devices.pair.address.placeholder" = "work или 100.64.0.10";
 "devices.trustAsMine" = "Доверять как своему устройству";
 "devices.restricted.detail" = "Сопряжено через Tailscale или это сервер: с ним ничего не делится, пока вы не доверите ему.";
-"devices.pair.searching" = "Поиск в сетях Wi-Fi и Tailscale…";
 "devices.permissions.intro" = "Что этот Mac передаёт на %@.";
 "drop.detail" = "Это окно останется открытым при переходе в Finder.";
 "drop.hint" = "Перетащите файлы или папки, чтобы по очереди отправить их на подключенное Android-устройство";
@@ -306,7 +304,7 @@
 "panel.quit" = "Выйти из Continoid";
 "panel.searching" = "Поиск Android-устройств";
 "panel.searching.detail" = "Подключите оба устройства к одной сети Wi-Fi.";
-"panel.settings" = "Настройки…";
+"panel.settings" = "Настройки";
 "panel.settings.help" = "Настройки";
 "panel.transfer.details" = "Подробнее";
 "panel.verify.match" = "Коды совпадают";
@@ -1215,7 +1213,7 @@
 "actions.apps.detail" = "До %d приложений. Устройство видит их названия и может только открыть их.";
 "actions.apps.empty" = "Приложений пока нет";
 "actions.devices" = "Устройства, которым разрешены действия на Mac";
-"actions.footnote" = "Устройство может выбрать только из этого списка и только если вы разрешили ему в строке «Устройства». Оно никогда не отправляет команды, и Continoid не запускает ничего другого.";
+"actions.footnote" = "Устройства, которым вы предоставили доступ, могут выполнять только те действия, которые вы включили ниже.";
 "actions.grant" = "Разрешить действия на Mac";
 "actions.grant.globalOff" = "Действия на Mac выключены на этом Mac. Включите их в разделе «Медиа и действия».";
 "actions.grant.on" = "Может запускать действия, приложения и быстрые команды из вашего списка";
@@ -1239,7 +1237,10 @@
 "actions.outcome.unavailable" = "Недоступно на этом Mac";
 "actions.screensaver" = "Включить заставку";
 "actions.shortcuts" = "Быстрые команды, которые может запускать устройство";
-"actions.shortcuts.add" = "Добавить команду";
+"actions.shortcuts.add" = "Добавить команду…";
+"actions.shortcuts.search" = "Поиск команд";
+"actions.shortcuts.noMatches" = "Нет подходящих команд";
+"actions.shortcuts.confirm" = "Добавить";
 "actions.shortcuts.allAdded" = "Других команд нет";
 "actions.shortcuts.detail" = "Из приложения «Быстрые команды» на этом Mac. Запускаются без ввода с устройства, по одной, не дольше минуты.";
 "actions.shortcuts.empty" = "Быстрых команд пока нет";
@@ -1693,7 +1694,6 @@
 "settings.sync" = "Синхронизировать настройки со связанными устройствами";
 "settings.sync.detail" = "Настройки и функции одинаковы на всех ваших устройствах. Разрешения, связь и папки у каждого устройства свои.";
 "settings.sync.device" = "Синхронизировать настройки с этим устройством";
-"settings.sync.mark" = "Синхронизируется с вашими устройствами";
 "sync.choose.title" = "Что синхронизируется";
 "sync.choose" = "Выбрать, что синхронизировать…";
 "sync.choose.count" = "%1$d из %2$d настроек";
@@ -1857,7 +1857,7 @@
 "tailscale.status.running" = "Tailscale подключён";
 "tailscale.status.unavailable" = "Не удалось проверить Tailscale";
 "tailscale.detail.checking" = "Проверяем официальное приложение Tailscale на этом Mac.";
-"tailscale.away.detail" = "Связь вне дома через Tailscale. Сервис Continoid можно оставить выключенным.";
+"tailscale.away.detail" = "Подключайте сопряжённые устройства в разных сетях через Tailscale.";
 "tailscale.detail.notInstalled" = "Установите официальное приложение Tailscale на оба устройства и войдите в одну сеть Tailscale.";
 "tailscale.detail.needsLogin" = "Откройте Tailscale и войдите в аккаунт. Подключите другое устройство к той же сети Tailscale и вернитесь сюда.";
 "tailscale.detail.stopped" = "Откройте Tailscale и подключитесь. Оставьте подключение включённым на обоих устройствах и вернитесь сюда.";
@@ -1874,7 +1874,7 @@
 "callMedia.detail" = "При начале звонка приостанавливать поддерживаемые плееры на разрешённых устройствах. Запуск вручную остаётся доступен.";
 "callMedia.grant" = "Разрешить статус звонков и приглушение медиа";
 "callMedia.limited" = "Некоторыми приложениями нельзя управлять";
-"callMedia.limits" = "Разрешите каждое устройство в разделе «Устройства». Music и Spotify управляются отдельно; другие приложения могут иметь ограничения. Звук звонка защищён. Для звонков Mac без интеграции используйте отметку ниже.";
+"callMedia.limits" = "Music и Spotify управляются отдельно; другие приложения могут иметь ограничения. Звук звонка защищён. Для звонков Mac без интеграции используйте отметку ниже.";
 "callMedia.manual" = "Статус звонка на этом Mac";
 "callMedia.manual.detail" = "Ручная отметка для FaceTime, Zoom и звонков в браузере. Она никогда не отвечает на настоящий звонок и не завершает его.";
 "callMedia.manual.short" = "Звонок на этом Mac";
@@ -2374,7 +2374,6 @@
 "sync.choose.pending" = "Выберите настройки для синхронизации с сопряжёнными устройствами, затем нажмите «Готово».";
 "sync.choose.all" = "Выбрать все";
 "sync.choose.none" = "Снять все отметки";
-"settings.sync.included" = "Включено в синхронизацию настроек";
 "browser.support.installConnector" = "Установить компонент для Mac";
 "browser.support.removeConnector" = "Удалить компонент";
 "devices.pair.named" = "Сопрячь с %@";

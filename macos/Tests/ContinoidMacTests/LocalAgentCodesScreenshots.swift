@@ -8,7 +8,10 @@ import XCTest
 @MainActor
 final class LocalAgentCodesScreenshots: XCTestCase {
     private var directory: URL {
-        URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        if let output = ProcessInfo.processInfo.environment["CONTINOID_SCREENSHOT_DIR"], !output.isEmpty {
+            return URL(fileURLWithPath: output).appendingPathComponent("local-agent-codes", isDirectory: true)
+        }
+        return URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent(".continoid-ci-reports/local-agent-codes", isDirectory: true)
     }
 
@@ -26,7 +29,6 @@ final class LocalAgentCodesScreenshots: XCTestCase {
                     }
                     .background(BrandPalette.forScheme(dark ? .dark : .light).bg)
                     .environment(\.colorScheme, dark ? .dark : .light)
-                    .environment(\.snapshotRendering, true)
                     let size = try capture(view, dark: dark, name: "local-codes-\(Int(width))-\(dark ? "dark" : "light")-\(on ? "on" : "off")")
                     XCTAssertEqual(size.width, width)
                     heights.append(Int(size.height))
@@ -38,7 +40,6 @@ final class LocalAgentCodesScreenshots: XCTestCase {
                 }
                 .background(BrandPalette.forScheme(dark ? .dark : .light).bg)
                 .environment(\.colorScheme, dark ? .dark : .light)
-                .environment(\.snapshotRendering, true)
                 _ = try capture(reference, dark: dark, name: "reference-codes-\(Int(width))-\(dark ? "dark" : "light")")
             }
         }

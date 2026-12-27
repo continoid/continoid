@@ -50,14 +50,12 @@ final class PhoneFilesLiveMenuShots: XCTestCase {
         for (index, entry) in entries.enumerated() { model.thumbnails.box(for: entry).setForTesting(UIFakeImages.decoded(seed: index)) }
         model.selection = [entries[1].id, entries[2].id]
         let window = PhoneFilesNSWindow(contentRect: NSRect(origin: .zero, size: PhoneFilesWindowView.size),
-                                        styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+                                        styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
         window.appearance = appearance
         window.contentViewController = NSHostingController(rootView: BrandRoot(reduceMotion: false) {
             PhoneFilesWindowView(model: model, promises: PhoneFilePromises(model: model))
-        }.ignoresSafeArea())
+        })
         window.setContentSize(PhoneFilesWindowView.size)
         window.center()
         window.level = .floating

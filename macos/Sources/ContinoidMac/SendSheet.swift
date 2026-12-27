@@ -501,7 +501,7 @@ struct SendSheetView: View {
             }
             footer
         }
-        .frame(width: Self.width)
+        .frame(minWidth: Self.width, maxWidth: .infinity)
         .frame(minHeight: 420)
         .macWindowBackdrop(.popover)
         .overlay(
@@ -515,9 +515,6 @@ struct SendSheetView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(L10n.text("sendsheet.title", fallback: "Send to"))
-                .font(BrandFont.heading(17))
-                .foregroundStyle(c.on)
             if state.targets.isEmpty {
                 Text(L10n.text("sendsheet.noDevice", fallback: "Connect a device to send. You can still pick files now."))
                     .font(BrandFont.body(12))
@@ -532,7 +529,7 @@ struct SendSheetView: View {
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 36)
+        .padding(.top, 14)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .bottom) { Rectangle().fill(c.olv).frame(height: 1) }
@@ -543,7 +540,7 @@ struct SendSheetView: View {
             Text(title)
                 .font(BrandFont.body(12, .semibold))
                 .foregroundStyle(c.on2)
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(100), spacing: 12), count: 5), alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 100), spacing: 12), count: 5), alignment: .leading, spacing: 12) {
                 ForEach(items) { item in
                     SendCandidateTile(item: item, position: state.position(of: item.url),
                                       keyboardFocused: (selectionFocus.active || snapshot) && state.focusedURL == item.url, thumbnail: thumbnail) {
@@ -630,7 +627,7 @@ struct SendTargetChip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                DeviceRingView(state: .connected, platform: "android", size: 24)
+                MacDeviceIcon(size: 24)
                 Text(target.name)
                     .font(BrandFont.body(12, .semibold))
                     .foregroundStyle(c.on)
@@ -648,7 +645,7 @@ struct SendTargetChip: View {
             .overlay(Capsule().strokeBorder(selected ? c.pri : Color.clear, lineWidth: 1.5))
             .contentShape(Capsule())
         }
-        .buttonStyle(PressScaleStyle())
+        .buttonStyle(MacActionStyle(radius: 100))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -695,7 +692,7 @@ struct SendCandidateTile: View {
             .frame(width: 100, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressScaleStyle())
+        .buttonStyle(MacActionStyle())
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
             .strokeBorder(c.pri, lineWidth: 2).padding(-3).opacity(keyboardFocused ? 1 : 0).allowsHitTesting(false))
         .help(item.name + "\n" + L10n.text("files.selection.help", fallback: "Shift-click: select a range. ⌘-click: toggle a file. ⌘A: select all. Esc: clear."))
@@ -811,7 +808,7 @@ struct OptimizationChip: View {
             .background(Capsule().fill(c.tp))
             .contentShape(Capsule())
         }
-        .buttonStyle(PressScaleStyle())
+        .buttonStyle(MacActionStyle(radius: 100))
         .accessibilityLabel(String(format: L10n.text("chip.accessibility", fallback: "Before sending: %@"), label))
     }
 }
@@ -1012,16 +1009,14 @@ final class SendSheetWindowController: NSWindowController, NSWindowDelegate {
     init(pairing: PairingCoordinator) {
         model = SendSheetModel(pairing: pairing)
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: SendSheetView.width, height: 560),
-                            styleMask: [.titled, .closable, .fullSizeContentView, .resizable], backing: .buffered, defer: false)
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
+                            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         panel.title = L10n.text("sendsheet.window", fallback: "Send to device")
         panel.isMovableByWindowBackground = true
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.level = .floating
         panel.collectionBehavior.insert(.canJoinAllSpaces)
-        panel.minSize = NSSize(width: SendSheetView.width, height: 420)
+        panel.contentMinSize = NSSize(width: SendSheetView.width, height: 420)
         panel.setFrameAutosaveName("ContinoidSendSheet")
         super.init(window: panel)
         panel.contentViewController = NSHostingController(rootView: SendSheetRoot(model: model))

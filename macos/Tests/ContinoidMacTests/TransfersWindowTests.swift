@@ -303,16 +303,14 @@ final class TransfersWindowTests: XCTestCase {
     }
 }
 
-/// The header's window buttons, and clicks on the header reaching its controls under the tall title bar.
+/// The native title bar and the transfer controls must have independent hit regions.
 @MainActor
 final class TransfersWindowChromeTests: XCTestCase {
-    func testButtonsCentreInTheHeaderAndHeaderControlsTakeClicks() throws {
+    func testTitlebarLeavesHeaderControlsClickable() throws {
         _ = NSApplication.shared
         let window = TransfersNSWindow(contentRect: NSRect(x: 200, y: 200, width: 820, height: 640),
-                                       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                       styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                        backing: .buffered, defer: false)
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
         var tapped = 0
         let probe = VStack(spacing: 0) {
@@ -326,21 +324,16 @@ final class TransfersWindowChromeTests: XCTestCase {
             Spacer()
         }
         .frame(width: 820, height: 640)
-        window.contentView = NSHostingView(rootView: probe.ignoresSafeArea())
+        window.contentView = NSHostingView(rootView: probe)
         prepareInvisibleTestWindow(window)
         window.orderFrontRegardless()
         defer { window.orderOut(nil); window.close() }
-        window.placeWindowButtons()
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        window.placeWindowButtons()
 
         let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
         let centre = close.convert(NSPoint(x: close.bounds.midX, y: close.bounds.midY), to: nil)
-        XCTAssertEqual(window.frame.height - centre.y, TransfersWindowView.headerHeight / 2, accuracy: 2, "buttons centre in the header")
-        XCTAssertEqual(close.convert(close.bounds, to: nil).minX, 18, accuracy: 2)
-
-        // A click in the middle of the button, 29 pt from the top: inside the tall title bar.
-        let point = NSPoint(x: 820 - 18 - 80, y: window.frame.height - TransfersWindowView.headerHeight / 2)
+        XCTAssertGreaterThan(centre.y, window.contentLayoutRect.maxY)
+        let point = NSPoint(x: 820 - 18 - 80, y: window.contentLayoutRect.maxY - TransfersWindowView.headerHeight / 2)
         let hit = window.contentView?.superview?.hitTest(point)
         let reachesContent = hit.map { $0.isDescendant(of: window.contentView!) } ?? false
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {

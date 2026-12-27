@@ -53,7 +53,7 @@ enum SettingsGroup: String, CaseIterable, Identifiable {
 /// One card: a feature, or a part of the app (This Mac, Permissions, About).
 enum SettingsCardID: String, CaseIterable, Identifiable {
     // Devices
-    case thisMac, pairedDevices, pair, tailscale, away
+    case thisMac, pairedDevices, pair, tailscale
     // Sharing
     case clipboard, files, media, links
     // Phone
@@ -69,7 +69,7 @@ enum SettingsCardID: String, CaseIterable, Identifiable {
 
     var group: SettingsGroup {
         switch self {
-        case .thisMac, .pairedDevices, .pair, .tailscale, .away: .devices
+        case .thisMac, .pairedDevices, .pair, .tailscale: .devices
         case .clipboard, .files, .media, .links: .sharing
         case .notifications, .codes, .focus, .messages, .calls, .callsWindow, .callQuiet, .battery, .find, .ping: .phone
         case .remoteControl, .macScreen, .macActions: .control
@@ -85,7 +85,6 @@ enum SettingsCardID: String, CaseIterable, Identifiable {
         case .pairedDevices: L10n.text("settings.card.paired", fallback: "Paired devices")
         case .pair: L10n.text("devices.pair", fallback: "Pair a new device")
         case .tailscale: "Tailscale"
-        case .away: L10n.text("settings.away", fallback: "Connect away from home (Continoid)")
         case .battery: L10n.text("settings.card.battery", fallback: "Battery")
         case .find: L10n.text("settings.card.find", fallback: "Find device")
         case .ping: L10n.text("settings.card.ping", fallback: "Ping")
@@ -122,7 +121,6 @@ enum SettingsCardID: String, CaseIterable, Identifiable {
         case .pairedDevices: "laptopcomputer.and.iphone"
         case .pair: "plus"
         case .tailscale: "network"
-        case .away: "globe"
         case .battery: "battery.75"
         case .find: "dot.radiowaves.left.and.right"
         case .ping: "bell.badge"
@@ -147,7 +145,7 @@ enum SettingsCardID: String, CaseIterable, Identifiable {
         case .reset: "arrow.counterclockwise"
         case .updates: "arrow.triangle.2.circlepath"
         case .general: "gearshape"
-        case .sync: "arrow.triangle.2.circlepath.circle"
+        case .sync: "gearshape.2"
         case .about: "info.circle"
         case .developer: "hammer"
         }
@@ -155,7 +153,7 @@ enum SettingsCardID: String, CaseIterable, Identifiable {
 
     var tint: TileTint {
         switch self {
-        case .thisMac, .pairedDevices, .pair, .tailscale, .away, .clipboard, .media, .links, .find, .ping: .blue
+        case .thisMac, .pairedDevices, .pair, .tailscale, .clipboard, .media, .links, .find, .ping: .blue
         case .battery, .files, .messages, .calls, .callsWindow: .green
         case .notifications, .codes, .focus, .callQuiet, .remoteControl, .macScreen, .macActions, .updates: .purple
         case .activity, .permissions, .revealAuth, .logging, .reset, .general, .sync, .about, .developer: .neutral
@@ -175,7 +173,7 @@ extension SettingsPane {
         switch self {
         case .thisMac: [.thisMac]
         case .devices: [.pairedDevices, .pair, .tailscale]
-        case .away: [.away, .tailscale]
+        case .away: [.tailscale]
         case .clipboard: [.clipboard]
         case .notifications: [.notifications, .codes, .focus]
         case .messages: [.messages]
@@ -220,12 +218,38 @@ extension EnvironmentValues {
 
 // MARK: - The card
 
+/// Glass sits behind the controls so switches and text keep their native rendering.
+struct SettingsGroupBox<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.brand) private var c
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.snapshotRendering) private var snapshot
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        content
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background {
+                if opaque || snapshot {
+                    shape.fill(opaque ? Color(nsColor: .controlBackgroundColor) : c.s1)
+                        .overlay(shape.strokeBorder(c.olv, lineWidth: 0.5))
+                } else {
+                    Color.clear.macGlassSurface(cornerRadius: 16, material: .ultraThinMaterial)
+                }
+            }
+            .overlay {
+                if contrast == .increased { shape.strokeBorder(c.on2).allowsHitTesting(false) }
+            }
+    }
+}
+
 /// A feature's switch, drawn in its card's header.
 struct CardToggle {
     /// The switch's own name: the row search finds it by, and what VoiceOver adds when it differs from the card's title.
     let title: String
     let isOn: Bool
-    var synced = false
     var enabled = true
     let set: (Bool) -> Void
 }
@@ -245,16 +269,21 @@ struct FeatureCard<Content: View, More: View>: View {
     var footnote: String?
     private let hasMore: Bool
     private let showMore: Bool
+    private var showsHeader = true
+    private var disclosureTitle: String?
+    private var moreLabel: String { disclosureTitle ?? L10n.text("settings.more", fallback: "More options") }
     private let content: Content
     private let more: More
     @State private var expanded = false
     @Environment(\.brand) private var c
     @Environment(\.brandReduceMotion) private var reduce
+    @Environment(\.snapshotRendering) private var snapshot
     @Environment(\.settingsExpandAll) private var expandAll
     @Environment(\.settingsSearchHighlight) private var highlight
 
     init(card: SettingsCardID, title: String? = nil, detail: String? = nil, toggle: CardToggle? = nil, headerAnchor: String? = nil,
          info: String? = nil, footnote: String? = nil, showMore: Bool = true,
+         showsHeader: Bool = true, disclosureTitle: String? = nil,
          @ViewBuilder content: () -> Content, @ViewBuilder more: () -> More) {
         self.card = card
         self.title = title
@@ -264,38 +293,48 @@ struct FeatureCard<Content: View, More: View>: View {
         self.info = info
         self.footnote = footnote
         self.showMore = showMore
+        self.showsHeader = showsHeader
+        self.disclosureTitle = disclosureTitle
         self.content = content()
         self.more = more()
         hasMore = true
     }
 
-    private var open: Bool { expanded || expandAll || highlight?.expand == card }
+    private var open: Bool { expanded || expandAll || (snapshot && highlight?.expand == card) }
     private var name: String { title ?? card.title }
 
     var body: some View {
         let displaysMore = hasMore && showMore
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                content
-                if displaysMore {
-                    // Opened everywhere (setup's More options): no disclosure to show.
-                    if !expandAll { disclosure }
-                    if open {
-                        VStack(alignment: .leading, spacing: 0) {
-                            more
-                            if let footnote { note(footnote) }
+            SettingsGroupBox {
+                VStack(alignment: .leading, spacing: 0) {
+                    if showsHeader { header }
+                    content
+                    if displaysMore {
+                        if expandAll {
+                            additionalOptions
+                        } else if snapshot {
+                            Divider()
+                            Label(moreLabel,
+                                  systemImage: open ? "chevron.down" : "chevron.right")
+                                .padding(.vertical, 8)
+                            if open { additionalOptions }
+                        } else {
+                            Divider()
+                            DisclosureGroup(isExpanded: Binding(get: { open }, set: { expanded = $0 })) {
+                                additionalOptions
+                            } label: {
+                                Text(moreLabel)
+                                    .accessibilityLabel(disclosureTitle ?? String(format: L10n.text("settings.more.label", fallback: "More options for %@"), name))
+                            }
+                            .disclosureGroupStyle(MacDisclosureStyle())
                         }
-                        .transition(reduce ? .opacity : .opacity.combined(with: .offset(y: -6)))
                     }
                 }
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.settingsCardFlat, true)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 4)
-            .padding(.bottom, displaysMore ? 0 : 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .macGlassSurface(cornerRadius: 16, material: .ultraThinMaterial)
-            .environment(\.settingsCardFlat, true)
             if !displaysMore, let footnote {
                 Text(footnote)
                     .font(BrandFont.body(12))
@@ -313,42 +352,28 @@ struct FeatureCard<Content: View, More: View>: View {
     @ViewBuilder private var header: some View {
         if let toggle {
             HStack(spacing: 12) {
-                HStack(spacing: 6) {
-                    Button {
-                        withAnimation(BrandMotion.animation(BrandMotion.small, reduce: reduce)) { toggle.set(!toggle.isOn) }
-                    } label: {
-                        headerText(synced: toggle.synced)
-                            .padding(.vertical, 10)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!toggle.enabled)
+                headerText
+                    .allowsHitTesting(false)
                     .opacity(toggle.enabled ? 1 : 0.45)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(name))
-                    .modifier(OptionalHint(text: toggle.title == name ? nil : toggle.title))
-                    .switchAccessibility(isOn: toggle.isOn)
-                    .settingsSearchAnchor(toggle.title)
-                    if let info, !info.isEmpty {
-                        SettingsInfoButton(title: name, text: info)
-                    }
+                    .accessibilityHidden(true)
+                if let info, !info.isEmpty {
+                    SettingsInfoButton(title: name, text: info)
                 }
                 Spacer(minLength: 0)
-                Button {
-                    withAnimation(BrandMotion.animation(BrandMotion.small, reduce: reduce)) { toggle.set(!toggle.isOn) }
-                } label: {
-                    CardSwitchTrack(isOn: toggle.isOn)
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!toggle.enabled)
-                .opacity(toggle.enabled ? 1 : 0.45)
-                .accessibilityHidden(true)
+                Toggle(isOn: Binding(get: { toggle.isOn }, set: toggle.set)) { EmptyView() }
+                    .labelsHidden()
+                    .toggleStyle(BrandSwitchStyle())
+                    .fixedSize()
+                    .disabled(!toggle.enabled)
+                    .accessibilityLabel(name)
+                    .modifier(OptionalHint(text: [toggle.title == name ? nil : toggle.title, detail].compactMap { $0 }.joined(separator: ". ")))
             }
+            .padding(.vertical, 8)
+            .macSwitchRow(isOn: toggle.isOn, enabled: toggle.enabled, set: toggle.set)
+            .settingsSearchAnchor(toggle.title)
         } else {
             HStack(spacing: 6) {
-                headerText(synced: false)
+                headerText
                 if let info, !info.isEmpty {
                     SettingsInfoButton(title: name, text: info)
                 }
@@ -359,17 +384,14 @@ struct FeatureCard<Content: View, More: View>: View {
         }
     }
 
-    private func headerText(synced: Bool) -> some View {
+    private var headerText: some View {
         HStack(spacing: 12) {
             IconTile(symbol: card.symbol, tint: card.tint, size: 30, corner: 9)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(name)
-                        .font(BrandFont.body(15, .semibold))
-                        .foregroundStyle(c.on)
-                        .accessibilityAddTraits(toggle == nil ? .isHeader : [])
-                    if synced { SyncedMark() }
-                }
+                Text(name)
+                    .font(BrandFont.body(15, .semibold))
+                    .foregroundStyle(c.on)
+                    .accessibilityAddTraits(toggle == nil ? .isHeader : [])
                 if let detail {
                     Text(detail)
                         .font(BrandFont.body(12))
@@ -380,26 +402,11 @@ struct FeatureCard<Content: View, More: View>: View {
         }
     }
 
-    private var disclosure: some View {
-        Button {
-            withAnimation(BrandMotion.animation(BrandMotion.small, reduce: reduce)) { expanded.toggle() }
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .bold))
-                    .rotationEffect(.degrees(open ? 90 : 0))
-                Text(L10n.text("settings.more", fallback: "More options"))
-                    .font(BrandFont.body(13, .medium))
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(c.on2)
-            .frame(minHeight: 40)
-            .contentShape(Rectangle())
+    private var additionalOptions: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            more
+            if let footnote { note(footnote) }
         }
-        .buttonStyle(.plain)
-        .overlay(alignment: .top) { Rectangle().fill(c.olv).frame(height: 1) }
-        .accessibilityLabel(String(format: L10n.text("settings.more.label", fallback: "More options for %@"), name))
-        .accessibilityValue(open ? L10n.text("settings.more.open", fallback: "Expanded") : L10n.text("settings.more.closed", fallback: "Collapsed"))
     }
 
     private func note(_ text: String) -> some View {
@@ -445,29 +452,6 @@ private struct OptionalAnchor: ViewModifier {
 
     func body(content: Content) -> some View {
         if let title { content.settingsSearchAnchor(title) } else { content }
-    }
-}
-
-/// The header switch's track: BrandSwitchStyle's look, drawn without a label so the header button holds it.
-struct CardSwitchTrack: View {
-    let isOn: Bool
-    private let scale: CGFloat = 0.75
-    @Environment(\.brand) private var c
-
-    var body: some View {
-        ZStack(alignment: .leading) {
-            Capsule()
-                .fill(isOn ? c.switchOn : c.switchOff)
-                .overlay(Capsule().strokeBorder(isOn ? Color.clear : c.ol, lineWidth: 2))
-            Circle()
-                .fill(isOn ? c.switchThumb : c.on2)
-                .frame(width: isOn ? 24 : 16, height: isOn ? 24 : 16)
-                .offset(x: isOn ? 24 : 8)
-        }
-        .frame(width: 52, height: 32)
-        .scaleEffect(scale)
-        .frame(width: 52 * scale, height: 32 * scale)
-        .accessibilityHidden(true)
     }
 }
 
@@ -541,11 +525,6 @@ struct DeviceChoiceChipView: View {
             withAnimation(BrandMotion.animation(BrandMotion.small, reduce: reduce)) { chip.set(!on) }
         } label: {
             HStack(spacing: 5) {
-                if on {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .transition(.opacity)
-                }
                 Text(chip.name)
                     .font(BrandFont.body(12, .semibold))
                     .lineLimit(1)
@@ -562,7 +541,7 @@ struct DeviceChoiceChipView: View {
             .overlay(Capsule().strokeBorder(on ? Color.clear : c.ol, lineWidth: 1))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MacActionStyle(radius: 100))
         .disabled(!chip.enabled)
         .opacity(chip.enabled && isEnabled ? 1 : 0.45)
         .help(chip.note ?? "")
@@ -634,7 +613,7 @@ enum DeviceChoices {
             let on = model.isEnabled(feature, for: device.id)
             return DeviceChoiceChip(id: device.id, name: device.name, isOn: on,
                               enabled: model.globalFeatures[feature] != false, anchor: feature.title,
-                              note: on && remote[feature] == false ? String(format: L10n.text("permission.offRemote", fallback: "Off on %@"), device.name) : nil,
+                              note: on && !feature.incomingAlert && remote[feature] == false ? String(format: L10n.text("permission.offRemote", fallback: "Off on %@"), device.name) : nil,
                               set: { actions.setForDevice(device.id, feature, $0) })
         }
     }

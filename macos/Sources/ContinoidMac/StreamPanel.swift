@@ -492,13 +492,13 @@ struct StreamPanelView: View {
             Button(action: actions.openSettings) {
                 HStack(spacing: 6) {
                     Image(systemName: "gearshape")
-                    Text(L10n.text("panel.settings", fallback: "Settings…"))
+                    Text(L10n.text("panel.settings", fallback: "Settings"))
                 }
                 .padding(.horizontal, 8)
                 .frame(height: 28)
                 .contentShape(Rectangle())
             }
-            .panelHover()
+            .keyboardShortcut(",", modifiers: .command)
             Spacer()
             Button(action: actions.quit) {
                 Text(L10n.text("panel.quit", fallback: "Quit Continoid"))
@@ -506,37 +506,14 @@ struct StreamPanelView: View {
                     .frame(height: 28)
                     .contentShape(Rectangle())
             }
-            .panelHover()
+            .keyboardShortcut("q", modifiers: .command)
         }
-        .buttonStyle(.plain)
-        .font(.system(size: 12))
+        .buttonStyle(MacActionStyle())
+        .font(.body)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 10)
         .frame(height: 42)
         .overlay(alignment: .top) { Divider().padding(.horizontal, 16) }
-    }
-}
-
-/// Midnight with two soft aurora glows. Static: no blur, nothing animates.
-struct AuroraBand: View {
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                BrandPalette.midnight
-                RadialGradient(
-                    colors: [BrandPalette.auroraPurple.opacity(0.30), .clear],
-                    center: .topLeading,
-                    startRadius: 0,
-                    endRadius: max(proxy.size.width, 1) * 0.8
-                )
-                RadialGradient(
-                    colors: [BrandPalette.auroraBlue.opacity(0.22), .clear],
-                    center: .topTrailing,
-                    startRadius: 0,
-                    endRadius: max(proxy.size.width, 1) * 0.8
-                )
-            }
-        }
     }
 }
 
@@ -586,17 +563,15 @@ private struct DeviceChips: View {
                     ),
                 ]
             }) { content }
-            .panelHover()
             .help(ringRetryHelp(ring))
         case .connected:
             PopUpMenuButton(items: {
                 actions.connectionMenu(for: ring, selectedID: targetDeviceID, transferActive: fileTransferActive)
             }) { content }
-            .panelHover()
             .help(L10n.text("panel.chip.connected.help", fallback: "Connected. Click for options."))
         case .nearby where ring.canConnect:
             Button { actions.connect(ring) } label: { content }
-                .buttonStyle(PressScaleStyle())
+                .buttonStyle(MacActionStyle())
                 .help(ring.trusted
                       ? L10n.text("panel.chip.reconnect.help", fallback: "Connect to this device")
                       : L10n.text("panel.chip.pair.help", fallback: "Pair with this device"))
@@ -641,11 +616,10 @@ private struct DeviceHeaderButton: View {
                 }
             }
             .frame(width: 32, height: 32)
-            .background(Circle().fill(.primary.opacity(hovered && !busy ? 0.08 : 0)))
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(hovered ? .primary : .secondary)
+        .buttonStyle(MacActionStyle(radius: 100))
+        .foregroundStyle(hovered && !busy ? .primary : .secondary)
         .onHover { hovered = $0 }
         .disabled(busy)
         .accessibilityLabel(label)
@@ -661,22 +635,18 @@ private struct DeviceChip: View {
     let selected: Bool
 
     var body: some View {
-        HStack(spacing: 12) {
-            DeviceIdentityView(
-                name: ring.name,
-                platform: ring.platform,
-                connected: ring.state == .connected,
-                showChevron: ring.state == .connected || ring.canRetry,
-                detailStatus: ringStatusDetail(ring, now: now),
-                shortStatus: ringStatusText(ring),
-                battery: battery
-            )
-            if selected {
-                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.accentColor)
-            }
-        }
+        DeviceIdentityView(
+            name: ring.name,
+            platform: ring.platform,
+            state: ring.state,
+            showChevron: ring.state == .connected || ring.canRetry,
+            detailStatus: ringStatusDetail(ring, now: now),
+            shortStatus: ringStatusText(ring),
+            battery: battery
+        )
         .frame(height: 52)
         .padding(.horizontal, 10)
+        .background(Color.accentColor.opacity(selected ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -687,7 +657,8 @@ private struct DeviceChip: View {
 struct DeviceIdentityView: View {
     let name: String
     let platform: String?
-    let connected: Bool
+    let state: RingState
+    private var connected: Bool { state == .connected }
     var showChevron = false
     let detailStatus: String
     let shortStatus: String
@@ -695,19 +666,7 @@ struct DeviceIdentityView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            if platform == "macos" {
-                Image(systemName: "laptopcomputer")
-                    .font(.system(size: 20, weight: .regular))
-                    .foregroundStyle(connected ? Color.primary : .secondary)
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
-            } else {
-                Image(systemName: "smartphone")
-                    .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(connected ? Color.primary : .secondary)
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
-            }
+            MacDeviceIcon(platform: platform, size: 36)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 5) {
                     Text(name)
@@ -1171,7 +1130,7 @@ private struct CallPanelActionButton: View {
             perform(action)
         } label: {
             Label {
-                Text(action.title)
+                Text(action.displayTitle)
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
             } icon: {
@@ -1180,79 +1139,13 @@ private struct CallPanelActionButton: View {
             }
             .frame(maxWidth: fillWidth ? .infinity : nil)
         }
-        .buttonStyle(CallLivePillStyle(action: action))
+        .buttonStyle(CallActionButtonStyle(action: action, height: 28))
         .disabled(!action.isEnabled)
 
         if let active = action.isActive {
             button.accessibilityValue(active ? L10n.text("action.on", fallback: "On") : L10n.text("action.off", fallback: "Off"))
         } else {
             button
-        }
-    }
-}
-
-private struct CallLivePillStyle: ButtonStyle {
-    let action: RemoteCallAction
-    @Environment(\.brand) private var c
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.brandReduceMotion) private var reduce
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(BrandFont.body(12, .semibold))
-            .lineLimit(1)
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(background)
-            .overlay(Capsule().strokeBorder(border, lineWidth: 1))
-            .clipShape(Capsule())
-            .contentShape(Capsule())
-            .scaleEffect(configuration.isPressed && !reduce ? BrandMotion.pressScale : 1)
-            .opacity(isEnabled ? (configuration.isPressed && reduce ? 0.8 : 1) : 0.45)
-            .animation(reduce ? nil : BrandMotion.small, value: configuration.isPressed)
-    }
-
-    private var foreground: Color {
-        switch action.role {
-        case .answer: c.tgi
-        case .decline, .hangUp: c.warn
-        case .mute where action.isActive == true:
-            c.isDark ? Color(hex: 0xFFB340) : Color(hex: 0xC2410C)
-        case .speaker where action.isActive == true, .other where action.isActive == true:
-            c.tbi
-        case .hold where action.isActive == true:
-            c.tpi
-        default:
-            c.on
-        }
-    }
-
-    private var background: Color {
-        switch action.role {
-        case .answer: c.tg
-        case .decline, .hangUp: c.warn.opacity(c.isDark ? 0.18 : 0.12)
-        case .mute where action.isActive == true:
-            Color.orange.opacity(c.isDark ? 0.24 : 0.18)
-        case .speaker where action.isActive == true, .other where action.isActive == true:
-            c.tb
-        case .hold where action.isActive == true:
-            c.tp
-        default:
-            c.s3
-        }
-    }
-
-    private var border: Color {
-        switch action.role {
-        case .mute where action.isActive == true:
-            Color.orange.opacity(0.45)
-        case .speaker where action.isActive == true, .other where action.isActive == true:
-            c.pri.opacity(0.45)
-        case .hold where action.isActive == true:
-            BrandPalette.auroraPurple.opacity(0.45)
-        default:
-            .clear
         }
     }
 }
@@ -1292,7 +1185,7 @@ private struct FolderLiveCard: View {
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MacActionStyle())
                 .help(L10n.text("folders.details.toggle", fallback: "Show files"))
                 .accessibilityLabel(L10n.text("folders.details.toggle", fallback: "Show files"))
                 .accessibilityValue(isExpanded ? L10n.text("settings.more.open", fallback: "Expanded") : L10n.text("settings.more.closed", fallback: "Collapsed"))
@@ -1430,6 +1323,7 @@ private struct PhoneNowPlayingCard: View {
                            scrubbing = editing
                        }) { Text(L10n.text("phoneMedia.seek", fallback: "Playback position")) }
                     .labelsHidden()
+                    .macClickPointer()
             }
             HStack(spacing: 8) {
                 control("backward.fill", label: L10n.text("phoneMedia.previous", fallback: "Previous"), enabled: state.canPrevious) {
@@ -1479,8 +1373,9 @@ private struct PhoneNowPlayingCard: View {
                 .frame(width: 30, height: 28)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(c.s2))
         }
-        .buttonStyle(PressScaleStyle())
+        .buttonStyle(MacActionStyle())
         .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
         .help(label)
         .accessibilityLabel(label)
     }
@@ -1612,7 +1507,7 @@ func activityVisual(_ kind: ActivityKind) -> (symbol: String, tint: TileTint) {
     case .updateAutoDone, .updateAutoStartedBy: ("arrow.down.circle", .purple)
     case .updateAutoWaiting: ("hourglass", .neutral)
     case .updateAutoSkipped, .updateAutoFailed: ("exclamationmark.circle", .neutral)
-    case .settingsSynced: ("arrow.triangle.2.circlepath", .neutral)
+    case .settingsSynced: ("gearshape.2", .neutral)
     }
 }
 
@@ -1797,9 +1692,8 @@ private struct SendBar: View {
                     .frame(width: 26, height: 28)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MacActionStyle())
             .foregroundStyle(.secondary)
-            .panelHover()
             .help(L10n.text("clipboardHistory.open", fallback: "Clipboard history"))
             .accessibilityLabel(L10n.text("clipboardHistory.open", fallback: "Clipboard history"))
             Button(L10n.text("action.send", fallback: "Send"), action: actions.sendClipboard)

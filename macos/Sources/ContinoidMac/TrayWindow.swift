@@ -85,7 +85,7 @@ struct TrayView: View {
             }
             footer
         }
-        .frame(width: Self.width)
+        .frame(minWidth: Self.width, maxWidth: .infinity)
         .frame(minHeight: 300)
         .macWindowBackdrop(.popover)
         .overlay(
@@ -102,9 +102,6 @@ struct TrayView: View {
         HStack(spacing: 8) {
             IconTile(symbol: "tray.full", tint: .purple, size: 28)
             VStack(alignment: .leading, spacing: 1) {
-                Text(L10n.text("tray.title", fallback: "Tray"))
-                    .font(BrandFont.heading(15))
-                    .foregroundStyle(c.on)
                 Text(state.items.isEmpty
                      ? L10n.text("tray.subtitle.empty", fallback: "Collect now, send together")
                      : String(format: L10n.text("tray.subtitle", fallback: "%d items, %@"), state.items.count,
@@ -122,7 +119,7 @@ struct TrayView: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.top, 30)
+        .padding(.top, 10)
         .padding(.bottom, 10)
         .overlay(alignment: .bottom) { Rectangle().fill(c.olv).frame(height: 1) }
     }
@@ -203,7 +200,7 @@ private struct TrayRow: View {
                     .frame(width: 22, height: 22)
                     .background(Circle().fill(c.s3))
             }
-            .buttonStyle(PressScaleStyle())
+            .buttonStyle(MacActionStyle(radius: 100))
             .help(L10n.text("tray.remove", fallback: "Remove from the Tray"))
             .accessibilityLabel(L10n.text("tray.remove", fallback: "Remove from the Tray"))
         }
@@ -441,10 +438,8 @@ final class TrayWindowController: NSWindowController {
     init(pairing: PairingCoordinator) {
         model = TrayModel(pairing: pairing)
         let panel = StatusPanel(contentRect: NSRect(x: 0, y: 0, width: TrayView.width, height: 420),
-                                styleMask: [.titled, .closable, .fullSizeContentView, .resizable, .utilityWindow, .nonactivatingPanel],
+                                styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel],
                                 backing: .buffered, defer: false)
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
         panel.title = L10n.text("tray.title", fallback: "Tray")
         panel.isFloatingPanel = true
         panel.level = .floating
@@ -454,7 +449,7 @@ final class TrayWindowController: NSWindowController {
         panel.collectionBehavior.insert(.canJoinAllSpaces)
         // Ordered in and out at once, as the other Continoid panels: no AppKit ordering animation to wait on.
         panel.animationBehavior = .none
-        panel.minSize = NSSize(width: TrayView.width, height: 300)
+        panel.contentMinSize = NSSize(width: TrayView.width, height: 300)
         panel.setFrameAutosaveName("ContinoidTray")
         super.init(window: panel)
         panel.contentViewController = NSHostingController(rootView: TrayRoot(model: model))

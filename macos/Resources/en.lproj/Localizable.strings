@@ -144,7 +144,6 @@
 "devices.pair" = "Pair a new device";
 "devices.pair.detail" = "Open Continoid on both devices, on the same Wi-Fi or Tailscale network. Confirm only if the codes match.";
 "devices.pair.discovery" = "Find devices";
-"devices.pair.networks" = "On Wi-Fi and Tailscale";
 "devices.pair.manual" = "Pair manually";
 "devices.pair.android" = "Android app";
 "devices.pair.address" = "Tailscale name or IP address";
@@ -152,7 +151,6 @@
 "devices.pair.address.placeholder" = "work or 100.64.0.10";
 "devices.trustAsMine" = "Trust as my device";
 "devices.restricted.detail" = "Paired over your tailnet or a server: nothing is shared with it until you trust it.";
-"devices.pair.searching" = "Searching on Wi-Fi and Tailscale…";
 "devices.permissions.intro" = "What this Mac shares with %@.";
 "drop.detail" = "This window stays open while you switch to Finder.";
 "drop.hint" = "Drop files or folders to send them to the connected Android device one after another";
@@ -306,7 +304,7 @@
 "panel.quit" = "Quit Continoid";
 "panel.searching" = "Looking for Android devices";
 "panel.searching.detail" = "Keep both devices on the same Wi-Fi network.";
-"panel.settings" = "Settings…";
+"panel.settings" = "Settings";
 "panel.settings.help" = "Settings";
 "panel.transfer.details" = "Details";
 "panel.verify.match" = "Codes match";
@@ -1215,7 +1213,7 @@
 "actions.apps.detail" = "Up to %d apps. The device sees their names; it can only open them.";
 "actions.apps.empty" = "No apps yet";
 "actions.devices" = "Devices allowed to use Mac actions";
-"actions.footnote" = "A device can only pick from this list, and only if you allow that device in Devices. It never sends commands, and Continoid never runs anything else.";
+"actions.footnote" = "Allowed devices can run only the actions you enable below.";
 "actions.grant" = "Allow Mac actions";
 "actions.grant.globalOff" = "Mac actions is off on this Mac. Turn it on in Media and actions.";
 "actions.grant.on" = "Can use the actions, apps and Shortcuts you listed";
@@ -1239,7 +1237,10 @@
 "actions.outcome.unavailable" = "Not available on this Mac";
 "actions.screensaver" = "Start screen saver";
 "actions.shortcuts" = "Shortcuts a device can run";
-"actions.shortcuts.add" = "Add Shortcut";
+"actions.shortcuts.add" = "Add Shortcut…";
+"actions.shortcuts.search" = "Search Shortcuts";
+"actions.shortcuts.noMatches" = "No matching Shortcuts";
+"actions.shortcuts.confirm" = "Add";
 "actions.shortcuts.allAdded" = "No other Shortcuts";
 "actions.shortcuts.detail" = "From the Shortcuts app on this Mac. They run with no input from the device, one at a time, for up to a minute.";
 "actions.shortcuts.empty" = "No Shortcuts yet";
@@ -1693,7 +1694,6 @@
 "settings.sync" = "Sync settings with paired devices";
 "settings.sync.detail" = "Keeps settings and features the same on your devices. Permissions, pairing and folders stay on each device.";
 "settings.sync.device" = "Sync settings with this device";
-"settings.sync.mark" = "Synced with your devices";
 "sync.choose.title" = "What syncs";
 "sync.choose" = "Choose what syncs…";
 "sync.choose.count" = "%1$d of %2$d settings";
@@ -1857,7 +1857,7 @@
 "tailscale.status.running" = "Tailscale is connected";
 "tailscale.status.unavailable" = "Couldn’t check Tailscale";
 "tailscale.detail.checking" = "Checking the official Tailscale app on this Mac.";
-"tailscale.away.detail" = "Connect away from home using Tailscale. The Continoid service switch can stay off.";
+"tailscale.away.detail" = "Use Tailscale to connect paired devices on different networks.";
 "tailscale.detail.notInstalled" = "Install the official Tailscale app on both devices and sign in to the same Tailscale network.";
 "tailscale.detail.needsLogin" = "Open Tailscale and sign in. Use the same Tailscale network on your other device, then return here.";
 "tailscale.detail.stopped" = "Open Tailscale and connect. Keep it connected on both devices, then return here.";
@@ -1874,7 +1874,7 @@
 "callMedia.detail" = "Quiet supported media on allowed devices when a call starts. Later manual playback stays allowed.";
 "callMedia.grant" = "Allow call status and media quieting";
 "callMedia.limited" = "Some apps cannot be controlled";
-"callMedia.limits" = "Allow each device in Devices. Music and Spotify have independent controls; other apps may be limited. Call audio is protected. Mac calls without an integration use the manual mark below.";
+"callMedia.limits" = "Music and Spotify have independent controls; other apps may be limited. Call audio is protected. Mac calls without an integration use the manual mark below.";
 "callMedia.manual" = "This Mac's call status";
 "callMedia.manual.detail" = "A manual mark for FaceTime, Zoom or browser calls. It never answers or ends an actual call.";
 "callMedia.manual.short" = "This Mac's call";
@@ -2374,7 +2374,6 @@
 "sync.choose.pending" = "Choose the settings to share with paired devices, then click Done.";
 "sync.choose.all" = "Select all";
 "sync.choose.none" = "Select none";
-"settings.sync.included" = "Included in settings sync";
 "browser.support.installConnector" = "Install Mac connector";
 "browser.support.removeConnector" = "Remove connector";
 "devices.pair.named" = "Pair with %@";

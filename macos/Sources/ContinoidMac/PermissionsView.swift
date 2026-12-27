@@ -43,7 +43,7 @@ struct PermissionExplainerView: View {
         }
         .padding(28)
         .frame(width: Self.width, alignment: .leading)
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
     }
 }
 
@@ -93,7 +93,23 @@ struct PermissionChipView: View {
     }
 }
 
-/// Privacy > Permissions: what Continoid can use on this Mac, and why, with Manage for each.
+/// macOS owns these grants. Go straight to the corresponding pane without requesting access again.
+struct RevokeAccessButton: View {
+    let permission: SetupPermission
+    let openURL: (URL) -> Void
+
+    var body: some View {
+        Button(L10n.setup("permissions.revoke", fallback: "Revoke access…")) {
+            openURL(permission.settingsURL)
+        }
+        .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
+        .fixedSize()
+        .help(L10n.setup("permissions.revoke.help", fallback: "Open System Settings to turn off access for Continoid."))
+        .accessibilityLabel(String(format: L10n.setup("permissions.revoke.named", fallback: "Revoke access to %@ in System Settings"), permission.name))
+    }
+}
+
+/// Privacy > Permissions: what Continoid can use on this Mac and why.
 struct PermissionsPane: View {
     let model: SettingsModel
     let actions: SettingsActions
@@ -101,9 +117,9 @@ struct PermissionsPane: View {
 
     var body: some View {
         FeatureCard(card: .permissions, headerAnchor: SettingsCardID.permissions.title,
-                    info: L10n.setup("permissions.note", fallback: "Continoid asks for each permission only when a feature needs it. Manage opens the exact page in System Settings.")) {
+                    info: L10n.setup("permissions.note", fallback: "Continoid asks for access when a feature needs it. Choose Revoke access to open System Settings, then turn off access for Continoid.")) {
             ForEach(model.setup.permissions, id: \.id) { status in
-                PermissionRow(status: status, divider: true,
+                PermissionRow(status: status, divider: true, openURL: actions.openURL,
                               manage: { actions.setup.managePermission(status.permission) },
                               explain: { actions.setup.explainPermission(status.permission) })
             }
@@ -118,6 +134,7 @@ struct PermissionsPane: View {
 struct PermissionRow: View {
     let status: PermissionStatus
     var divider = true
+    let openURL: (URL) -> Void
     let manage: () -> Void
     let explain: () -> Void
     @Environment(\.brand) private var c
@@ -135,7 +152,6 @@ struct PermissionRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            PermissionChipView(chip: status.chip)
             Button(action: explain) {
                 Image(systemName: "info.circle")
                     .font(.system(size: 14, weight: .medium))
@@ -143,13 +159,18 @@ struct PermissionRow: View {
                     .frame(width: 24, height: 28)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MacActionStyle())
             .help(L10n.setup("permissions.why.help", fallback: "Why Continoid asks"))
             .accessibilityLabel(String(format: L10n.setup("permissions.why.label", fallback: "Why Continoid asks for %@"), status.permission.name))
-            Button(L10n.setup("permissions.manage", fallback: "Manage"), action: manage)
-                .accessibilityLabel(String(format: L10n.setup("permissions.manage.named", fallback: "Manage %@"), status.permission.name))
-                .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
-                .disabled(status.manage == .none)
+            PermissionChipView(chip: status.chip)
+            if status.chip == .allowed {
+                RevokeAccessButton(permission: status.permission, openURL: openURL)
+            } else {
+                Button(L10n.setup("permissions.manage", fallback: "Manage"), action: manage)
+                    .accessibilityLabel(String(format: L10n.setup("permissions.manage.named", fallback: "Manage %@"), status.permission.name))
+                    .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
+                    .disabled(status.manage == .none)
+            }
         }
         .padding(.vertical, 10)
         .frame(minHeight: 52)

@@ -28,29 +28,31 @@ struct CallMediaSettingsCard: View {
     let actions: SettingsActions
     @Environment(\.brand) private var c
 
-    private var enabled: Bool { model.globalFeatures[.callQuiet] == true }
+    private var enabled: Bool { featureToggle(.callQuiet, model, actions).isOn }
     private var devices: [TrustedDeviceInfo] { model.trustedDevices.filter { !model.restrictedDevices.contains($0.id) } }
 
     var body: some View {
         let cardInfo = [
             ContinoidFeature.callQuiet.subtitle,
-            L10n.text("callMedia.limits", fallback: "Allow each device in Devices. Music and Spotify have independent controls; other apps may be limited. Call audio is protected. Mac calls without an integration use the manual mark below."),
+            L10n.text("callMedia.limits", fallback: "Music and Spotify have independent controls; other apps may be limited. Call audio is protected. Mac calls without an integration use the manual mark below."),
         ].joined(separator: "\n\n")
         FeatureCard(card: .callQuiet, toggle: featureToggle(.callQuiet, model, actions),
                     info: cardInfo) {
             SettingsRow(title: L10n.text("callMedia.mode", fallback: "During a call"),
-                        info: L10n.text("callMedia.audioAccess", fallback: "Mac muting needs macOS 14.2 or later and System Audio Recording access. Audio stays in memory and is discarded; nothing is recorded or sent.")) {
+                        info: L10n.text("callMedia.audioAccess", fallback: "Mac muting needs macOS 14.2 or later and System Audio Recording access. Audio stays in memory and is discarded; nothing is recorded or sent."),
+                        stackWhenNarrow: true) {
                 Picker("", selection: Binding(get: { model.callMediaMode }, set: actions.setCallMediaMode)) {
                     ForEach(CallMediaMode.allCases, id: \.self) { Text($0.title).tag($0) }
-                }.labelsHidden().accessibilityLabel(L10n.text("callMedia.mode", fallback: "During a call")).frame(maxWidth: 270)
+                }.labelsHidden().macClickPointer().accessibilityLabel(L10n.text("callMedia.mode", fallback: "During a call")).frame(minWidth: 270)
             }.disabled(!enabled)
             SettingsRow(title: L10n.text("callMedia.restore", fallback: "After the last call"),
-                        info: L10n.text("callMedia.ownership", fallback: "Only changes made by Continoid are restored. Later playback, volume and output choices stay yours.")) {
+                        info: L10n.text("callMedia.ownership", fallback: "Only changes made by Continoid are restored. Later playback, volume and output choices stay yours."),
+                        stackWhenNarrow: true) {
                 Picker("", selection: Binding(get: { model.callMediaRestoration == .leaveAsIs ? .restoreSound : model.callMediaRestoration }, set: actions.setCallMediaRestoration)) {
                     ForEach(CallMediaRestoration.macChoices, id: \.self) { Text($0.title).tag($0) }
-                }.labelsHidden().accessibilityLabel(L10n.text("callMedia.restore", fallback: "After the last call")).frame(maxWidth: 270)
+                }.labelsHidden().macClickPointer().accessibilityLabel(L10n.text("callMedia.restore", fallback: "After the last call")).frame(minWidth: 270)
             }.disabled(!enabled)
-            if !model.trustedDevices.isEmpty {
+            if model.showsDeviceChoices {
                 DeviceChoicesRow(feature: SettingsCardID.callQuiet.title, chips: DeviceChoices.callQuiet(model, actions))
             }
         } more: {
@@ -121,7 +123,7 @@ struct CallMediaManualPanelRow: View {
                         .background(Circle().fill(showingInfo ? c.tb : c.s2))
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MacActionStyle(radius: 100))
                 .help(infoText)
                 .accessibilityLabel(L10n.text("callMedia.manual.info.label", fallback: "About This Mac's call"))
             }

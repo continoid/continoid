@@ -40,7 +40,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .about: L10n.text("settings.about", fallback: "About")
         case .permissions: L10n.setup("permissions.title", fallback: "Permissions")
         case .reset: L10n.setup("reset.title", fallback: "Reset Continoid on this device")
-        case .away: L10n.text("settings.away", fallback: "Connect away from home (Continoid)")
+        case .away: "Tailscale"
         case .developer: L10n.text("settings.developer", fallback: "Developer and experimental")
         }
     }
@@ -95,6 +95,7 @@ struct SettingsModel {
     var tagReceivedFiles = false
     var autoResumeFiles = true
     var launchAtLogin = false
+    var loginItemNeedsApproval = false
     var loginItemMessage: String?
     var receiveFolderPath = ""
     var notificationsAuthorized = true
@@ -218,9 +219,6 @@ struct SettingsModel {
     var syncStatus: [SyncKey: SyncRowStatus] = [:]
     /// A paired device turned Codes from messages on; it waits for this Mac's own consent.
     var codesPendingSync = false
-    /// Devices > Connect away from home: the switch and the core's state.
-    var connectAway = false
-    var connect = ConnectDisplay()
     var tailscaleSetup = TailscaleSetupDisplay()
     /// Devices > Agents on <phone> (agents_mirror_draft1, AgentsView.swift).
     var agents = AgentsDisplay()
@@ -265,6 +263,7 @@ struct SettingsActions {
     var setDeviceName: (String) -> Void = { _ in }
     var disconnect: () -> Void = {}
     var setLaunchAtLogin: (Bool) -> Void = { _ in }
+    var openLoginItems: () -> Void = {}
     var chooseReceiveFolder: () -> Void = {}
     var setGlobal: (ContinoidFeature, Bool) -> Void = { _, _ in }
     var setForDevice: (String, ContinoidFeature, Bool) -> Void = { _, _, _ in }
@@ -397,17 +396,12 @@ struct SettingsActions {
     var applyToAll: (SyncKey) -> Void = { _ in }
     /// "On, waiting for permission": open where it is allowed.
     var allowPermission: (SyncKey) -> Void = { _ in }
-    var setConnectAway: (Bool) -> Void = { _ in }
     /// Agents on <phone>: a permission switch (phone, agent, grant, on, window); the phone applies it.
     var setAgentGrant: (String, String, AgentGrantKey, Bool, AgentGrantWindow?) -> Void = { _, _, _, _, _ in }
     /// About > Version: counts toward the Developer and experimental pane, or opens it once on.
     var versionTapped: () -> DeveloperMenu.Tap = { .counting }
     /// Developer and experimental > Hide this pane.
     var turnOffDeveloper: () -> Void = {}
-    var resetConnectIdentity: () -> Void = {}
-    /// Debug only (ContinoidConnectDebug): the control service URL and relay only.
-    var setConnectControlURL: (String) -> Void = { _ in }
-    var setConnectRelayOnly: (Bool) -> Void = { _ in }
 }
 
 enum SettingsLinks {
@@ -426,7 +420,7 @@ struct SettingsWindowView: View {
     @State private var query: String
     @State private var selected: Int
     @State private var target: SettingsSearchTarget?
-    @FocusState private var searchFocused: Bool
+    @State private var searchFocused = false
     @StateObject private var keys = SettingsSearchKeys()
     /// Screenshots draw the search field as focused.
     private let showsSearchFocus: Bool
@@ -459,12 +453,15 @@ struct SettingsWindowView: View {
 
     var body: some View {
         let outcome = searching ? SettingsSearchOutcome.run(query, entries: SettingsSearchRegistry.entries(model)) : SettingsSearchOutcome()
-        let content = HStack(spacing: 0) {
+        let content = MacSplitView(width: 224, minimum: 188, maximum: 260) {
             SettingsSidebar(model: model, group: $group, query: $query, focused: $searchFocused, showsFocus: showsSearchFocus || searchFocused,
                             outcome: outcome, selected: selected, open: open, hover: { if !outcome.isEmpty { selected = $0 } },
                             choose: { target = nil })
+        } detail: {
             VStack(alignment: .leading, spacing: 0) {
-                detailHeader
+                if snapshot || !usesNavigationTitle {
+                    detailHeader
+                }
                 ScrollViewReader { proxy in
                     BoundedScroll {
                         ZStack(alignment: .topLeading) {
@@ -472,10 +469,11 @@ struct SettingsWindowView: View {
                                 SettingsGroupView(group: group, model: model, actions: actions,
                                                   startCard: snapshot ? (request?.card ?? target?.card) : nil)
                             }
-                            .padding(.horizontal, 28)
+                            .frame(maxWidth: 760)
+                            .padding(.horizontal, 20)
                             .padding(.top, 20)
                             .padding(.bottom, 24)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(maxWidth: .infinity)
                             .id(group)
                             .transition(reduce ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity))
                         }
@@ -484,10 +482,11 @@ struct SettingsWindowView: View {
                 }
                 if group == .app { releaseNotesFooter }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle(group.title)
             .environment(\.settingsSearchHighlight, target?.group == group ? target : nil)
         }
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
         Group {
             if snapshot {
                 content.frame(width: Self.size.width, height: Self.size.height)
@@ -520,29 +519,26 @@ struct SettingsWindowView: View {
         .onDisappear { keys.remove() }
     }
 
+    private var usesNavigationTitle: Bool {
+        if #available(macOS 26, *) { return true }
+        return false
+    }
+
     private var detailHeader: some View {
-        HStack(spacing: 12) {
-            Text(group.title)
-                .font(BrandFont.heading(18))
-                .foregroundStyle(c.on)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 28)
-        .frame(height: 52)
-        .background {
-            if !snapshot {
-                ContinoidWindowDragArea()
-            }
-        }
-        .overlay(alignment: .bottom) { Rectangle().fill(c.olv).frame(height: 1) }
+        Text(group.title)
+            .font(.title2.bold())
+            .accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: 760, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .frame(maxWidth: .infinity)
     }
 
     private var releaseNotesFooter: some View {
         HStack {
             Spacer()
             Button(L10n.text("updates.releaseNotes", fallback: "Release notes")) { actions.openURL(SettingsLinks.releases) }
-                .buttonStyle(.plain)
+                .buttonStyle(MacLinkStyle())
                 .font(BrandFont.body(12, .semibold))
                 .foregroundStyle(c.pri)
         }
@@ -633,7 +629,7 @@ private struct SettingsSidebar: View {
     let model: SettingsModel
     @Binding var group: SettingsGroup
     @Binding var query: String
-    var focused: FocusState<Bool>.Binding
+    @Binding var focused: Bool
     let showsFocus: Bool
     let outcome: SettingsSearchOutcome
     let selected: Int
@@ -641,106 +637,67 @@ private struct SettingsSidebar: View {
     let hover: (Int) -> Void
     /// A group chosen from the list: the search highlight is dropped.
     let choose: () -> Void
-    @Environment(\.brand) private var c
     @Environment(\.snapshotRendering) private var snapshot
-    @Environment(\.brandReduceMotion) private var reduce
 
-    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+    private func groupLabel(_ item: SettingsGroup) -> some View {
+        HStack(spacing: 10) {
+            IconTile(symbol: item.symbol, tint: item.tint, size: 26, corner: 7)
+            Text(item.title).font(.body.weight(.medium))
+        }
+        .frame(minHeight: 32)
+    }
+
+    private var selection: Binding<SettingsGroup?> {
+        Binding(get: { group }, set: { item in
+            guard let item else { return }
+            choose()
+            group = item
+        })
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                if snapshot {
-                    ForEach([0xFF5F57, 0xFEBC2E, 0x28C840], id: \.self) { Circle().fill(Color(hex: UInt32($0))).frame(width: 12, height: 12) }
-                }
-            }
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 52)
-            .background { if !snapshot { ContinoidWindowDragArea() } }
-            SettingsSearchField(query: $query, focused: focused, showsFocus: showsFocus)
-                .padding(.bottom, 12)
-            ZStack(alignment: .topLeading) {
-                if searching {
-                    SettingsSearchResultsList(query: query, outcome: outcome, selected: selected, open: open, hover: hover)
-                        .transition(.opacity)
-                } else {
-                    BoundedScroll { groupButtons }
-                        .transition(.opacity)
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
-            .animation(BrandMotion.fade, value: searching)
-            HStack(spacing: 8) {
-                AuroraMark(size: 24)
-                Text("\(Edition.displayName)\n\(UpdateFlowText.label(model.shortVersion))")
-                    .font(BrandFont.body(12))
-                    .foregroundStyle(c.on2)
-                    .lineSpacing(1)
-            }
-            .padding(.horizontal, 6)
-            .padding(.top, 8)
-            .padding(.bottom, 16)
-        }
-        .padding(.horizontal, 10)
-        .frame(width: 224)
-        .frame(maxHeight: .infinity)
-        .background { MacVibrancyView(material: .sidebar, blendingMode: .behindWindow).ignoresSafeArea() }
-        .overlay(alignment: .trailing) { Rectangle().fill(c.isDark ? c.olv : c.ol).frame(width: 1) }
-    }
-
-    private var groupButtons: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(SettingsGroup.allCases) { item in
-                let chosen = item == group
-                Button {
-                    select(item)
-                } label: {
-                    HStack(spacing: 10) {
-                        IconTile(symbol: item.symbol, tint: item.tint, size: 26, corner: 7)
-                        Text(item.title)
-                            .font(BrandFont.body(13, .medium))
-                            .foregroundStyle(c.on)
-                            .lineLimit(1)
-                            // Russian "Конфиденциальность" is a few letters wider than the sidebar: shrink a little
-                            // rather than cut the word.
-                            .minimumScaleFactor(0.8)
-                        Spacer(minLength: 0)
-                        if item == .devices, !model.trustedDevices.isEmpty {
-                            Text("\(model.trustedDevices.count)")
-                                .font(BrandFont.body(12, .medium))
-                                .foregroundStyle(c.on2)
-                                .monospacedDigit()
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            MacSearchField(prompt: L10n.text("settings.search", fallback: "Search"), text: $query,
+                           focused: snapshot ? .constant(showsFocus) : $focused,
+                           label: L10n.text("settings.search.label", fallback: "Search settings"))
+                .padding(12)
+            if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                SettingsSearchResultsList(query: query, outcome: outcome, selected: selected, open: open, hover: hover)
                     .padding(.horizontal, 8)
-                    .frame(height: 36)
-                    .background {
-                        if chosen {
-                            if snapshot {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(c.isDark ? c.s3.opacity(0.85) : c.s4.opacity(0.75))
-                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(c.olv, lineWidth: 0.75))
-                            } else {
-                                Color.clear
-                                    .macGlassSurface(cornerRadius: 10, material: .thinMaterial, interactive: true, tint: c.pri.opacity(c.isDark ? 0.14 : 0.10))
-                            }
-                        }
-                    }
-                    .contentShape(Rectangle())
+            } else if snapshot {
+                ForEach(SettingsGroup.allCases) { item in
+                    groupLabel(item)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(item == group ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 6))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(item == .devices && !model.trustedDevices.isEmpty
-                                    ? String(format: L10n.text("settings.group.devices.count", fallback: "%1$@, %2$d paired"), item.title, model.trustedDevices.count)
-                                    : item.title)
-                .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
+                .padding(.horizontal, 10)
+                Spacer()
+            } else {
+                List(selection: selection) {
+                    ForEach(SettingsGroup.allCases) { item in
+                        groupLabel(item)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .badge(item == .devices ? model.trustedDevices.count : 0)
+                            .macSelectableRow()
+                            .tag(item)
+                    }
+                }
+                .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
             }
+            HStack(spacing: 9) {
+                AuroraMark(size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(Edition.displayName).font(.body.weight(.medium))
+                    Text(UpdateFlowText.label(model.shortVersion)).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
         }
-    }
-
-    private func select(_ item: SettingsGroup) {
-        choose()
-        withAnimation(BrandMotion.animation(BrandMotion.small, reduce: reduce)) { group = item }
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -816,11 +773,11 @@ struct SettingsCard<Content: View>: View {
                 }
                 .padding(.bottom, 6)
             }
-            VStack(alignment: .leading, spacing: 0) { content }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .macGlassSurface(cornerRadius: 16, material: .ultraThinMaterial)
+            SettingsGroupBox {
+                VStack(alignment: .leading, spacing: 0) { content }
+                    .padding(.horizontal, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if let footnote {
                 Text(footnote)
                     .font(BrandFont.body(12))
@@ -849,10 +806,10 @@ struct SettingsInfoButton: View {
             Image(systemName: open ? "info.circle.fill" : "info.circle")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(open ? c.pri : c.on2)
-                .frame(width: 20, height: 20)
+                .frame(width: 24, height: 24)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MacActionStyle(radius: 100))
         .fixedSize()
         .environment(\.isEnabled, true)
         .accessibilityLabel(String(format: L10n.text("settings.info.label", fallback: "About %@"), title))
@@ -884,15 +841,21 @@ struct SettingsRow<Trailing: View>: View {
     var subtitleIsWarning = false
     var info: String?
     var divider = true
-    /// Settings sync: this row changes the other devices too.
-    var synced = false
+    var stackWhenNarrow = false
     @ViewBuilder let trailing: Trailing
     @Environment(\.brand) private var c
 
     var body: some View {
-        HStack(spacing: 12) {
-            RowText(title: title, subtitle: subtitle, warning: subtitleIsWarning, info: info, synced: synced)
-            trailing
+        let label = RowText(title: title, subtitle: subtitle, warning: subtitleIsWarning, info: info)
+        Group {
+            if stackWhenNarrow {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { label; trailing.fixedSize() }
+                    VStack(alignment: .leading, spacing: 6) { label; trailing }
+                }
+            } else {
+                HStack(spacing: 12) { label; trailing }
+            }
         }
         .padding(.vertical, 8)
         .frame(minHeight: 44)
@@ -906,8 +869,8 @@ struct RowText: View {
     var subtitle: String?
     var warning = false
     var info: String?
-    /// A small sync mark after the title: the row is kept the same on paired devices.
-    var synced = false
+    /// Pass clicks on static text through to the switch row, keeping the info button independent.
+    var switchLabel = false
     @Environment(\.brand) private var c
 
     var body: some View {
@@ -916,7 +879,7 @@ struct RowText: View {
                 Text(title)
                     .font(BrandFont.body(13, .medium))
                     .foregroundStyle(c.on)
-                if synced { SyncedMark() }
+                    .allowsHitTesting(!switchLabel)
                 if let info, !info.isEmpty {
                     SettingsInfoButton(title: title, text: info)
                 }
@@ -924,8 +887,9 @@ struct RowText: View {
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
                     .font(BrandFont.body(12))
-                    .foregroundStyle(warning ? c.tpi : c.on2)
+                    .foregroundStyle(warning ? c.warn : c.on2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .allowsHitTesting(!switchLabel)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -939,7 +903,6 @@ struct SettingsToggle: View {
     var subtitleIsWarning = false
     var info: String?
     var divider = true
-    var synced = false
     let isOn: Bool
     let set: (Bool) -> Void
     @Environment(\.brand) private var c
@@ -947,7 +910,7 @@ struct SettingsToggle: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            RowText(title: title, subtitle: subtitle, warning: subtitleIsWarning, info: info, synced: synced)
+            RowText(title: title, subtitle: subtitle, warning: subtitleIsWarning, info: info, switchLabel: true)
                 .opacity(isEnabled ? 1 : 0.55)
             Toggle(isOn: Binding(get: { isOn }, set: set)) { EmptyView() }
                 .labelsHidden()
@@ -958,21 +921,9 @@ struct SettingsToggle: View {
         }
         .padding(.vertical, 8)
         .frame(minHeight: 44)
+        .macSwitchRow(isOn: isOn, set: set)
         .settingsSearchAnchor(title)
         .overlay(alignment: .top) { if divider { Rectangle().fill(c.olv).frame(height: 1) } }
-    }
-}
-
-/// Settings sync's mark on a row whose value paired devices share.
-struct SyncedMark: View {
-    @Environment(\.brand) private var c
-
-    var body: some View {
-        Image(systemName: "arrow.triangle.2.circlepath")
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(c.on2)
-            .help(L10n.text("settings.sync.included", fallback: "Included in settings sync"))
-            .accessibilityLabel(L10n.text("settings.sync.mark", fallback: "Synced with your devices"))
     }
 }
 
@@ -984,30 +935,30 @@ struct ChoiceButton: View {
     @Environment(\.snapshotRendering) private var snapshot
 
     var body: some View {
-        PopUpMenuButton(items: items, bordered: !snapshot) {
-            if snapshot {
-                HStack(spacing: 6) {
-                    Text(value)
-                        .font(BrandFont.body(13, .medium))
-                        .foregroundStyle(c.on)
-                        .fixedSize(horizontal: true, vertical: false)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(c.on2)
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 28)
-                .background(Capsule().fill(c.s3))
-                .contentShape(Capsule())
-            } else {
-                HStack(spacing: 6) {
-                    Text(value)
-                        .fixedSize(horizontal: true, vertical: false)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
+        if snapshot {
+            HStack(spacing: 6) {
+                Text(value).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.caption)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(c.s3, in: RoundedRectangle(cornerRadius: 6))
+        } else {
+            Menu(value) {
+                ForEach(Array(items().enumerated()), id: \.offset) { _, item in
+                    if item.isSeparator {
+                        Divider()
+                    } else {
+                        Button(action: item.action) {
+                            if item.checked { Label(item.title, systemImage: "checkmark") }
+                            else { Text(item.title) }
+                        }
+                        .disabled(!item.enabled)
+                    }
                 }
             }
+            .macClickPointer()
+            .fixedSize()
         }
     }
 }
@@ -1029,8 +980,6 @@ struct AutoClipboardToggle: View {
     let isOn: Bool
     var subtitle: String?
     var subtitleIsWarning = false
-    /// Only the global switch syncs; a device's own switch never does.
-    var synced = false
     let set: (Bool) -> Void
 
     var body: some View {
@@ -1038,7 +987,6 @@ struct AutoClipboardToggle: View {
                        subtitle: subtitle,
                        subtitleIsWarning: subtitleIsWarning,
                        info: L10n.text("settings.autoClipboard.detail", fallback: "Copy on one device, paste on the other."),
-                       synced: synced,
                        isOn: isOn, set: set)
     }
 }
@@ -1224,8 +1172,8 @@ extension ContinoidFeature {
         case .files: L10n.text("feature.files.detail", fallback: "Send and receive files")
         case .notifications: L10n.text("feature.notifications.detail", fallback: "Show the device’s notifications on this Mac")
         case .battery: L10n.text("feature.battery.detail", fallback: "Share battery level both ways")
-        case .findDevice: L10n.text("feature.find.detail", fallback: "Ring the device from here, and back")
-        case .ping: L10n.text("feature.ping.detail", fallback: "A short alert, both ways")
+        case .findDevice: L10n.text("feature.find.detail", fallback: "Allow paired devices to ring this Mac until stopped. You can still ring other devices when this is off.")
+        case .ping: L10n.text("feature.ping.detail", fallback: "Allow paired devices to play a short sound on this Mac. You can still ping other devices when this is off.")
         case .links: L10n.text("feature.links.detail", fallback: "Open links in either direction")
         case .media: L10n.text("feature.media.detail", fallback: "Control this Mac’s music from the device")
         case .calls: L10n.text("feature.calls.detail", fallback: "Start calls on the device from this Mac")
@@ -1256,7 +1204,7 @@ struct DeviceCard: View {
                 DeviceIdentityView(
                     name: device.name,
                     platform: platform,
-                    connected: connected,
+                    state: ring?.state ?? (connected ? .connected : .offline),
                     detailStatus: detailStatus,
                     shortStatus: shortStatus,
                     battery: connected ? model.batteries[device.id] : nil
@@ -1295,17 +1243,14 @@ struct DeviceCard: View {
     }
 }
 
-/// Device discovery, manual pairing and the Android installer.
+/// Device discovery, QR pairing and the Android installer.
 struct PairNewCard: View {
     let model: SettingsModel
     let actions: SettingsActions
-    var showsAddress = true
+    var showsAllowPairing = true
 
     var body: some View {
         let nearby = model.rings.filter { !$0.trusted }
-        let discoveryStatus = model.rediscoverStatus ?? (nearby.isEmpty
-            ? L10n.text("devices.pair.searching", fallback: "Searching on Wi-Fi and Tailscale…")
-            : L10n.text("devices.pair.networks", fallback: "On Wi-Fi and Tailscale"))
         FeatureCard(card: .pair, headerAnchor: SettingsCardID.pair.title,
                     info: L10n.text("devices.pair.detail", fallback: "Open Continoid on both devices, on the same Wi-Fi or Tailscale network. Confirm only if the codes match.")) {
             switch model.pairingFlow {
@@ -1314,11 +1259,11 @@ struct PairNewCard: View {
                     PairingRequestContent(request: request, onAllow: actions.allowPairing, onDismiss: actions.dismissPairingRequest)
                         .settingsSearchSkip()
                 }
-                if showsAddress {
+                if showsAllowPairing {
                     AllowPairingRow(armedSeconds: model.pairingArmedSeconds, onAllow: actions.allowPairing, onStop: actions.stopAllowingPairing)
                         .settingsSearchSkip()
                 }
-                discoveryContent(nearby: nearby, discoveryStatus: discoveryStatus)
+                discoveryContent(nearby: nearby)
             default:
                 VStack(alignment: .leading, spacing: 12) {
                     PairingFlowContent(state: model.pairingFlow, actions: actions.pairingFlow)
@@ -1328,11 +1273,10 @@ struct PairNewCard: View {
         }
     }
 
-    @ViewBuilder private func discoveryContent(nearby: [DeviceRing], discoveryStatus: String) -> some View {
+    @ViewBuilder private func discoveryContent(nearby: [DeviceRing]) -> some View {
         SettingsRow(
             title: L10n.text("devices.pair.discovery", fallback: "Find devices"),
-            subtitle: discoveryStatus,
-            info: L10n.text("devices.lookAgain.detail", fallback: "Announces this Mac again and retries every paired device now")
+            subtitle: model.rediscoverStatus
         ) {
             Button(L10n.text("devices.lookAgain.action", fallback: "Refresh")) { actions.lookForDevices() }
                 .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
@@ -1347,60 +1291,14 @@ struct PairNewCard: View {
             }
             .settingsSearchSkip()
         }
-        SettingsCard(title: L10n.text("devices.pair.manual", fallback: "Pair manually")) {
-            if showsAddress { PairAddressRow(actions: actions, divider: false) }
-            SettingsRow(title: L10n.text("localPair.title", fallback: "Pair with a QR code"),
-                        subtitle: L10n.text("localPair.android.detail", fallback: "For Android devices with Continoid installed."),
-                        divider: showsAddress) {
-                Button(L10n.text("localPair.short", fallback: "Show pairing QR"), action: actions.showLocalPairing)
-                    .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
-            }
+        SettingsRow(title: L10n.text("localPair.title", fallback: "Pair with a QR code"),
+                    subtitle: L10n.text("localPair.android.detail", fallback: "For Android devices with Continoid installed.")) {
+            Button(L10n.text("localPair.short", fallback: "Show pairing QR"), action: actions.showLocalPairing)
+                .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
         }
         SettingsCard(title: L10n.text("devices.pair.android", fallback: "Android app")) {
             AndroidDownloadRow()
         }
-    }
-}
-
-/// Pair a new device > a tailnet name or address: for a device on your tailnet that is not listed (the other device
-/// taps Allow pairing, or runs continoid pair --allow; both then show the same code).
-struct PairAddressRow: View {
-    let actions: SettingsActions
-    var divider = true
-    @State private var address = ""
-    @Environment(\.snapshotRendering) private var snapshot
-    @Environment(\.brand) private var c
-
-    var body: some View {
-        SettingsRow(title: L10n.text("devices.pair.address", fallback: "Tailscale name or IP address"),
-                    subtitle: L10n.text("devices.pair.address.detail", fallback: "Allow pairing on the other device first."), divider: divider) {
-            if snapshot {
-                // ImageRenderer cannot draw an AppKit text field: screenshots show its placeholder instead.
-                Text(L10n.text("devices.pair.address.placeholder", fallback: "work or 100.64.0.10"))
-                    .font(BrandFont.body(13))
-                    .foregroundStyle(c.on2)
-                    .padding(.horizontal, 8)
-                    .frame(width: 170, height: 24, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(c.s2))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(c.ol, lineWidth: 1))
-            } else {
-                TextField(L10n.text("devices.pair.address.placeholder", fallback: "work or 100.64.0.10"), text: $address)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 170)
-                    .accessibilityLabel(L10n.text("devices.pair.address", fallback: "Tailscale name or IP address"))
-                    .onSubmit { submit() }
-            }
-            Button(L10n.text("action.pair", fallback: "Pair")) { submit() }
-                .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
-                .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
-        }
-    }
-
-    private func submit() {
-        let typed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !typed.isEmpty else { return }
-        actions.pairAddress(typed)
-        address = ""
     }
 }
 
@@ -1479,12 +1377,13 @@ struct NotificationPermissionRow: View {
 
     var body: some View {
         SettingsRow(title: L10n.text("settings.macNotifications", fallback: "Mac notifications"),
-                    subtitle: model.notificationsAuthorized
-                        ? L10n.text("settings.macNotifications.on", fallback: "Allowed, so Android alerts appear here")
-                        : L10n.text("settings.macNotifications.off", fallback: "Not allowed yet; Android alerts can\u{2019}t appear"),
+                    subtitle: model.notificationsAuthorized ? nil : L10n.text("settings.macNotifications.off", fallback: "Not allowed yet; Android alerts can\u{2019}t appear"),
                     subtitleIsWarning: !model.notificationsAuthorized,
                     divider: divider) {
-            if !model.notificationsAuthorized {
+            if model.notificationsAuthorized {
+                PermissionChipView(chip: .allowed)
+                RevokeAccessButton(permission: .notifications, openURL: actions.openURL)
+            } else {
                 Button(model.notificationPermissionDetermined
                        ? L10n.text("panel.notifications.settings", fallback: "Open Settings")
                        : L10n.text("panel.notifications.enable", fallback: "Allow"),
@@ -1562,7 +1461,7 @@ struct TextMessagesCard: View {
     var body: some View {
         FeatureCard(card: .messages,
                     toggle: CardToggle(title: L10n.text("sms.toggle", fallback: "Your device’s texts on this Mac"), isOn: model.smsEnabled,
-                                       synced: model.syncs(.featureSms), set: actions.setSmsEnabled),
+                                       set: actions.setSmsEnabled),
                     info: cardInfo) {
             SyncStatusLine(key: .featureSms, model: model, actions: actions)
             if model.smsEnabled {
@@ -1717,17 +1616,17 @@ struct AboutPane: View {
     @State private var tapNote: String?
 
     var body: some View {
-        FeatureCard(card: .about) {
+        FeatureCard(card: .about, showsHeader: false, disclosureTitle: L10n.text("licences.title", fallback: "Licences")) {
             HStack(spacing: 14) {
                 AuroraMark(size: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(Edition.displayName).font(BrandFont.heading(17)).foregroundStyle(c.on)
-                    Text(String(format: L10n.text("updates.version", fallback: "Version %@"), model.versionDescription))
-                        .font(BrandFont.body(12)).foregroundStyle(c.on2)
-                        .contentShape(Rectangle())
-                        // Five clicks turn on the Developer and experimental settings; once on, a click opens them.
-                        .onTapGesture { versionTapped() }
-                        .accessibilityAddTraits(.isButton)
+                    // Five clicks enable developer settings. Subsequent clicks open them.
+                    Button(action: versionTapped) {
+                        Text(String(format: L10n.text("updates.version", fallback: "Version %@"), model.versionDescription))
+                            .font(BrandFont.body(12)).foregroundStyle(c.on2)
+                    }
+                    .buttonStyle(MacActionStyle())
                     if let tapNote {
                         Text(tapNote).font(BrandFont.body(11)).foregroundStyle(c.pri)
                     }
@@ -1736,9 +1635,7 @@ struct AboutPane: View {
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .settingsSearchAnchor(SettingsSearchRegistry.version)
-            .overlay(alignment: .top) { Rectangle().fill(c.olv).frame(height: 1) }
-            SettingsRow(title: L10n.text("about.guides", fallback: "Help"),
-                        info: L10n.text("about.guides.detail", fallback: "The user guide and troubleshooting steps open in your browser.")) {
+            SettingsRow(title: L10n.text("about.guides", fallback: "Help")) {
                 HStack(spacing: 8) {
                     Button(L10n.text("about.guides.open", fallback: "User guide")) { actions.openURL(Edition.userGuideURL) }
                         .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
@@ -1747,10 +1644,6 @@ struct AboutPane: View {
                 }
             }
         } more: {
-            SettingsRow(title: L10n.text("about.fonts", fallback: "Fonts"),
-                        info: L10n.text("about.fonts.detail", fallback: "Space Grotesk and Inter, under the SIL Open Font License 1.1.")) { EmptyView() }
-            SettingsRow(title: L10n.text("about.network", fallback: "Your data"),
-                        info: L10n.text("about.network.detail", fallback: "Continoid talks directly over your local network. Clipboard, files and notification content are encrypted in transit.")) { EmptyView() }
             LicencesCard()
         }
     }
@@ -1885,7 +1778,6 @@ struct LiveSettingsView: View {
     @ObservedObject var autoUpdate = AutoUpdateCoordinator.shared
     @ObservedObject var handoff = HandoffTakeover.shared
     @ObservedObject var macScreen: MacScreenShare
-    @ObservedObject var connect: ConnectAnywhere
     @ObservedObject var agentsMirror: AgentsMirror
     @ObservedObject var localAgentCodes: LocalAgentCodes
     @ObservedObject var browserSupport: BrowserSupport
@@ -1916,7 +1808,6 @@ struct LiveSettingsView: View {
         camera = pairing.camera
         macScreen = pairing.macScreen
         settingsSync = pairing.settingsSync
-        connect = pairing.connect
         agentsMirror = pairing.agentsMirror
         localAgentCodes = pairing.localAgentCodes
         browserSupport = pairing.browserSupport
@@ -1950,7 +1841,6 @@ struct LiveSettingsView: View {
                 SettingsWindowView(model: model, actions: actions, group: $group, request: cardRequest)
             }
         }
-        .ignoresSafeArea()
         .onAppear {
             codeModel.refreshSystemAvailability()
             if inSetup { handoff.refresh() } else { handoff.watch(group == .sharing) }
@@ -1963,6 +1853,7 @@ struct LiveSettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             codeModel.refreshSystemAvailability()
+            settings.refreshLoginItemStatus()
         }
         .onReceive(accessibilityTicker) { _ in
             if group == .control { remoteInput.refreshAccessibility() }
@@ -2018,6 +1909,7 @@ struct LiveSettingsView: View {
         model.autoResumeFiles = settings.autoResumeFiles
         model.clipboardEagerLimit = ClipboardEagerLimit(bytes: settings.clipboardEagerLimit)
         model.launchAtLogin = settings.launchAtLogin
+        model.loginItemNeedsApproval = settings.loginItemNeedsApproval
         model.loginItemMessage = settings.loginItemMessage
         model.receiveFolderPath = settings.receiveFolderPath
         model.notificationsAuthorized = pairing.notificationsAuthorized
@@ -2119,10 +2011,8 @@ struct LiveSettingsView: View {
         model.phoneSettingsSync = Dictionary(pairing.connectedPhones.filter(\.state.featureStateReceived).map { ($0.id, $0.state.remoteSettingsSync) },
                                              uniquingKeysWith: { $1 })
         model.tailscaleSetup = pairing.tailscaleSetup
-        model.connectAway = settings.connectAway
         model.agents = AgentsDisplay(phones: agentsMirror.phones, pending: agentsMirror.pending, codeReads: agentsMirror.codeReads,
                                      live: pairing.agentsMirrorPhones)
-        model.connect = pairing.connectDisplay
         model.batteryAlerts = Dictionary(uniqueKeysWithValues: pairing.trustedDevices.map { ($0.id, batteryAlerts.thresholds(for: $0.id)) })
         return model
     }
@@ -2145,16 +2035,14 @@ struct LiveSettingsView: View {
         }
         actions.disconnect = { pairing.dismiss() }
         actions.setLaunchAtLogin = { settings.setLaunchAtLogin($0) }
+        actions.openLoginItems = { settings.openLoginItemSettings() }
         actions.chooseReceiveFolder = { settings.chooseReceiveFolder() }
         actions.setGlobal = { feature, enabled in
             settings.setGlobal(feature, enabled: enabled)
-            if feature == .findDevice && !enabled { pairing.stopFinding() }
             if feature == .remoteInput { remoteControlChanged(enabled: enabled) }
         }
         actions.setForDevice = { deviceID, feature, enabled in
             settings.setForDevice(deviceID, feature: feature, enabled: enabled)
-            if feature == .findDevice && !enabled,
-               pairing.connectedPhones.contains(where: { $0.id == deviceID }) { pairing.stopFinding() }
             if feature == .remoteInput { remoteControlChanged(enabled: enabled) }
         }
         actions.stopRemoteControl = { remoteInput.stopLocally() }
@@ -2198,15 +2086,7 @@ struct LiveSettingsView: View {
         actions.applyToAll = { settingsSync.applyToAll($0) }
         // Codes waits for its own consent step on its card; the others for a system permission.
         actions.allowPermission = { key in show(key == .codesEnabled ? .codes : .permissions) }
-        actions.setConnectAway = { settings.setConnectAway($0) }
         actions.setAgentGrant = { phone, agent, key, on, window in pairing.setAgentGrant(phone: phone, agent: agent, key: key, on: on, window: window) }
-        actions.resetConnectIdentity = { pairing.resetConnectIdentity() }
-        actions.setConnectControlURL = { url in
-            let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { UserDefaults.standard.removeObject(forKey: "ContinoidConnectControlURL") } else { UserDefaults.standard.set(trimmed, forKey: "ContinoidConnectControlURL") }
-            if settings.connectAway { connect.stop(); connect.start() }
-        }
-        actions.setConnectRelayOnly = { connect.setRelayOnly($0) }
         actions.setFocusSync = { change in
             focusSync.update(change)
             if focusSync.settings.follow { loadShortcuts() }
@@ -2233,7 +2113,11 @@ struct LiveSettingsView: View {
             pairing.pair(host: host, port: port, peerName: ring.name, deviceIDHint: ring.peer?.deviceIDHint,
                          addresses: ring.peer?.addresses ?? [])
         }
-        actions.pairAddress = { pairing.pairTailnet($0) }
+        actions.pairAddress = { address in
+            pairing.pairTailnet(address)
+            // The verification code and any connection errors appear in the pairing card.
+            if !inSetup { show(.pair) }
+        }
         actions.pairingFlow = .live(pairing)
         actions.allowPairing = { pairing.armPairing() }
         actions.stopAllowingPairing = { pairing.disarmPairing() }

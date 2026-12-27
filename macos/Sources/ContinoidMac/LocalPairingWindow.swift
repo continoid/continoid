@@ -339,7 +339,7 @@ private struct LocalPairingView: View {
                     .font(.caption)
                     .fixedSize(horizontal: false, vertical: true)
                 Button(L10n.text("localPair.allow", fallback: "Allow pairing for two more minutes"), action: pairing.armPairing)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).macClickPointer()
                     .controlSize(.regular)
             } else if page.failed {
                 Text(L10n.text("localPair.closed.retry", fallback: "The local pairing link is unavailable or has expired. Generate a new code to try again."))
@@ -351,11 +351,13 @@ private struct LocalPairingView: View {
                     page.regenerate()
                     pairing.armPairing()
                 }
+                .macClickPointer()
             }
             if let request = pairing.pairingRequest {
                 PairingRequestContent(request: request, onAllow: pairing.armPairing, onDismiss: pairing.dismissPairingRequest)
             }
             Link(AndroidDownload.title, destination: SettingsLinks.releases)
+                .macClickPointer()
         }
         .multilineTextAlignment(.center)
     }

@@ -3,11 +3,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Files 2.0: the Phone files window. A sidebar of sections like Telegram's attach sheet (Photos and Videos,
-// Files, Folders with the phone's granted places, Recent from phone), a toolbar, the content, and a status
-// strip for downloads and uploads. Pure SwiftUI on Stream tokens so it renders in screenshots; the AppKit
-// interaction layer (clicks, hover, file promises, menus) sits over each cell only in the live window.
-
+// The live media grid keeps its AppKit interaction layer for file promises, clicks and menus.
 struct PhoneFilesWindowView: View {
     @ObservedObject var model: PhoneFilesModel
     let promises: PhoneFilePromises
@@ -19,10 +15,9 @@ struct PhoneFilesWindowView: View {
     static let size = CGSize(width: 1000, height: 660)
 
     var body: some View {
-        HStack(spacing: 0) {
+        MacSplitView(width: 220, minimum: 182, maximum: 300) {
             PhoneFilesSidebar(model: model)
-                .frame(width: 220)
-            Rectangle().fill(c.ol).frame(width: 1)
+        } detail: {
             VStack(spacing: 0) {
                 PhoneFilesToolbar(model: model, quickLook: quickLook, showInFinder: showInFinder)
                 Rectangle().fill(c.olv).frame(height: 1)
@@ -30,8 +25,9 @@ struct PhoneFilesWindowView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 PhoneFilesStatusStrip(model: model)
             }
+            .frame(minWidth: 530)
         }
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
         .overlay {
             if model.preview != nil {
                 PhonePreviewOverlay(model: model, quickLook: quickLook, showInFinder: showInFinder)
@@ -48,6 +44,30 @@ private struct PhoneFilesSidebar: View {
     @ObservedObject var model: PhoneFilesModel
     @Environment(\.brand) private var c
 
+    @Environment(\.snapshotRendering) private var snapshot
+
+    private enum Destination: Hashable {
+        case section(PhoneFilesSection)
+        case place(String)
+    }
+
+    private var selection: Binding<Destination?> {
+        Binding(get: {
+            if model.section == .folders, let id = model.placeID { return .place(id) }
+            return .section(model.section)
+        }, set: { destination in
+            guard model.phone?.browsable == true else { return }
+            switch destination {
+            case .section(.folders): model.open(place: nil)
+            case let .section(section): model.section = section
+            case let .place(id):
+                guard model.info?.places.contains(where: { $0.id == id && $0.available }) == true else { return }
+                model.open(place: id)
+            case nil: break
+            }
+        })
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Group {
@@ -57,33 +77,44 @@ private struct PhoneFilesSidebar: View {
                     phoneLabel
                 }
             }
-            .padding(.top, 52)
-            .padding(.bottom, 8)
-            ForEach(PhoneFilesSection.allCases) { section in
-                SidebarRow(symbol: PhoneFilesText.sectionSymbol(section), title: PhoneFilesText.sectionTitle(section),
-                           selected: model.section == section && (section != .folders || model.placeID == nil)) {
-                    if section == .folders { model.open(place: nil) } else { model.section = section }
-                }
-                .disabled(model.phone?.browsable != true)
-                if section == .folders, let places = model.info?.places, !places.isEmpty {
-                    ForEach(places) { place in
-                        SidebarRow(symbol: place.available ? "folder" : "folder.badge.questionmark", title: place.label,
-                                   selected: model.section == .folders && model.placeID == place.id, indent: true, dimmed: !place.available) {
-                            model.open(place: place.id)
-                        }
-                    }
+            .padding(.horizontal, 6)
+            .padding(.top, 6)
+            if snapshot {
+                destinations.padding(.horizontal, 12)
+                Spacer()
+            } else {
+                List(selection: selection) { destinations }
+                    .listStyle(.sidebar)
+                    .scrollContentBackground(.hidden)
+                    .disabled(model.phone?.browsable != true)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    @ViewBuilder private var destinations: some View {
+        ForEach(PhoneFilesSection.allCases) { section in
+            Label(PhoneFilesText.sectionTitle(section), systemImage: PhoneFilesText.sectionSymbol(section))
+                .lineLimit(1)
+                .macSelectableRow()
+                .tag(Destination.section(section))
+            if section == .folders, let places = model.info?.places {
+                ForEach(places) { place in
+                    Label(place.label, systemImage: place.available ? "folder" : "folder.badge.questionmark")
+                        .lineLimit(1)
+                        .padding(.leading, 16)
+                        .opacity(place.available ? 1 : 0.6)
+                        .macSelectableRow()
+                        .disabled(!place.available)
+                        .tag(Destination.place(place.id))
                 }
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background { MacVibrancyView(material: .sidebar, blendingMode: .behindWindow).ignoresSafeArea() }
     }
 
     private var phoneLabel: some View {
         HStack(spacing: 10) {
-            DeviceRingView(state: model.phone == nil ? .offline : .connected, platform: "android", size: 32)
+            MacDeviceIcon(size: 32)
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.phone?.name ?? L10n.text("phonefiles.noPhone", fallback: "No Android device connected"))
                     .font(BrandFont.body(13, .semibold))
@@ -123,53 +154,10 @@ private struct PhoneFilesSidebar: View {
     }
 }
 
-private struct SidebarRow: View {
-    let symbol: String
-    let title: String
-    let selected: Bool
-    var indent = false
-    var dimmed = false
-    let action: () -> Void
-    @Environment(\.brand) private var c
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.snapshotRendering) private var snapshot
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.system(size: indent ? 12 : 14, weight: .medium))
-                    .foregroundStyle(selected ? c.tbi : c.on2)
-                    .frame(width: 20)
-                Text(title)
-                    .font(BrandFont.body(indent ? 12 : 13, selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? c.on : (dimmed ? c.on2 : c.on))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, indent ? 28 : 10)
-            .padding(.trailing, 10)
-            .frame(height: indent ? 28 : 34)
-            .background {
-                if selected {
-                    if snapshot {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(c.tb)
-                    } else {
-                        Color.clear
-                            .macGlassSurface(cornerRadius: 10, material: .thinMaterial, interactive: true, tint: c.pri.opacity(0.22))
-                    }
-                }
-            }
-            .contentShape(Rectangle())
-            .opacity(enabled ? 1 : 0.45)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 // MARK: - Toolbar
 
 private struct PhoneFilesToolbar: View {
+    @State private var searching = false
     @ObservedObject var model: PhoneFilesModel
     let quickLook: ([PhoneFileEntry]) -> Void
     let showInFinder: (URL) -> Void
@@ -177,59 +165,84 @@ private struct PhoneFilesToolbar: View {
     @Environment(\.snapshotRendering) private var snapshot
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                title.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 4)
+                controls.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        title.fixedSize()
+                    }
+                    .onChange(of: model.path) { _ in proxy.scrollTo(model.path.count - 1, anchor: .trailing) }
+                }
+                controls
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    private var controls: some View {
         HStack(spacing: 8) {
-            title
-            Spacer(minLength: 8)
             if model.canSearchFiles {
-                TextField(L10n.text("phonefiles.search.name", fallback: "Find by name"), text: $model.fileQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(minWidth: 96, idealWidth: 142, maxWidth: 180)
+                MacSearchField(prompt: L10n.text("phonefiles.search.name", fallback: "Find by name"),
+                               text: $model.fileQuery, focused: $searching)
+                    .background {
+                        Button("") { searching = true }
+                            .keyboardShortcut("f", modifiers: .command)
+                            .opacity(0)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(minWidth: 120, idealWidth: 158, maxWidth: 200)
                     .help(model.section == .folders
                           ? L10n.text("phonefiles.search.folder", fallback: "Search this folder")
                           : L10n.text("phonefiles.search.shared", fallback: "Search the shared documents index"))
-                if !model.fileQuery.isEmpty {
-                    Button { model.fileQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(L10n.text("settings.search.clear", fallback: "Clear search"))
-                }
             }
             if model.section == .folders, model.placeID != nil {
-                PopUpMenuButton(items: sortItems) {
-                    HStack(spacing: 5) {
-                        Image(systemName: model.descending ? "arrow.down" : "arrow.up")
-                            .font(.system(size: 10, weight: .bold))
-                        Text(PhoneFilesText.sortTitle(model.sort))
-                            .font(BrandFont.body(12, .medium))
+                Menu {
+                    ForEach(PhoneFileSort.allCases, id: \.self) { sort in
+                        Button { model.setSort(sort) } label: {
+                            if model.sort == sort {
+                                Label(PhoneFilesText.sortTitle(sort), systemImage: model.descending ? "arrow.down" : "arrow.up")
+                            } else {
+                                Text(PhoneFilesText.sortTitle(sort))
+                            }
+                        }
                     }
-                    .foregroundStyle(c.on)
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
-                    .background(Capsule().fill(c.s3))
+                } label: {
+                    Label(L10n.text("phonefiles.sort.help", fallback: "Sort"), systemImage: "arrow.up.arrow.down")
                 }
-                .help(L10n.text("phonefiles.sort.help", fallback: "Sort"))
+                .labelStyle(.iconOnly)
+                .fixedSize()
+                .macClickPointer()
+                .help(PhoneFilesText.sortTitle(model.sort))
             }
             Button {
                 model.togglePreview()
             } label: { Image(systemName: "eye") }
-                .buttonStyle(PillButtonStyle(kind: .neutral, height: 28))
+                .macClickPointer()
                 .disabled(!model.selectedEntries.contains(where: { !$0.isDirectory }))
                 .help(L10n.text("phonefiles.preview.help", fallback: "Preview (Space)"))
                 .accessibilityLabel(L10n.text("phonefiles.preview", fallback: "Preview"))
             if let url = model.selectedEntries.count == 1 ? model.savedURL(model.selectedEntries[0]) : nil {
-                Button(L10n.text("phonefiles.showInFinder", fallback: "Show in Finder")) { showInFinder(url) }
-                    .buttonStyle(PillButtonStyle(kind: .neutral, height: 28))
+                Button { showInFinder(url) } label: { Image(systemName: "folder.badge.magnifyingglass") }
+                    .macClickPointer()
+                    .accessibilityLabel(L10n.text("phonefiles.showInFinder", fallback: "Show in Finder"))
+                    .help(L10n.text("phonefiles.showInFinder", fallback: "Show in Finder"))
             }
             PhoneDownloadButton(model: model) { model.downloadSelection($0) }
+                .labelStyle(.titleOnly)
                 .disabled(model.selection.isEmpty)
             Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }
-                .buttonStyle(PillButtonStyle(kind: .neutral, height: 28))
+                .macClickPointer()
+                .keyboardShortcut("r", modifiers: .command)
                 .disabled(model.phone?.browsable != true)
                 .help(L10n.text("phonefiles.refresh", fallback: "Refresh"))
                 .accessibilityLabel(L10n.text("phonefiles.refresh", fallback: "Refresh"))
         }
-        .padding(.horizontal, 16)
-        .frame(height: 56)
-        .background { if !snapshot { ContinoidWindowDragArea() } }
     }
 
     @ViewBuilder private var title: some View {
@@ -240,31 +253,23 @@ private struct PhoneFilesToolbar: View {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(c.on2)
-                    crumb(name, depth: index, last: index == model.path.count - 1)
+                    crumb(name, depth: index, last: index == model.path.count - 1).id(index)
                 }
             }
             .lineLimit(1)
         } else {
             Text(PhoneFilesText.sectionTitle(model.section))
-                .font(BrandFont.heading(18))
+                .font(.headline)
                 .foregroundStyle(c.on)
         }
     }
 
-    private func crumb(_ title: String, depth: Int, last: Bool) -> some View {
-        Button { model.goTo(depth: depth) } label: {
-            Text(title)
-                .font(last ? BrandFont.heading(18) : BrandFont.body(14, .medium))
-                .foregroundStyle(last ? c.on : c.on2)
-                .truncationMode(.middle)
-        }
-        .buttonStyle(.plain)
-        .disabled(last)
-    }
-
-    private func sortItems() -> [PopUpMenuItem] {
-        PhoneFileSort.allCases.map { sort in
-            PopUpMenuItem(title: PhoneFilesText.sortTitle(sort), checked: sort == model.sort) { model.setSort(sort) }
+    @ViewBuilder private func crumb(_ title: String, depth: Int, last: Bool) -> some View {
+        if last {
+            Text(title).font(.headline)
+        } else {
+            Button(title) { model.goTo(depth: depth) }
+                .buttonStyle(MacLinkStyle())
         }
     }
 }
@@ -455,7 +460,7 @@ private struct PlacesGrid: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 260), spacing: 12)], spacing: 12) {
                     ForEach(places) { place in
                         Button { model.open(place: place.id) } label: { PlaceCard(place: place) }
-                            .buttonStyle(.plain)
+                            .buttonStyle(MacActionStyle())
                             .disabled(!place.available)
                     }
                 }
@@ -709,6 +714,7 @@ struct PhoneThumbnailView: View {
 // MARK: - File list
 
 struct PhoneFileList: View {
+    @Environment(\.snapshotRendering) private var snapshot
     @ObservedObject var model: PhoneFilesModel
     let promises: PhoneFilePromises
     let quickLook: ([PhoneFileEntry]) -> Void
@@ -730,6 +736,7 @@ struct PhoneFileList: View {
                         }
                         if model.isSearchingFiles, model.currentListing.error != nil {
                             Button(L10n.text("phonefiles.search.retry", fallback: "Retry loading more results"), action: model.loadMore)
+                                .macClickPointer()
                                 .padding(10)
                         } else if model.hasMoreSearchPages || (model.currentListing.loading && model.currentListing.loaded) {
                             ProgressView().controlSize(.small).padding(10)
@@ -743,7 +750,7 @@ struct PhoneFileList: View {
                 }
             }
         }
-        .background(PhoneFileListKeyboardScope())
+        .background { if !snapshot { PhoneFileListKeyboardScope() } }
         .modifier(UploadDrop(model: model))
     }
 }
@@ -776,8 +783,9 @@ private struct ListHeader: View {
             }
             .font(BrandFont.body(11, .semibold))
             .foregroundStyle(sortable && model.sort == sort ? c.on : c.on2)
+            .frame(maxWidth: .infinity, minHeight: 24, alignment: sort == .size ? .trailing : .leading)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MacActionStyle())
         .disabled(!sortable)
     }
 }
@@ -1158,7 +1166,7 @@ struct PhonePreviewOverlay: View {
                             .frame(width: 64, height: 64)
                             .background(Circle().fill(c.pri))
                     }
-                    .buttonStyle(PressScaleStyle())
+                    .buttonStyle(MacActionStyle(radius: 100))
                     .help(L10n.text("phonefiles.play", fallback: "Play"))
                     .accessibilityLabel(L10n.text("phonefiles.play", fallback: "Play"))
                 }
@@ -1190,7 +1198,7 @@ struct PhonePreviewOverlay: View {
                 .frame(width: 36, height: 36)
                 .background(Circle().fill(c.s2.opacity(0.9)))
         }
-        .buttonStyle(PressScaleStyle())
+        .buttonStyle(MacActionStyle(radius: 100))
         .help(help)
         .accessibilityLabel(help)
     }

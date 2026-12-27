@@ -99,7 +99,7 @@ The apps use the same six settings categories.
 - **Device:** notifications, codes, focus, messages, calls, battery, Find Device and Ping.
 - **Control:** remote control, screen sharing and control permissions.
 - **Privacy:** activity, permissions, logging and reset.
-- **App:** updates, general preferences, settings sync and about.
+- **App:** updates, general preferences (including Launch at login), settings sync and about.
 
 With one paired device, ordinary feature switches apply to that device. Pairing more devices
 reveals individual choices. Features that require individual permission, such as remote control

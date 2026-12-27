@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /*
  * Control > Mac actions: the switch for this Mac, which actions phones may use, which phones are allowed
- * (the Devices row), then in More options the other actions, the apps and Shortcuts they may open, and the
+ * (the Devices row), then in More options the apps and Shortcuts they may open, and the
  * private action log. Drawn from `SettingsModel`, so the screenshots render it from sample state.
  */
 
@@ -12,39 +12,33 @@ struct MacActionsCards: View {
     let model: SettingsModel
     let actions: SettingsActions
     @State private var confirmClear = false
-    @Environment(\.brand) private var c
-
-    /// The actions people turn on most: Lock and Volume first; Sleep and Screen saver are in More options.
-    static let commonSwitches: [MacActionSwitch] = [.lock, .volume]
+    @State private var choosingShortcut = false
 
     var body: some View {
-        let on = model.globalFeatures[.macActions] == true
-        FeatureCard(card: .macActions, toggle: featureToggle(.macActions, model, actions),
-                    info: L10n.text("actions.footnote", fallback: "A device can only pick from this list, and only if you allow that device in Devices. It never sends commands, and Continoid never runs anything else.")) {
+        let toggle = featureToggle(.macActions, model, actions)
+        let on = toggle.isOn
+        FeatureCard(card: .macActions, toggle: toggle,
+                    info: L10n.text("actions.footnote", fallback: "Allowed devices can run only the actions you enable below.")) {
             SyncStatusLine(key: .featureMacActions, model: model, actions: actions)
-            ForEach(Self.commonSwitches) { item in switchRow(item, on: on) }
+            ForEach([MacActionSwitch.lock, .volume, .sleep, .screensaver]) { item in switchRow(item, on: on) }
             if on && model.macActions.isOn(.lock) && !model.accessibilityTrusted {
                 SettingsRow(title: L10n.text("remote.accessibility", fallback: "Accessibility access"),
                             subtitle: L10n.text("actions.lock.accessibilityShort", fallback: "Needed for Lock screen"),
-                            subtitleIsWarning: true,
-                            info: L10n.text("actions.lock.accessibility", fallback: "Lock screen presses the macOS Lock Screen shortcut, which needs Accessibility. Turn on Continoid in Privacy & Security > Accessibility.")) {
+                            subtitleIsWarning: true) {
                     Button(L10n.text("remote.accessibility.open", fallback: "Open System Settings"), action: actions.openAccessibilitySettings)
                         .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
                 }
                 // Remote control's card has a row of the same name in this group: search tells them apart by card.
                 .settingsSearchScope(SettingsCardID.macActions.rawValue)
             }
-            // The grant is required even when only one phone is paired.
-            if !model.trustedDevices.isEmpty {
+            if model.showsDeviceChoices {
                 DeviceChoicesRow(feature: SettingsCardID.macActions.title, chips: DeviceChoices.macActions(model, actions),
                                anchor: L10n.text("actions.devices", fallback: "Devices allowed to use Mac actions"),
                                subtitle: !on && model.trustedDevices.contains(where: { model.deviceFeatures[$0.id]?[.macActions] == true })
                                    ? L10n.text("actions.grant.globalOffShort", fallback: "Mac actions is off on this Mac") : nil)
             }
         } more: {
-            ForEach(MacActionSwitch.allCases.filter { !Self.commonSwitches.contains($0) }) { item in switchRow(item, on: on) }
-            SettingsCard(title: L10n.text("actions.apps", fallback: "Apps a device can open"),
-                         info: String(format: L10n.text("actions.apps.detail", fallback: "Up to %d apps. The device sees their names; it can only open them."), MacActionsConfig.maximumApps)) {
+            SettingsCard(title: L10n.text("actions.apps", fallback: "Apps a device can open")) {
                 ForEach(Array(model.macActions.apps.enumerated()), id: \.element.id) { index, app in
                     SettingsRow(title: app.name, subtitle: app.bundleID, divider: index > 0) {
                         Button(L10n.text("action.remove", fallback: "Remove")) { actions.removeMacActionApp(app.bundleID) }
@@ -60,31 +54,23 @@ struct MacActionsCards: View {
                 .settingsSearchSkip()
             }
             .settingsSearchAnchor(L10n.text("actions.apps", fallback: "Apps a device can open"))
-            SettingsCard(title: L10n.text("actions.shortcuts", fallback: "Shortcuts a device can run"),
-                         info: L10n.text("actions.shortcuts.detail", fallback: "From the Shortcuts app on this Mac. They run with no input from the device, one at a time, for up to a minute.")) {
+            SettingsCard(title: L10n.text("actions.shortcuts", fallback: "Shortcuts a device can run")) {
                 ForEach(Array(model.macActions.shortcuts.enumerated()), id: \.element.id) { index, shortcut in
                     SettingsRow(title: shortcut.name, divider: index > 0) {
                         Button(L10n.text("action.remove", fallback: "Remove")) { actions.removeMacActionShortcut(shortcut.id) }
                             .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
                     }
                 }
-                SettingsRow(title: shortcutsRowTitle, subtitle: model.availableShortcuts == nil ? nil : shortcutsRowSubtitle,
+                SettingsRow(title: shortcutsRowTitle, subtitle: shortcutsRowSubtitle,
                             divider: !model.macActions.shortcuts.isEmpty) {
-                    PopUpMenuButton(items: shortcutMenu, bordered: true) {
-                        HStack(spacing: 6) {
-                            Text(L10n.text("actions.shortcuts.add", fallback: "Add Shortcut"))
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .disabled(!on || model.macActions.shortcuts.count >= MacActionsConfig.maximumShortcuts)
+                    Button(L10n.text("actions.shortcuts.add", fallback: "Add Shortcut…")) { choosingShortcut = true }
+                        .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
+                        .disabled(!on || shortcutChoices.isEmpty || model.macActions.shortcuts.count >= MacActionsConfig.maximumShortcuts)
                 }
                 .settingsSearchSkip()
             }
             .settingsSearchAnchor(L10n.text("actions.shortcuts", fallback: "Shortcuts a device can run"))
-            SettingsCard(title: L10n.text("actions.log", fallback: "Action log"),
-                         info: L10n.text("actions.log.detail", fallback: "Kept only on this Mac, for 30 days: which device asked for what, when, and whether it ran.")) {
+            SettingsCard(title: L10n.text("actions.log", fallback: "Action log")) {
                 if model.macActionsAudit.isEmpty {
                     SettingsRow(title: L10n.text("actions.log.empty", fallback: "No actions yet"), divider: false) { EmptyView() }
                 } else {
@@ -102,6 +88,9 @@ struct MacActionsCards: View {
             .settingsSearchSkip()
             .settingsSearchAnchor(L10n.text("actions.log", fallback: "Action log"))
         }
+        .sheet(isPresented: $choosingShortcut) {
+            ShortcutSelectionSheet(names: shortcutChoices, add: actions.addMacActionShortcut)
+        }
         .confirmationDialog(L10n.text("actions.log.clear.title", fallback: "Clear the action log?"), isPresented: $confirmClear) {
             Button(L10n.text("action.clear", fallback: "Clear"), role: .destructive, action: actions.clearMacActionsAudit)
         } message: {
@@ -110,7 +99,7 @@ struct MacActionsCards: View {
     }
 
     private func switchRow(_ item: MacActionSwitch, on: Bool) -> some View {
-        SettingsToggle(title: macActionSwitchTitle(item), info: switchNote(item),
+        SettingsToggle(title: macActionSwitchTitle(item),
                        isOn: model.macActions.isOn(item), set: { actions.setMacActionSwitch(item, $0) })
             .disabled(!on)
     }
@@ -119,33 +108,66 @@ struct MacActionsCards: View {
         model.macActions.shortcuts.isEmpty ? L10n.text("actions.shortcuts.empty", fallback: "No Shortcuts yet") : ""
     }
 
+    private var shortcutChoices: [String] {
+        var seen = Set(model.macActions.shortcuts.map(\.name))
+        return (model.availableShortcuts ?? []).filter { seen.insert($0).inserted }
+    }
+
     private var shortcutsRowSubtitle: String? {
-        guard let names = model.availableShortcuts else { return nil }
-        return names.isEmpty ? L10n.text("actions.shortcuts.none", fallback: "No Shortcuts found on this Mac") : nil
-    }
-
-    private func shortcutMenu() -> [PopUpMenuItem] {
         guard let names = model.availableShortcuts else {
-            return [PopUpMenuItem(title: L10n.text("actions.shortcuts.loading", fallback: "Loading Shortcuts\u{2026}"), enabled: false) {}]
+            return L10n.text("actions.shortcuts.loading", fallback: "Loading Shortcuts…")
         }
-        let added = Set(model.macActions.shortcuts.map(\.name))
-        let choices = names.filter { !added.contains($0) }
-        guard !choices.isEmpty else {
-            return [PopUpMenuItem(title: L10n.text("actions.shortcuts.allAdded", fallback: "No other Shortcuts"), enabled: false) {}]
-        }
-        return choices.prefix(200).map { name in PopUpMenuItem(title: name) { actions.addMacActionShortcut(name) } }
+        if names.isEmpty { return L10n.text("actions.shortcuts.none", fallback: "No Shortcuts found on this Mac") }
+        return shortcutChoices.isEmpty ? L10n.text("actions.shortcuts.allAdded", fallback: "No other Shortcuts") : nil
     }
+}
 
-    private func switchNote(_ item: MacActionSwitch) -> String? {
-        switch item {
-        case .lock: L10n.text("actions.lock.detail", fallback: "Locks this Mac like Control-Command-Q")
-        case .sleep: L10n.text("actions.sleep.detail", fallback: "Puts this Mac to sleep; the device reconnects when it wakes")
-        case .screensaver: nil
-        case .volume: L10n.text("actions.volume.detail", fallback: "Up, down, mute and a level, for the current output")
+struct ShortcutSelectionSheet: View {
+    let names: [String]
+    let add: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection: String?
+    @State private var query = ""
+    @State private var focused = true
+
+    var body: some View {
+        let matches = query.isEmpty ? names : names.filter { $0.localizedStandardContains(query) }
+        let choice = matches.count == 1 ? matches.first : selection.flatMap { matches.contains($0) ? $0 : nil }
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L10n.text("focus.follow.none", fallback: "Choose a Shortcut")).font(.headline)
+            MacSearchField(prompt: L10n.text("actions.shortcuts.search", fallback: "Search Shortcuts"),
+                           text: $query, focused: $focused)
+            List(selection: Binding(get: { choice }, set: { selection = $0 })) {
+                ForEach(matches, id: \.self) { name in
+                    Text(name).lineLimit(1).macSelectableRow().tag(name)
+                }
+            }
+            .listStyle(.inset)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay {
+                if matches.isEmpty {
+                    Text(L10n.text("actions.shortcuts.noMatches", fallback: "No matching Shortcuts"))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Spacer()
+                Button(L10n.text("action.cancel", fallback: "Cancel")) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .macClickPointer()
+                Button(L10n.text("actions.shortcuts.confirm", fallback: "Add")) {
+                    guard let choice else { return }
+                    add(choice)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .macClickPointer()
+                .disabled(choice == nil)
+            }
         }
+        .padding(20)
+        .frame(width: 400, height: 380)
     }
-
-    private func switchWarning(_ item: MacActionSwitch) -> Bool { false }
 }
 
 func macActionSwitchTitle(_ item: MacActionSwitch) -> String {

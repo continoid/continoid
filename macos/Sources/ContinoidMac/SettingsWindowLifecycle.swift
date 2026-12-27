@@ -3,7 +3,7 @@ import AppKit
 /// Settings is an ordinary retained window, independent of transient menu-bar panels.
 /// The trace contains lifecycle flags only, never settings values or window contents.
 @MainActor
-final class SettingsWindow: ContinoidChromeWindow {
+final class SettingsWindow: NSWindow {
     struct Lifecycle: Equatable {
         let event: String
         let visible: Bool
@@ -29,9 +29,8 @@ final class SettingsWindow: ContinoidChromeWindow {
                                                content: content,
                                                title: title,
                                                size: size,
-                                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
-        window.minSize = NSSize(width: 700, height: 500)
-        window.titlebarHeaderHeight = 52
+                                               styleMask: ContinoidWindows.splitWindowStyle)
+        window.contentMinSize = NSSize(width: 700, height: 500)
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
         window.level = .normal
@@ -43,14 +42,40 @@ final class SettingsWindow: ContinoidChromeWindow {
         return window
     }
 
+    // AppKit can order Settings before the menu-bar app becomes active.
+    // Clear restored editing at both boundaries without replacing the key view loop.
+    // Raising a window that is already open must preserve the user's edit.
+    private enum Presentation { case closed, awaitingKey, active }
+    private var presentation = Presentation.closed
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        let opening = presentation == .closed
+        if opening { presentation = .awaitingKey }
+        super.makeKeyAndOrderFront(sender)
+        if opening { clearInitialEditor() }
+    }
+
+    override func becomeKey() {
+        let firstActivation = presentation != .active
+        super.becomeKey()
+        presentation = .active
+        if firstActivation { clearInitialEditor() }
+    }
+
+    private func clearInitialEditor() {
+        if firstResponder is NSText { makeFirstResponder(nil) }
+    }
+
     override func close() {
         trace("close")
         super.close()
+        presentation = .closed
     }
 
     override func orderOut(_ sender: Any?) {
         trace("order_out")
         super.orderOut(sender)
+        presentation = .closed
     }
 
     func trace(_ event: String) {

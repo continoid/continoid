@@ -119,7 +119,7 @@ struct WhatsNewView: View {
                         .foregroundStyle(c.on2)
                 }
             }
-            .padding(.top, 40)
+            .padding(.top, 20)
             .padding(.bottom, 20)
             BoundedScroll {
                 VStack(alignment: .leading, spacing: 14) {
@@ -150,7 +150,7 @@ struct WhatsNewView: View {
         }
         .padding(.horizontal, 32)
         .frame(width: Self.size.width, height: Self.size.height)
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
     }
 }
 
@@ -239,15 +239,15 @@ struct SetupReviewBanner: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MacActionStyle())
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(c.on2)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 24, height: 24)
                     .background(Circle().fill(c.s3))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MacActionStyle(radius: 100))
             .accessibilityLabel(L10n.setup("action.dismiss", fallback: "Dismiss"))
         }
         .padding(10)

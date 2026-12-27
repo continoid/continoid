@@ -134,14 +134,13 @@ enum MessagesWindowController {
             let root = MessagesLiveView(pairing: pairing, messages: pairing.textMessages, settings: pairing.observedSettings, selection: selection)
             let hosting = NSHostingController(rootView: root)
             hosting.sizingOptions = []
-            let created = ContinoidWindows.makeWindow(ContinoidChromeWindow.self,
+            let created = ContinoidWindows.makeWindow(NSWindow.self,
                                                   content: hosting,
                                                   title: L10n.text("sms.window", fallback: "Messages"),
                                                   size: MessagesView.size,
-                                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
-            created.titlebarHeaderHeight = 52
+                                                  styleMask: ContinoidWindows.splitWindowStyle)
             created.isReleasedWhenClosed = false
-            created.minSize = NSSize(width: 720, height: 460)
+            created.contentMinSize = NSSize(width: 720, height: 460)
             if !created.setFrameUsingName("ContinoidMessagesWindow") { created.center() }
             created.setFrameAutosaveName("ContinoidMessagesWindow")
             window = created
@@ -302,7 +301,6 @@ private struct MessagesLiveView: View {
         BrandRoot(reduceMotion: reduceMotion) {
             MessagesView(model: model, actions: actions, copiedMessage: copiedMessage)
         }
-        .ignoresSafeArea()
         .onAppear {
             appeared(force: true)
             installKeys()
@@ -800,24 +798,41 @@ struct MessagesView: View {
         Group {
             switch model.availability {
             case .ready:
-                HStack(spacing: 0) {
+                MacSplitView(width: Self.sidebarWidth, minimum: 275, maximum: 420) {
                     MessagesSidebar(model: model, actions: actions)
-                        .frame(width: Self.sidebarWidth)
-                        .background { MacVibrancyView(material: .sidebar, blendingMode: .behindWindow).ignoresSafeArea() }
-                    Rectangle().fill(c.olv).frame(width: 1)
+                } detail: {
                     conversation
-                        .frame(maxWidth: .infinity)
+                        .frame(minWidth: 390, maxWidth: .infinity)
                         .overlay(alignment: .bottom) { noticeView }
                 }
             default:
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: 52)
                     unavailable
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
+        .toolbar {
+            if model.availability == .ready {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button(model.selecting ? L10n.text("sms.select.done", fallback: "Done") : L10n.text("sms.select", fallback: "Select")) {
+                        actions.setSelecting(!model.selecting)
+                    }
+                    .help(L10n.text("sms.select.help", fallback: "Choose several conversations, or ⌘-click them."))
+                    .macClickPointer()
+                    if model.filter != .archived {
+                        Button { actions.select(.compose) } label: {
+                            Label(L10n.text("sms.new", fallback: "New message"), systemImage: "square.and.pencil")
+                        }
+                        .keyboardShortcut("n", modifiers: .command)
+                        .macClickPointer()
+                        .accessibilityLabel(L10n.text("sms.new", fallback: "New message"))
+                        .help(L10n.text("sms.new", fallback: "New message"))
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder private var conversation: some View {
@@ -862,11 +877,12 @@ struct MessagesView: View {
                 .macGlassSurface(cornerRadius: 14, material: .regularMaterial)
                 .shadow(color: .black.opacity(c.isDark ? 0.25 : 0.08), radius: 12, y: 4)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MacActionStyle(radius: 14))
+            .help(L10n.text("action.dismiss", fallback: "Dismiss"))
+            .accessibilityLabel(notice.text)
+            .accessibilityHint(L10n.text("action.dismiss", fallback: "Dismiss"))
             .padding(.bottom, 84)
             .transition(.opacity)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isStaticText)
         }
     }
 
@@ -960,20 +976,22 @@ private struct MessagesSidebar: View {
     let actions: MessagesActions
     @Environment(\.brand) private var c
     @Environment(\.snapshotRendering) private var snapshot
-    @FocusState private var searchFocused: Bool
+    @State private var searchFocused = false
 
     private var searching: Bool { !model.query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Color.clear.frame(width: 58, height: 1)
-                header
+            if model.filter == .archived {
+                Button { actions.setFilter(.all) } label: {
+                    Label(L10n.text("sms.archived", fallback: "Archived"), systemImage: "chevron.left")
+                }
+                .buttonStyle(.borderless).macClickPointer()
+                .help(L10n.text("sms.back", fallback: "Back to all conversations"))
+                .accessibilityLabel(L10n.text("sms.back", fallback: "Back to all conversations"))
+                .padding(.leading, 12)
+                .padding(.top, 10)
             }
-            .padding(.horizontal, 16)
-            .frame(height: 52)
-            .background { if !snapshot { ContinoidWindowDragArea() } }
-            .overlay(alignment: .bottom) { Rectangle().fill(c.olv).frame(height: 1) }
             if model.phones.count > 1 && model.filter != .archived { phonePicker }
             searchField
             if !searching { filterBar }
@@ -982,103 +1000,40 @@ private struct MessagesSidebar: View {
         .onChange(of: model.searchFocus) { _ in searchFocused = true }
     }
 
-    @ViewBuilder private var header: some View {
-        HStack(spacing: 8) {
-            if model.filter == .archived {
-                Button { actions.setFilter(.all) } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.on)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(c.s2))
-                }
-                .buttonStyle(PressScaleStyle())
-                .help(L10n.text("sms.back", fallback: "Back to all conversations"))
-                .accessibilityLabel(L10n.text("sms.back", fallback: "Back to all conversations"))
-                Text(L10n.text("sms.archived", fallback: "Archived")).font(BrandFont.heading(20)).foregroundStyle(c.on).lineLimit(1)
-            } else {
-                Text(L10n.text("sms.window", fallback: "Messages")).font(BrandFont.heading(20)).foregroundStyle(c.on).lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            Button { actions.setSelecting(!model.selecting) } label: {
-                Text(model.selecting ? L10n.text("sms.select.done", fallback: "Done") : L10n.text("sms.select", fallback: "Select"))
-                    .font(BrandFont.body(12, .semibold))
-                    .foregroundStyle(model.selecting ? c.tbi : c.on)
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
-                    .background(Capsule().fill(model.selecting ? c.tb : c.s2))
-            }
-            .buttonStyle(PressScaleStyle())
-            .help(L10n.text("sms.select.help", fallback: "Choose several conversations, or \u{2318}-click them."))
-            if model.filter != .archived {
-                Button { actions.select(.compose) } label: {
-                    Image(systemName: "square.and.pencil").font(.system(size: 14, weight: .medium)).foregroundStyle(c.on)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(model.target == .compose ? c.tb : c.s2))
-                }
-                .buttonStyle(PressScaleStyle())
-                .help(L10n.text("sms.new", fallback: "New message"))
-                .accessibilityLabel(L10n.text("sms.new", fallback: "New message"))
-            }
-        }
-    }
-
     private var phonePicker: some View {
-        PopUpMenuButton(items: {
+        ChoiceButton(value: model.phoneName) {
             model.phones.map { phone in
-                PopUpMenuItem(title: phone.name, checked: phone.id == model.phoneID, symbol: "iphone") { actions.selectPhone(phone.id) }
+                PopUpMenuItem(title: phone.name, checked: phone.id == model.phoneID) { actions.selectPhone(phone.id) }
             }
-        }) {
-            HStack(spacing: 6) {
-                Image(systemName: "iphone").font(.system(size: 11))
-                Text(model.phoneName).font(BrandFont.body(12, .medium)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-            }
-            .foregroundStyle(c.on)
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background(Capsule().fill(c.s2))
         }
-        .buttonStyle(.plain)
         .padding(.horizontal, 16)
         .padding(.top, 8)
     }
 
     private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(c.on2)
-            if snapshot {
-                Text(model.query.isEmpty ? L10n.text("sms.search", fallback: "Search messages") : model.query)
-                    .foregroundStyle(model.query.isEmpty ? c.on2 : c.on)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                TextField(L10n.text("sms.search", fallback: "Search messages"), text: Binding(get: { model.query }, set: actions.setQuery))
-                    .textFieldStyle(.plain)
-                    .focused($searchFocused)
-                    .onExitCommand { actions.setQuery("") }
-            }
-            if !model.query.isEmpty {
-                Button { actions.setQuery("") } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(c.on2)
-                }
-                .buttonStyle(.plain)
-                .help(L10n.text("sms.search.clear", fallback: "Clear the search"))
-                .accessibilityLabel(L10n.text("sms.search.clear", fallback: "Clear the search"))
-            }
-        }
-        .font(BrandFont.body(13))
-        .padding(.horizontal, 12)
-        .frame(height: 32)
-        .macGlassCapsule(material: .thinMaterial, interactive: true)
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
-        .help(L10n.text("sms.search.help", fallback: "Search every message kept on this Mac (\u{2318}F)"))
+        MacSearchField(prompt: L10n.text("sms.search", fallback: "Search messages"),
+                       text: Binding(get: { model.query }, set: actions.setQuery), focused: $searchFocused)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .help(L10n.text("sms.search.help", fallback: "Search every message kept on this Mac (\u{2318}F)"))
     }
 
     @ViewBuilder private var filterBar: some View {
         if model.filter != .archived {
             HStack(spacing: 6) {
-                chip(L10n.text("sms.filter.all", fallback: "All"), on: model.filter == .all) { actions.setFilter(.all) }
-                chip(L10n.text("sms.filter.unread", fallback: "Unread"), count: model.unreadConversations, on: model.filter == .unread) { actions.setFilter(.unread) }
+                let all = L10n.text("sms.filter.all", fallback: "All")
+                let unread = L10n.text("sms.filter.unread", fallback: "Unread")
+                    + (model.unreadConversations > 0 ? " (\(model.unreadConversations))" : "")
+                if snapshot {
+                    HStack { Text(all); Text(unread) }
+                } else {
+                    Picker(L10n.text("sms.window", fallback: "Messages"), selection: Binding(get: { model.filter }, set: actions.setFilter)) {
+                        Text(all).tag(SmsListFilter.all)
+                        Text(unread).tag(SmsListFilter.unread)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented).macClickPointer()
+                }
                 Spacer(minLength: 4)
                 Button { actions.setFilter(.archived) } label: {
                     HStack(spacing: 5) {
@@ -1090,36 +1045,13 @@ private struct MessagesSidebar: View {
                     .frame(height: 26)
                     .background(Capsule().fill(c.s2))
                 }
-                .buttonStyle(PressScaleStyle())
+                .buttonStyle(MacActionStyle(radius: 100))
                 .help(L10n.text("sms.archived.help", fallback: "Archived conversations"))
                 .accessibilityLabel(L10n.text("sms.archived", fallback: "Archived"))
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
         }
-    }
-
-    private func chip(_ title: String, count: Int = 0, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Text(title).font(BrandFont.body(12, .semibold))
-                if count > 0 {
-                    Text("\(count)").font(BrandFont.body(11, .semibold))
-                        .foregroundStyle(on ? c.onpri : c.tbi)
-                        .padding(.horizontal, 5)
-                        .frame(minWidth: 16, minHeight: 16)
-                        .background(Capsule().fill(on ? c.pri : c.tb))
-                }
-            }
-            .foregroundStyle(on ? c.tbi : c.on2)
-            .padding(.horizontal, 12)
-            .frame(height: 26)
-            .background(Capsule().fill(on ? c.tb : Color.clear))
-            .overlay(Capsule().strokeBorder(on ? Color.clear : c.ol, lineWidth: 1))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(PressScaleStyle())
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     // MARK: List
@@ -1201,14 +1133,16 @@ private struct MessagesSidebar: View {
 
     private func rowView(_ row: SmsThreadRow) -> some View {
         let ids = model.selected.contains(row.id) && model.selected.count > 1 ? Array(model.selected) : [row.id]
-        return ThreadRow(row: row, selected: model.target == .thread(row.id) && !model.bulk,
-                         chosen: model.selected.contains(row.id), selecting: model.selecting,
-                         sim: model.dualSim ? model.sim(row.thread.subId) : nil, now: model.now)
-            .onTapGesture {
-                let flags = NSEvent.modifierFlags
-                actions.click(row.id, flags.contains(.command), flags.contains(.shift))
-            }
-            .contextMenu { ContextMenuCommands(items: ConversationMenu(model: model, actions: actions, ids: ids).commands) }
+        return Button {
+            let flags = NSEvent.modifierFlags
+            actions.click(row.id, flags.contains(.command), flags.contains(.shift))
+        } label: {
+            ThreadRow(row: row, selected: model.target == .thread(row.id) && !model.bulk,
+                      chosen: model.selected.contains(row.id), selecting: model.selecting,
+                      sim: model.dualSim ? model.sim(row.thread.subId) : nil, now: model.now)
+        }
+        .buttonStyle(MacActionStyle(radius: 12))
+        .contextMenu { ContextMenuCommands(items: ConversationMenu(model: model, actions: actions, ids: ids).commands) }
     }
 
     // MARK: Search
@@ -1229,9 +1163,11 @@ private struct MessagesSidebar: View {
                 if !model.search.messages.isEmpty {
                     sectionTitle(L10n.text("sms.search.messages", fallback: "Messages"))
                     ForEach(model.search.messages) { hit in
-                        SearchHitRow(hit: hit, thread: model.states[hit.threadId]?.thread, now: model.now,
-                                     selected: model.focusMessage == hit.message.id)
-                            .onTapGesture { actions.openHit(hit) }
+                        Button { actions.openHit(hit) } label: {
+                            SearchHitRow(hit: hit, thread: model.states[hit.threadId]?.thread, now: model.now,
+                                         selected: model.focusMessage == hit.message.id)
+                        }
+                        .buttonStyle(MacActionStyle(radius: 12))
                     }
                 }
             }
@@ -1257,6 +1193,7 @@ private struct MessagesSidebar: View {
 }
 
 private struct ThreadRow: View {
+    @Environment(\.locale) private var locale
     let row: SmsThreadRow
     let selected: Bool
     /// In the bulk selection.
@@ -1290,7 +1227,7 @@ private struct ThreadRow: View {
                         Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(c.on2).rotationEffect(.degrees(45))
                             .accessibilityLabel(L10n.text("sms.pinned", fallback: "Pinned"))
                     }
-                    Text(smsListTime(thread.lastAt, now: now)).font(BrandFont.body(11, unread ? .semibold : .regular))
+                    Text(smsListTime(thread.lastAt, now: now, locale: locale)).font(BrandFont.body(11, unread ? .semibold : .regular))
                         .foregroundStyle(unread ? c.pri : c.on2).lineLimit(1).fixedSize()
                 }
                 HStack(spacing: 6) {
@@ -1320,6 +1257,7 @@ private struct ThreadRow: View {
 }
 
 private struct SearchHitRow: View {
+    @Environment(\.locale) private var locale
     let hit: SmsSearchHit
     let thread: SmsThread?
     let now: Date
@@ -1333,7 +1271,7 @@ private struct SearchHitRow: View {
                 HStack(spacing: 6) {
                     Text(thread?.title ?? hit.message.address).font(BrandFont.body(12, .semibold)).foregroundStyle(c.on).lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(smsListTime(hit.message.sentAt, now: now)).font(BrandFont.body(11)).foregroundStyle(c.on2).fixedSize()
+                    Text(smsListTime(hit.message.sentAt, now: now, locale: locale)).font(BrandFont.body(11)).foregroundStyle(c.on2).fixedSize()
                 }
                 Text(smsHighlighted(hit.excerpt, ranges: hit.matches, palette: c))
                     .font(BrandFont.body(12)).foregroundStyle(c.on2)
@@ -1451,7 +1389,7 @@ private struct BulkPane: View {
                     .buttonStyle(PillButtonStyle(kind: .danger, height: 30))
             }
             Button(L10n.text("sms.select.clear", fallback: "Clear selection"), action: actions.clearSelection)
-                .buttonStyle(.plain)
+                .buttonStyle(MacActionStyle())
                 .font(BrandFont.body(12, .semibold))
                 .foregroundStyle(c.on2)
                 .padding(.top, 2)
@@ -1464,6 +1402,7 @@ private struct BulkPane: View {
 // MARK: - Conversation
 
 private struct ConversationPane: View {
+    @Environment(\.locale) private var locale
     let model: MessagesModel
     let actions: MessagesActions
     let thread: SmsThread?
@@ -1504,7 +1443,6 @@ private struct ConversationPane: View {
         }
         .padding(.horizontal, 20)
         .frame(height: 52)
-        .background { if !snapshot { ContinoidWindowDragArea() } }
     }
 
     /// The open conversation's buttons; the rest are in More and the right-click menu.
@@ -1541,7 +1479,7 @@ private struct ConversationPane: View {
 
     private func tool(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { toolIcon(symbol) }
-        .buttonStyle(PressScaleStyle())
+        .buttonStyle(MacActionStyle(radius: 100))
         .help(help)
         .accessibilityLabel(help)
     }
@@ -1644,7 +1582,7 @@ private struct ConversationPane: View {
         ForEach(items) { item in
             switch item {
             case let .day(day):
-                Text(smsDayTitle(day, now: model.now))
+                Text(smsDayTitle(day, now: model.now, locale: locale))
                     .font(BrandFont.body(11, .semibold)).foregroundStyle(c.on2)
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity)
@@ -1747,7 +1685,7 @@ private struct MessageBubble: View {
                             .frame(height: 20)
                             .background(Capsule().fill(c.tb))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MacActionStyle(radius: 100))
                 }
             }
             .padding(.horizontal, 4)
@@ -1795,6 +1733,7 @@ private struct MessageBubble: View {
 
 /// Show details: when, who, which SIM and how it went.
 private struct MessageDetails: View {
+    @Environment(\.locale) private var locale
     let message: SmsMessage
     let model: MessagesModel
     @Environment(\.brand) private var c
@@ -1805,7 +1744,7 @@ private struct MessageDetails: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(L10n.text("sms.message.details", fallback: "Details")).font(BrandFont.heading(14)).foregroundStyle(c.on)
             line(mine ? L10n.text("sms.details.sent", fallback: "Sent") : L10n.text("sms.details.received", fallback: "Received"),
-                 message.sentAt.formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour().minute().second()))
+                 message.sentAt.formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour().minute().second().locale(locale)))
             if !message.address.isEmpty {
                 line(mine ? L10n.text("sms.details.to", fallback: "To") : L10n.text("sms.details.from", fallback: "From"), message.address)
             }
@@ -1963,7 +1902,7 @@ private struct ComposerBar: View {
                             .frame(width: 32, height: 32)
                             .background(Circle().fill(c.pri))
                     }
-                    .buttonStyle(PressScaleStyle())
+                    .buttonStyle(MacActionStyle(radius: 100))
                     .disabled(!SmsRequests.isSendableBody(text))
                     .opacity(SmsRequests.isSendableBody(text) || snapshot ? 1 : 0.45)
                     .keyboardShortcut(.return, modifiers: [.command])
@@ -1996,16 +1935,12 @@ private struct ComposerBar: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 TextField(L10n.text("sms.reply.placeholder", fallback: "Text message"), text: $text, axis: .vertical)
-                    .textFieldStyle(.plain)
+                    .textFieldStyle(.roundedBorder)
                     .lineLimit(1...6)
                     .onSubmit(send)
             }
         }
-        .font(BrandFont.body(13))
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .frame(minHeight: 34)
-        .macGlassSurface(cornerRadius: 17, material: .ultraThinMaterial, interactive: true)
+        .controlSize(.large)
     }
 
     private var simPicker: some View {
@@ -2025,7 +1960,7 @@ private struct ComposerBar: View {
             .frame(height: 34)
             .background(Capsule().fill(c.s2))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MacActionStyle(radius: 100))
         .help(L10n.text("sms.sim.pick", fallback: "The SIM to send from"))
     }
 
@@ -2059,7 +1994,7 @@ private struct NewMessagePane: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(model.draft.isEmpty ? L10n.text("sms.new", fallback: "New message") : L10n.text("sms.forward.title", fallback: "Forward message"))
                 .font(BrandFont.heading(16)).foregroundStyle(c.on)
-                .padding(.horizontal, 20).padding(.top, 34).padding(.bottom, 12)
+                .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
             if !model.draft.isEmpty {
                 Text(model.draft)
                     .font(BrandFont.body(12)).foregroundStyle(c.on2)
@@ -2080,7 +2015,7 @@ private struct NewMessagePane: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         TextField(L10n.text("sms.to.placeholder", fallback: "Name or number"), text: $to)
-                            .textFieldStyle(.plain)
+                            .textFieldStyle(.roundedBorder)
                             .onSubmit(useTyped)
                             .onChange(of: to) { value in
                                 if normalizedSmsAddress(value) == nil { actions.searchContacts(value) }
@@ -2093,9 +2028,7 @@ private struct NewMessagePane: View {
                         .buttonStyle(PillButtonStyle(kind: .tonal, height: 26))
                 }
             }
-            .padding(.horizontal, 14)
             .frame(height: 38)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(c.s2))
             .padding(.horizontal, 20)
             results
             Spacer(minLength: 0)
@@ -2123,7 +2056,7 @@ private struct NewMessagePane: View {
                     .padding(.vertical, 7)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MacActionStyle())
             }
             if !model.contacts.isEmpty || model.searchingContacts {
                 EmptyView()
@@ -2146,22 +2079,22 @@ private struct NewMessagePane: View {
 // MARK: - Formatting
 
 /// "09:41" today, "Yesterday", the weekday this week, else the date.
-func smsListTime(_ date: Date, now: Date) -> String {
+func smsListTime(_ date: Date, now: Date, locale: Locale = .current) -> String {
     let calendar = Calendar.current
-    if calendar.isDate(date, inSameDayAs: now) { return date.formatted(.dateTime.hour().minute()) }
+    if calendar.isDate(date, inSameDayAs: now) { return date.formatted(.dateTime.hour().minute().locale(locale)) }
     if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
         return L10n.text("sms.yesterday", fallback: "Yesterday")
     }
-    if let week = calendar.date(byAdding: .day, value: -6, to: now), date > week { return date.formatted(.dateTime.weekday(.wide)) }
-    return date.formatted(.dateTime.day().month(.abbreviated))
+    if let week = calendar.date(byAdding: .day, value: -6, to: now), date > week { return date.formatted(.dateTime.weekday(.wide).locale(locale)) }
+    return date.formatted(.dateTime.day().month(.abbreviated).locale(locale))
 }
 
 /// The separator above a day's messages.
-func smsDayTitle(_ day: Date, now: Date) -> String {
+func smsDayTitle(_ day: Date, now: Date, locale: Locale = .current) -> String {
     let calendar = Calendar.current
     if calendar.isDate(day, inSameDayAs: now) { return L10n.text("sms.today", fallback: "Today") }
     if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(day, inSameDayAs: yesterday) {
         return L10n.text("sms.yesterday", fallback: "Yesterday")
     }
-    return day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+    return day.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(locale))
 }

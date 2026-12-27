@@ -31,9 +31,8 @@ struct LocalAgentCodesCard: View {
     @State private var minutes = "10"
     @State private var blocked = ""
     @State private var invalid = false
-    @FocusState private var lifetimeFocused: Bool
-    @FocusState private var blockedFocused: Bool
     @Environment(\.brand) private var c
+    @Environment(\.snapshotRendering) private var snapshot
 
     init(options: LocalAgentCodeOptions, unavailable: Bool = false, set: @escaping (LocalAgentCodeOptions) -> Void) {
         self.options = options
@@ -53,32 +52,39 @@ struct LocalAgentCodesCard: View {
             })
             SettingsRow(title: LocalAgentCodesText.lifetime, info: LocalAgentCodesText.lifetimeDetail) {
                 HStack(spacing: 6) {
-                    TextField(LocalAgentCodesText.minutes, text: $minutes)
-                        .textFieldStyle(.plain)
-                        .font(BrandFont.body(13))
-                        .foregroundStyle(c.on)
-                        .padding(8)
-                        .frame(width: 54)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(c.s1))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(lifetimeFocused ? c.tbi : c.olv, lineWidth: lifetimeFocused ? 2 : 1))
-                        .focused($lifetimeFocused)
-                        .accessibilityLabel(LocalAgentCodesText.minutesLabel)
-                        .onSubmit(save)
+                    Group {
+                        if snapshot {
+                            Text(minutes).frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            TextField(LocalAgentCodesText.minutes, text: $minutes).textFieldStyle(.roundedBorder)
+                        }
+                    }
+                    .frame(width: 54)
+                    .accessibilityLabel(LocalAgentCodesText.minutesLabel)
+                    .onSubmit(save)
                     Text(LocalAgentCodesText.unit).font(BrandFont.body(12)).foregroundStyle(c.on2)
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
                 RowText(title: LocalAgentCodesText.blocked, info: LocalAgentCodesText.blockedDetail)
-                TextEditor(text: $blocked)
-                    .font(BrandFont.body(12))
-                    .foregroundStyle(c.on)
-                    .scrollContentBackground(.hidden)
-                    .padding(6)
-                    .frame(height: 104)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(c.s1))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(blockedFocused ? c.tbi : c.olv, lineWidth: blockedFocused ? 2 : 1))
-                    .focused($blockedFocused)
-                    .accessibilityLabel(LocalAgentCodesText.blockedLabel)
+                Group {
+                    if snapshot {
+                        Text(blocked)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 5)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .clipped()
+                    } else {
+                        TextEditor(text: $blocked).scrollContentBackground(.hidden)
+                            .padding(6)
+                    }
+                }
+                .font(BrandFont.body(12))
+                .foregroundStyle(c.on)
+                .frame(height: 104)
+                .background(c.s2, in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(c.ol, lineWidth: 0.5).allowsHitTesting(false))
+                .accessibilityLabel(LocalAgentCodesText.blockedLabel)
                 HStack(spacing: 8) {
                     Button(LocalAgentCodesText.defaults) { blocked = LocalAgentCodeOptions.defaultBlockedSenders.joined(separator: "\n") }
                         .buttonStyle(PillButtonStyle(kind: .tonal, height: 30))
@@ -90,7 +96,7 @@ struct LocalAgentCodesCard: View {
                 }
                 Text(invalid ? LocalAgentCodesText.invalid : unavailable ? LocalAgentCodesText.unavailable : LocalAgentCodesText.clear)
                     .font(BrandFont.body(12))
-                    .foregroundStyle(invalid || unavailable ? c.tpi : c.on2)
+                    .foregroundStyle(invalid || unavailable ? c.warn : c.on2)
                     .frame(minHeight: 30, alignment: .topLeading)
                     .accessibilityAddTraits(invalid || unavailable ? .updatesFrequently : [])
             }

@@ -57,18 +57,10 @@ struct UpdateAllDevicesCard: View {
 
     var body: some View {
         UpdatesCard {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                HStack(spacing: 6) {
-                    Text(L10n.text("updateAll.devices", fallback: "Your devices"))
-                        .font(BrandFont.body(15, .semibold))
-                        .foregroundStyle(c.on)
-                    SettingsInfoButton(
-                        title: L10n.text("updateAll.devices", fallback: "Your devices"),
-                        text: L10n.text("updateAll.devices.detail", fallback: "This Mac and the devices connected to it. Macs are not connected to each other.")
-                    )
-                }
+            Text(L10n.text("updateAll.devices", fallback: "Your devices"))
+                .font(BrandFont.body(15, .semibold))
+                .foregroundStyle(c.on)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
             if let run = display.activeRun {
                 UpdateAllRunHeader(run: run, now: display.now, compact: false)
                     .padding(.top, 14)

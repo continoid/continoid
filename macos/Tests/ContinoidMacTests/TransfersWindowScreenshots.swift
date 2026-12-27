@@ -158,7 +158,6 @@ final class TransfersWindowScreenshots: XCTestCase {
             TransfersWindowView(state: state, live: feed(live), filter: .constant(filter), selection: .constant(selection),
                                 pendingSend: .constant(pending))
                 .frame(width: size.width, height: size.height)
-                .overlay(alignment: .topLeading) { trafficLights }
         }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.black.opacity(scheme == .dark ? 0.6 : 0.12), lineWidth: 1))
@@ -175,16 +174,5 @@ final class TransfersWindowScreenshots: XCTestCase {
         let rep = NSBitmapImageRep(cgImage: image)
         guard let data = rep.representation(using: .png, properties: [:]) else { return }
         try data.write(to: directory.appendingPathComponent("\(name).png"))
-    }
-
-    /// The window's own buttons, where TransfersNSWindow places them (ImageRenderer draws only the content).
-    private var trafficLights: some View {
-        HStack(spacing: 8) {
-            ForEach([0xFF5F57, 0xFEBC2E, 0x28C840], id: \.self) { colour in
-                Circle().fill(Color(hex: UInt32(colour))).frame(width: 12, height: 12)
-            }
-        }
-        .padding(.leading, 18)
-        .frame(height: TransfersWindowView.headerHeight)
     }
 }

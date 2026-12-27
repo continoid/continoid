@@ -17,18 +17,15 @@ final class FileTransferWindowController: NSWindowController {
         let model = TransfersWindowModel()
         self.model = model
         let window = TransfersNSWindow(contentRect: NSRect(origin: .zero, size: TransfersWindowView.size),
-                                       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                       styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                        backing: .buffered, defer: false)
         let actions = TransfersLiveView.actions(pairing: pairing, history: pairing.transferHistory, model: model)
         let hosting = NSHostingController(rootView: TransfersLiveView(model: model, actions: actions))
         hosting.sizingOptions = []
         window.contentViewController = hosting
         window.title = L10n.text("transfers.window.title", fallback: "Transfers")
-        window.titlebarHeaderHeight = TransfersWindowView.headerHeight
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: TransfersWindowView.minimumSize.width, height: TransfersWindowView.minimumSize.height)
+        window.contentMinSize = NSSize(width: TransfersWindowView.minimumSize.width, height: TransfersWindowView.minimumSize.height)
         window.setContentSize(TransfersWindowView.size)
         if !window.setFrameUsingName(Self.autosaveName) { window.center() }
         window.setFrameAutosaveName(Self.autosaveName)
@@ -287,7 +284,6 @@ private struct TransfersLiveView: View {
             TransfersWindowView(state: model.state, live: model.feed, filter: $model.filter, selection: $model.selection,
                                 pendingSend: $model.pendingSend, scrollToken: model.scrollToken, actions: actions)
         }
-        .ignoresSafeArea()
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             if note.object as AnyObject? === model.window { model.refreshMissing() }
         }
@@ -370,7 +366,7 @@ enum TransfersSend {
 /// The Transfers window: Quick Look for its files, Space and Escape, and the close, minimise and zoom buttons
 /// centred in its 58 pt header.
 @MainActor
-final class TransfersNSWindow: ContinoidChromeWindow {
+final class TransfersNSWindow: NSWindow {
     let quickLookSource = PhoneQuickLookSource()
     var onSpace: (() -> Void)?
     var onEscape: (() -> Bool)?
@@ -380,10 +376,6 @@ final class TransfersNSWindow: ContinoidChromeWindow {
 
     private var textEditing: Bool { firstResponder is NSTextView || firstResponder is NSTextField }
 
-    override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask, backing backingStoreType: NSWindow.BackingStoreType, defer flag: Bool) {
-        super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
-        titlebarHeaderHeight = TransfersWindowView.headerHeight
-    }
 
     override func keyDown(with event: NSEvent) {
         if !textEditing {

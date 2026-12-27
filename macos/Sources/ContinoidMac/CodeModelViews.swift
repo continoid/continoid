@@ -197,27 +197,12 @@ enum CodeModelText {
 
 // MARK: - Progress
 
-/// A thin track whose fill grows by a horizontal scale (transform only). Nil draws the whole track
-/// dimmed, for a step of unknown length; it never loops.
 struct CodeModelProgressBar: View {
     let fraction: Double?
-    @Environment(\.brand) private var c
-    @Environment(\.brandReduceMotion) private var reduce
-    @Environment(\.snapshotRendering) private var snapshot
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            Capsule().fill(c.s3)
-            Capsule()
-                .fill(LinearGradient(colors: [BrandPalette.auroraPurple, BrandPalette.auroraBlue, BrandPalette.auroraGreen], startPoint: .leading, endPoint: .trailing))
-                .scaleEffect(x: CGFloat(max(0.02, min(1, fraction ?? 1))), y: 1, anchor: .leading)
-                .opacity(fraction == nil ? 0.45 : 1)
-                .animation(reduce || snapshot ? nil : .linear(duration: 0.22), value: fraction)
-        }
-        .frame(height: 6)
-        .accessibilityElement()
-        .accessibilityLabel(L10n.text("codes.model.progress", fallback: "Download progress"))
-        .accessibilityValue(fraction.map { "\(Int(($0 * 100).rounded())) %" } ?? "")
+        UpdateProgressBar(progress: fraction)
+            .accessibilityLabel(L10n.text("codes.model.progress", fallback: "Download progress"))
     }
 }
 
@@ -236,7 +221,7 @@ struct CodesCard: View {
     var body: some View {
         FeatureCard(card: .codes,
                     toggle: CardToggle(title: L10n.text("codes.toggle", fallback: "Show codes from text messages"),
-                                       isOn: model.codesEnabled || model.codesPendingSync, synced: model.syncs(.codesEnabled),
+                                       isOn: model.codesEnabled || model.codesPendingSync,
                                        enabled: toggleAvailable || model.codesEnabled, set: setEnabled),
                     info: footnote) {
             // Turned on from another device: Allow runs this card's own consent step (model download).
@@ -251,7 +236,7 @@ struct CodesCard: View {
         } more: {
             SettingsToggle(title: L10n.text("codes.email", fallback: "Also read codes in email"),
                            info: L10n.text("codes.email.detail", fallback: "Gmail, Outlook, Proton Mail and Spark on your device. Read on this Mac."),
-                           synced: model.syncs(.codesEmail), isOn: model.codesEmail, set: actions.setCodesEmail)
+                           isOn: model.codesEmail, set: actions.setCodesEmail)
                 .disabled(!model.codesEnabled)
             SyncStatusLine(key: .codesEmail, model: model, actions: actions)
             SettingsRow(title: L10n.text("codes.float.title", fallback: "Keep the copy button on screen for"),
@@ -487,7 +472,7 @@ struct CodeModelDownloadSheet: View {
                     link(L10n.text("codes.sheet.gemmaTerms", fallback: "Gemma Terms of Use"), url: model.manifest?.licenceURL ?? LicenceDocument.gemmaTermsURL)
                     link(L10n.text("codes.sheet.prohibited", fallback: "Prohibited Use Policy"), url: model.manifest?.prohibitedUseURL ?? LicenceDocument.prohibitedUseURL)
                     Button { document = .continoidModelTerms } label: { linkLabel(L10n.text("codes.sheet.continoidTerms", fallback: "Code model terms"), external: false) }
-                        .buttonStyle(.plain)
+                        .buttonStyle(MacLinkStyle())
                 }
                 .padding(.leading, 21)
                 Text(acceptanceNote)
@@ -509,7 +494,7 @@ struct CodeModelDownloadSheet: View {
         }
         .padding(24)
         .frame(width: Self.width)
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
         .onAppear { accepted = initiallyAccepted }
         .sheet(item: $document) { document in
             LicenceSheet(document: document) { self.document = nil }
@@ -543,7 +528,7 @@ struct CodeModelDownloadSheet: View {
         Button {
             if let target = URL(string: url) { openURL(target) }
         } label: { linkLabel(title, external: true) }
-        .buttonStyle(.plain)
+        .buttonStyle(MacLinkStyle())
     }
 
     private func linkLabel(_ title: String, external: Bool) -> some View {
@@ -629,7 +614,7 @@ struct LicenceSheet: View {
         }
         .padding(22)
         .frame(width: 560, height: 520)
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
         // Escape closes it too: Done is the only way out.
         .onExitCommand(perform: done)
     }
@@ -640,8 +625,7 @@ struct LicencesCard: View {
     @State private var document: LicenceDocument?
 
     var body: some View {
-        SettingsCard(title: L10n.text("licences.title", fallback: "Licences"),
-                     info: L10n.text("licences.footnote", fallback: "Continoid\u{2019}s code is AGPL-3.0. Copyright (C) 2026 Continoid contributors. It comes with ABSOLUTELY NO WARRANTY; it is free software, and you are welcome to redistribute it under certain conditions. The full text is under View. The optional code model is a separate download under the Gemma Terms of Use, whose use restrictions Continoid\u{2019}s model terms pass on.")) {
+        SettingsCard(footnote: L10n.text("licences.footnote", fallback: "Continoid\u{2019}s code is AGPL-3.0. Copyright (C) 2026 Continoid contributors. It comes with ABSOLUTELY NO WARRANTY; it is free software, and you are welcome to redistribute it under certain conditions. The full text is under View. The optional code model is a separate download under the Gemma Terms of Use, whose use restrictions Continoid\u{2019}s model terms pass on.")) {
             row(.continoid, L10n.text("licences.continoid.detail", fallback: "Copyright, permission notice and no warranty"), divider: false)
             row(.priorMit, L10n.text("licences.prior.detail", fallback: "The MIT notice for the code Continoid grew from"))
             row(.llamaCpp, L10n.text("licences.llama.detail", fallback: "Runs the code model on this Mac"))

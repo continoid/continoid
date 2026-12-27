@@ -42,6 +42,8 @@ struct PhoneItemInteraction: NSViewRepresentable {
         private var tracking: NSTrackingArea?
         private var deferredClick = false
 
+        override func resetCursorRects() { registerVisibleCursor(.pointingHand) }
+
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
             if let tracking { removeTrackingArea(tracking) }
@@ -233,7 +235,7 @@ final class PhoneQuickLookSource: NSObject, QLPreviewPanelDataSource, QLPreviewP
 
 /// The Phone files window: its own class so it can drive Quick Look and the keys of the viewer.
 @MainActor
-final class PhoneFilesNSWindow: ContinoidChromeWindow {
+final class PhoneFilesNSWindow: NSWindow {
     let quickLookSource = PhoneQuickLookSource()
     var onSpace: (() -> Void)?
     var onEscape: (() -> Bool)?
@@ -249,10 +251,6 @@ final class PhoneFilesNSWindow: ContinoidChromeWindow {
 
     private var textEditing: Bool { firstResponder is NSTextView || firstResponder is NSTextField }
 
-    override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask, backing backingStoreType: NSWindow.BackingStoreType, defer flag: Bool) {
-        super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
-        titlebarHeaderHeight = 56
-    }
     private var listResponder: Bool {
         firstResponder is PhoneItemInteraction.InteractionView || (fileListResponder != nil && firstResponder === fileListResponder)
     }

@@ -42,7 +42,7 @@ struct PhoneGlancePanel<Controls: View>: View {
                     Button { toggle(tab) } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(c.on2).frame(width: 24, height: 24)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MacActionStyle(radius: 100))
                     .accessibilityLabel(L10n.text("action.close", fallback: "Close"))
                 }
                 PhoneGlanceContent(pairing: pairing, deviceID: deviceID, tab: tab)

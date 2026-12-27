@@ -34,8 +34,11 @@
 "permission.state.notOnDevice" = "Not on this device";
 "permission.why" = "Why:";
 "permission.without" = "Without it:";
+"permissions.revoke" = "Revoke access…";
+"permissions.revoke.named" = "Revoke access to %@ in System Settings";
+"permissions.revoke.help" = "Open System Settings to turn off access for Continoid.";
 "permissions.manage" = "Manage";
-"permissions.note" = "Continoid asks for each permission only when a feature needs it. Manage opens the exact page in System Settings.";
+"permissions.note" = "Continoid asks for access when a feature needs it. Choose Revoke access to open System Settings, then turn off access for Continoid.";
 "permissions.title" = "Permissions";
 "permissions.why.help" = "Why Continoid asks";
 "permissions.why.label" = "Why Continoid asks for %@";
@@ -46,7 +49,7 @@
 "reset.activity" = "Activity and logs";
 "reset.activity.confirm" = "Delete activity and logs?";
 "reset.activity.done" = "Activity and logs deleted";
-"reset.activity.summary" = "Activity, notification history, text messages kept here, diagnostics and the remote control and Mac actions logs. Keeps settings and pairings.";
+"reset.activity.summary" = "Activity, notification and clipboard history, text messages kept here, diagnostics and the remote control and Mac actions logs. Keeps settings and pairings.";
 "reset.caches" = "Downloaded models and caches";
 "reset.caches.confirm" = "Delete downloaded models and caches?";
 "reset.caches.done" = "Models and caches deleted";
@@ -63,7 +66,7 @@
 "reset.item.codeModel" = "Code model (Codes from messages, On this Mac)";
 "reset.item.diagnostics" = "Diagnostics events, connection health and the log on this Mac";
 "reset.item.folderJournals" = "Folder transfer journals (interrupted folders will not resume)";
-"reset.item.history" = "Notification history";
+"reset.item.history" = "Notification and clipboard history";
 "reset.item.identity" = "This Mac’s identity keys";
 "reset.item.macActionsAudit" = "Mac actions log";
 "reset.item.otherCaches" = "Other caches (notification icons, device thumbnails, optimised copies, downloaded updates)";
@@ -100,7 +103,6 @@
 "setup.a.media.music" = "Apple Music";
 "setup.a.media.spotify" = "Spotify";
 "setup.a.no" = "No";
-"setup.a.notNow" = "Not now";
 "setup.a.updates.steady" = "Steady";
 "setup.a.yes" = "Yes";
 "setup.advanced.detail" = "Pick what you want, answer a few short questions, and switch on anything else.";
@@ -153,9 +155,6 @@
 "setup.permissions.refused" = "Refused";
 "setup.permissions.title" = "Allow what these features need";
 "setup.position" = "%1$d of %2$d";
-"setup.q.away.context" = "This optional service needs to be configured. It connects paired devices directly or through an encrypted relay. If you use Tailscale, you can leave this off.";
-"setup.q.away.summary" = "Connect away from home (Continoid)";
-"setup.q.away.title" = "Use Continoid’s away-from-home connection service?";
 "setup.q.callsRing.context" = "A soft ring repeats until you answer, decline or hide the call.";
 "setup.q.callsRing.summary" = "Ring for incoming calls";
 "setup.q.callsRing.title" = "Ring on this Mac when your device rings?";
@@ -247,8 +246,6 @@
 "permission.contacts.why" = "Lets the Calls window search contacts stored on this Mac.";
 "permission.screenRecording.without" = "Devices cannot view this Mac’s screen.";
 "permission.contacts.without" = "You can still dial a number or use contacts from the device.";
-"setup.feature.away.service" = "Use a configured Continoid service away from home. Tailscale also works with this off.";
-"setup.bundle.away.service" = "Use a configured Continoid service away from home, or use Tailscale independently.";
 "setup.pair.other" = "Pair over Tailscale";
 "setup.done.pending.title" = "Setup choices saved";
 "setup.done.pending.pair" = "Pair an Android device to send your clipboard and use device features.";

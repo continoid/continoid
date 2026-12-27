@@ -149,7 +149,7 @@ struct SendOptimizationPopover: View {
                     .font(BrandFont.body(12))
                     .foregroundStyle(c.on)
             }
-            .toggleStyle(BrandSwitchStyle(scale: 0.6))
+            .toggleStyle(BrandSwitchStyle(compact: true))
             Text(L10n.text("chip.popover.copyNote", fallback: "These choices apply to the sent copies. Source files stay as they are."))
                 .font(BrandFont.body(11))
                 .foregroundStyle(c.on2)

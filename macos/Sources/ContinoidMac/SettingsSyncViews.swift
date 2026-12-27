@@ -19,8 +19,7 @@ struct SettingsSyncCard: View {
     var body: some View {
         FeatureCard(card: .sync,
                     toggle: CardToggle(title: L10n.text("settings.sync", fallback: "Sync settings with paired devices"),
-                                       isOn: model.settingsSyncEnabled, set: actions.setSettingsSync),
-                    info: L10n.text("settings.sync.detail", fallback: "Keeps settings and features the same on your devices. Permissions, pairing and folders stay on each device.")) {
+                                       isOn: model.settingsSyncEnabled, set: actions.setSettingsSync)) {
             SettingsRow(title: L10n.text("sync.choose.title", fallback: "What syncs"),
                         subtitle: syncedCountText) {
                 Button(L10n.text("sync.choose", fallback: "Choose what syncs\u{2026}")) { choosing = true }
@@ -94,7 +93,7 @@ struct SyncChoicesView: View {
                                 })) {
                                     Text(key.name).font(BrandFont.body(13)).foregroundStyle(c.on)
                                 }
-                                .toggleStyle(.checkbox)
+                                .toggleStyle(.checkbox).macClickPointer()
                             }
                         }
                     }
@@ -117,7 +116,7 @@ struct SyncChoicesView: View {
         }
         .padding(24)
         .frame(width: 420, alignment: .leading)
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
     }
 }
 
@@ -157,9 +156,11 @@ struct SyncStatusLine: View {
 
     private func line(_ text: String, warning: Bool, button: String?, action: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: warning ? "exclamationmark.circle" : "arrow.triangle.2.circlepath")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(warning ? c.tpi : c.on2)
+            if warning {
+                Image(systemName: "exclamationmark.circle")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(c.tpi)
+            }
             Text(text)
                 .font(BrandFont.body(12))
                 .foregroundStyle(warning ? c.tpi : c.on2)
@@ -182,7 +183,7 @@ struct SyncQuestionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "arrow.triangle.2.circlepath")
+            Image(systemName: "gearshape.2")
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(c.pri)
             Text(String(format: L10n.text("sync.question.title", fallback: "Use the same settings as %@?"), phone))
@@ -205,7 +206,7 @@ struct SyncQuestionView: View {
         }
         .padding(24)
         .frame(width: 400, alignment: .leading)
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
     }
 }
 

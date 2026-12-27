@@ -155,60 +155,25 @@ enum PhoneFilesKeys {
     }
 }
 
-/// A tonal pill with an attached menu: the label runs the default, the chevron offers each choice.
-struct SplitPillButton: View {
-    let title: String
-    let help: String
-    let menuHelp: String
-    let items: () -> [PopUpMenuItem]
-    let action: () -> Void
-    var height: CGFloat = 28
-    @Environment(\.brand) private var c
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Button(action: action) {
-                Text(title)
-                    .padding(.leading, 14)
-                    .padding(.trailing, 10)
-                    .frame(height: height)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressScaleStyle())
-            .help(help)
-            Rectangle()
-                .fill(c.tbi.opacity(0.28))
-                .frame(width: 1, height: height - 12)
-            PopUpMenuButton(items: items) {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .padding(.leading, 8)
-                    .padding(.trailing, 11)
-                    .frame(height: height)
-                    .contentShape(Rectangle())
-            }
-            .help(menuHelp)
-            .accessibilityLabel(menuHelp)
-        }
-        .font(BrandFont.body(13, .semibold))
-        .lineLimit(1)
-        .foregroundStyle(c.tbi)
-        .background(Capsule().fill(c.tb))
-        .clipShape(Capsule())
-        .opacity(isEnabled ? 1 : 0.45)
-    }
-}
-
 /// The Download button of the toolbar and the viewer: the preferred quality, the other one from its menu.
 struct PhoneDownloadButton: View {
     @ObservedObject var model: PhoneFilesModel
     let download: (PhoneFetchQuality?) -> Void
 
     var body: some View {
-        SplitPillButton(title: L10n.text("phonefiles.download", fallback: "Download"), help: model.preferredQuality.downloadHelp,
-                        menuHelp: L10n.text("phonefiles.download.choose", fallback: "Choose how to download"),
-                        items: { Self.items(preferred: model.preferredQuality, download: download) }, action: { download(nil) })
+        let title = L10n.text("phonefiles.download", fallback: "Download")
+        let menuHelp = L10n.text("phonefiles.download.choose", fallback: "Choose how to download")
+        Menu {
+            ContextMenuCommands(items: Self.items(preferred: model.preferredQuality, download: download))
+        } label: {
+            Label(title, systemImage: "arrow.down.circle")
+        } primaryAction: {
+            download(nil)
+        }
+        .macClickPointer()
+        .help(model.preferredQuality.downloadHelp)
+        .accessibilityHint(menuHelp)
+        .fixedSize()
     }
 
     /// The preferred quality first.

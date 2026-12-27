@@ -30,6 +30,7 @@ enum CallsAvailability: Equatable {
 
 struct CallsModel {
     static let size = NSSize(width: 780, height: 540)
+    static let minimumSize = NSSize(width: 680, height: 500)
 
     var phones: [CallsPhoneItem] = []
     var phoneID: String?
@@ -130,14 +131,13 @@ enum CallsWindowController {
             let root = CallsLiveView(pairing: pairing, calls: pairing.phoneCalls, settings: pairing.observedSettings, selection: selection)
             let hosting = NSHostingController(rootView: root)
             hosting.sizingOptions = []
-            let created = ContinoidWindows.makeWindow(ContinoidChromeWindow.self,
+            let created = ContinoidWindows.makeWindow(NSWindow.self,
                                                   content: hosting,
                                                   title: L10n.text("calls.window", fallback: "Calls"),
                                                   size: CallsModel.size,
-                                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
-            created.titlebarHeaderHeight = 52
+                                                  styleMask: [.titled, .closable, .miniaturizable, .resizable])
             created.isReleasedWhenClosed = false
-            created.minSize = NSSize(width: 680, height: 500)
+            created.contentMinSize = CallsModel.minimumSize
             if !created.setFrameUsingName("ContinoidCallsWindow") { created.center() }
             created.setFrameAutosaveName("ContinoidCallsWindow")
             created.delegate = delegate
@@ -178,7 +178,6 @@ private struct CallsLiveView: View {
         BrandRoot(reduceMotion: reduceMotion) {
             CallsView(model: model, actions: actions, focusToken: selection.focusToken)
         }
-        .ignoresSafeArea()
         .onAppear {
             reconcile()
             installKeys()
@@ -335,7 +334,8 @@ private struct CallsLiveView: View {
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
-        guard CallsWindowController.owns(event.window) else { return false }
+        guard CallsWindowController.owns(event.window),
+              (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         let current = model
@@ -344,6 +344,7 @@ private struct CallsLiveView: View {
             return true
         }
         guard current.availability == .ready else { return false }
+        if flags == .command, key == "f" { selection.focusToken += 1; return true }
         if selection.askingSim != nil, flags.isEmpty, let index = Int(key), (1...current.sims.count).contains(index) {
             actions.callWithSim(current.sims[index - 1].subId)
             return true
@@ -384,12 +385,7 @@ struct CallsView: View {
     let actions: CallsActions
     var focusToken = 0
     @Environment(\.brand) private var c
-    @Environment(\.brandReduceMotion) private var reduce
-    @Environment(\.snapshotRendering) private var snapshot
-    @State private var appeared = false
-
     var body: some View {
-        let shown = appeared || snapshot
         return ZStack {
             switch model.availability {
             case .ready:
@@ -406,14 +402,8 @@ struct CallsView: View {
                     .transition(.opacity)
             }
         }
-        .frame(minWidth: 680, minHeight: 500)
-        .macWindowBackdrop(.underWindowBackground)
-        .opacity(shown ? 1 : 0)
-        .scaleEffect(shown || reduce ? 1 : 0.98)
-        .animation(BrandMotion.animation(BrandMotion.page, reduce: reduce), value: model.availability)
-        .onAppear {
-            withAnimation(BrandMotion.animation(BrandMotion.page, reduce: reduce)) { appeared = true }
-        }
+        .frame(minWidth: CallsModel.minimumSize.width, minHeight: CallsModel.minimumSize.height)
+        .macWindowBackdrop()
     }
 }
 
@@ -425,7 +415,7 @@ private struct DialPad: View {
     @Environment(\.brand) private var c
     @Environment(\.brandReduceMotion) private var reduce
     @Environment(\.snapshotRendering) private var snapshot
-    @FocusState private var fieldFocused: Bool
+    @State private var fieldFocused = false
 
     private static let keys: [(String, String)] = [
         ("1", ""), ("2", "ABC"), ("3", "DEF"), ("4", "GHI"), ("5", "JKL"), ("6", "MNO"),
@@ -435,82 +425,49 @@ private struct DialPad: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Color.clear.frame(width: 58, height: 1)
-                Text(L10n.text("calls.window", fallback: "Calls"))
-                    .font(BrandFont.heading(18))
-                    .foregroundStyle(c.on)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
                 PhoneChip(model: model, actions: actions)
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 18)
             .frame(height: 52)
-            .background { if !snapshot { ContinoidWindowDragArea() } }
             .overlay(alignment: .bottom) { Rectangle().fill(c.olv).frame(height: 1) }
 
-            VStack(spacing: 14) {
+            VStack(spacing: 8) {
                 field
                 Spacer(minLength: 0)
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(64), spacing: 18), count: 3), spacing: 12) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(64), spacing: 18), count: 3), spacing: 8) {
                     ForEach(Self.keys, id: \.0) { key in
                         Button {
                             if key.0 == "\u{232B}" { actions.backspace() } else { actions.key(key.0) }
                         } label: {
                             KeyFace(digit: key.0, letters: key.1)
                         }
-                        .buttonStyle(PressScaleStyle())
+                        .buttonStyle(PillButtonStyle(kind: .neutral, height: 46, horizontalPadding: 12))
                         .accessibilityLabel(key.0 == "\u{232B}" ? L10n.text("calls.delete", fallback: "Delete") : key.0)
                     }
                 }
                 if model.showsSims { SimPicker(model: model, actions: actions) }
                 CallButton(model: model, actions: actions)
-                    .padding(.top, 4)
                 Label(String(format: L10n.text("calls.audio.destination", fallback: "Audio on %@ or its earbuds"), model.phoneName),
                       systemImage: "speaker.wave.2")
                     .font(BrandFont.body(11, .medium))
                     .foregroundStyle(c.on2)
                     .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 22)
-            .padding(.top, 14)
+            .padding(.top, 10)
         }
         .onAppear { fieldFocused = true }
         .onChange(of: focusToken) { _ in fieldFocused = true }
     }
 
     @ViewBuilder private var field: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(c.on2).font(.system(size: 13, weight: .medium))
-            Group {
-                if snapshot {
-                    Text(model.query.isEmpty ? L10n.text("calls.field", fallback: "Name or number") : model.query)
-                        .foregroundStyle(model.query.isEmpty ? c.on2 : c.on)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    TextField(L10n.text("calls.field", fallback: "Name or number"), text: Binding(get: { model.query }, set: actions.setQuery))
-                        .textFieldStyle(.plain)
-                        .focused($fieldFocused)
-                }
-            }
-            .font(BrandFont.heading(callsQueryIsNumber(model.query) ? 20 : 16))
-            .lineLimit(1)
-            if !model.query.isEmpty {
-                Button { actions.setQuery("") } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(c.on2)
-                }
-                .buttonStyle(.plain)
-                .help(L10n.text("calls.clear", fallback: "Clear (Esc)"))
-                .accessibilityLabel(L10n.text("action.clear", fallback: "Clear"))
-                .transition(.opacity.combined(with: .scale(scale: 0.8)))
-            }
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 44)
-        .macGlassSurface(cornerRadius: 14, material: .thinMaterial, interactive: true,
-                         tint: fieldFocused ? c.pri.opacity(0.08) : nil, showBorder: !fieldFocused)
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(fieldFocused ? c.pri.opacity(0.6) : Color.clear, lineWidth: 1.5))
-        .animation(BrandMotion.animation(BrandMotion.small, reduce: reduce), value: model.query.isEmpty)
+        MacSearchField(prompt: L10n.text("calls.field", fallback: "Name or number"),
+                       text: Binding(get: { model.query }, set: actions.setQuery), focused: $fieldFocused, large: true)
+            .help(L10n.text("calls.clear", fallback: "Clear (Esc)"))
     }
 }
 
@@ -529,12 +486,7 @@ private struct KeyFace: View {
             }
         }
         .foregroundStyle(c.on)
-        .frame(width: 64, height: 52)
-        .background {
-            if digit != "\u{232B}" && digit != "+" {
-                Color.clear.macGlassSurface(cornerRadius: 18, material: .thinMaterial, interactive: true)
-            }
-        }
+        .frame(width: 40, height: 38)
         .contentShape(Rectangle())
     }
 }
@@ -543,29 +495,15 @@ private struct KeyFace: View {
 private struct PhoneChip: View {
     let model: CallsModel
     let actions: CallsActions
-    @Environment(\.brand) private var c
-
     var body: some View {
-        let label = HStack(spacing: 5) {
-            Image(systemName: "iphone").font(.system(size: 11, weight: .semibold))
-            Text(model.phoneName).font(BrandFont.body(12, .medium)).lineLimit(1)
-            if model.phones.count > 1 { Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)) }
-        }
-        .foregroundStyle(c.tbi)
-        .padding(.horizontal, 10)
-        .frame(height: 26)
-        .background(Capsule().fill(c.tb))
         if model.phones.count > 1 {
-            PopUpMenuButton(items: {
+            ChoiceButton(value: model.phoneName) {
                 model.phones.map { phone in
-                    PopUpMenuItem(title: phone.name, checked: phone.id == model.phoneID, symbol: "iphone") {
-                        actions.selectPhone(phone.id)
-                    }
+                    PopUpMenuItem(title: phone.name, checked: phone.id == model.phoneID) { actions.selectPhone(phone.id) }
                 }
-            }) { label }
-            .fixedSize()
+            }
         } else {
-            label
+            Label(model.phoneName, systemImage: "iphone").font(.headline).lineLimit(1)
         }
     }
 }
@@ -573,38 +511,20 @@ private struct PhoneChip: View {
 private struct SimPicker: View {
     let model: CallsModel
     let actions: CallsActions
-    @Environment(\.brand) private var c
-    @Environment(\.brandReduceMotion) private var reduce
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             ForEach(Array(model.sims.enumerated()), id: \.element.subId) { index, sim in
-                let on = model.pickedSim == sim.subId
-                Button { actions.pickSim(on ? nil : sim.subId) } label: {
-                    HStack(spacing: 6) {
-                        Text("\(index + 1)")
-                            .font(BrandFont.body(10, .semibold))
-                            .foregroundStyle(on ? c.onpri : c.on2)
-                            .frame(width: 16, height: 16)
-                            .background(Circle().fill(on ? c.pri : c.s3))
-                        Text(sim.label.isEmpty ? String(format: L10n.text("calls.sim", fallback: "SIM %d"), sim.slot + 1) : sim.label)
-                            .font(BrandFont.body(12, .medium)).lineLimit(1)
-                    }
-                    .foregroundStyle(on ? c.on : c.on2)
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(c.tb).opacity(on ? 1 : 0)
-                    )
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(c.ol, lineWidth: on ? 0 : 1))
-                    .contentShape(Rectangle())
+                let name = sim.label.isEmpty ? String(format: L10n.text("calls.sim", fallback: "SIM %d"), sim.slot + 1) : sim.label
+                Toggle(isOn: Binding(get: { model.pickedSim == sim.subId }, set: { actions.pickSim($0 ? sim.subId : nil) })) {
+                    Label(name, systemImage: "\(index + 1).square")
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(PressScaleStyle())
+                .toggleStyle(.button).macClickPointer()
                 .help(String(format: L10n.text("calls.sim.help", fallback: "Call from this SIM (Command-%d)"), index + 1))
             }
         }
-        .animation(BrandMotion.animation(BrandMotion.small, reduce: reduce), value: model.pickedSim)
     }
 }
 
@@ -622,7 +542,7 @@ private struct CallButton: View {
             } else {
                 Button { if let number = model.primaryNumber { actions.callNumber(number) } } label: {
                     ZStack {
-                        Circle().fill(Color(hex: 0x1FB86A))
+                        Circle().fill(Color(nsColor: .systemGreen))
                         if model.calling != nil {
                             ProgressView().controlSize(.small).tint(.white)
                         } else {
@@ -632,7 +552,7 @@ private struct CallButton: View {
                     .frame(width: 60, height: 60)
                     .opacity(model.primaryNumber == nil ? 0.4 : 1)
                 }
-                .buttonStyle(PressScaleStyle())
+                .buttonStyle(MacActionStyle(radius: 100))
                 .disabled(model.primaryNumber == nil || model.calling != nil)
                 .help(L10n.text("calls.call.help", fallback: "Call (Return)"))
                 .accessibilityLabel(L10n.text("calls.call", fallback: "Call"))
@@ -693,17 +613,17 @@ private struct CallsList: View {
                 Spacer()
                 if model.status?.recents == .on {
                     Button(action: actions.refreshRecents) {
-                        Image(systemName: "arrow.clockwise")
+                        Image(systemName: "arrow.clockwise").frame(width: 24, height: 24)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MacActionStyle())
                     .disabled(model.recentsLoading)
+                    .opacity(model.recentsLoading ? 0.45 : 1)
                     .help(L10n.text("calls.recents.refresh", fallback: "Refresh call history"))
                     .accessibilityLabel(L10n.text("calls.recents.refresh", fallback: "Refresh call history"))
                 }
             }
             .padding(.horizontal, 20)
             .frame(height: 52)
-            .background { if !snapshot { ContinoidWindowDragArea() } }
             .overlay(alignment: .bottom) { Rectangle().fill(c.olv).frame(height: 1) }
             .padding(.bottom, 8)
             if model.macContactsOn,
@@ -841,8 +761,10 @@ private struct CallsList: View {
                         .foregroundStyle(notice.good ? c.good : c.warn)
                     Text(notice.text).font(BrandFont.body(12, .medium)).foregroundStyle(c.on).lineLimit(2)
                     Spacer(minLength: 0)
-                    Button(action: actions.dismissNotice) { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)) }
-                        .buttonStyle(.plain).foregroundStyle(c.on2)
+                    Button(action: actions.dismissNotice) {
+                        Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 24, height: 24)
+                    }
+                        .buttonStyle(MacActionStyle()).foregroundStyle(c.on2)
                         .accessibilityLabel(L10n.text("action.dismiss", fallback: "Dismiss"))
                 }
                 .id(notice.id)
@@ -858,6 +780,7 @@ private struct CallsList: View {
 }
 
 private struct CallsRowView: View {
+    @Environment(\.locale) private var locale
     let row: CallsRow
     let model: CallsModel
     let actions: CallsActions
@@ -882,6 +805,7 @@ private struct CallsRowView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selected ? c.tb : c.s2).opacity(selected || hovering ? 1 : 0)
         )
         .contentShape(Rectangle())
+        .macClickPointer()
         .onTapGesture(count: 2) { if let number = row.number { actions.callNumber(number) } }
         .onTapGesture { actions.select(row.id) }
         .onHover { hovering = $0 }
@@ -952,11 +876,23 @@ private struct CallsRowView: View {
                 }
             }
         case let .recent(call):
+            let address = call.name != nil ? call.address : nil
+            let timing = [callsRelativeTime(call.at, now: model.now, locale: locale), callsDuration(call.duration, locale: locale)]
+                .compactMap { $0 }.joined(separator: " \u{00B7} ")
             HStack(spacing: 5) {
                 Image(systemName: call.type.symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(row.isMissed ? c.warn : c.on2)
-                Text(([call.name != nil ? call.address : nil, callsRelativeTime(call.at, now: model.now), callsDuration(call.duration)] as [String?])
-                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
-                    .font(BrandFont.body(11)).foregroundStyle(row.isMissed ? c.warn : c.on2).lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    if let address, !address.isEmpty {
+                        Text(address + " \u{00B7} " + timing)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(address)
+                            Text(timing)
+                        }
+                    } else {
+                        Text(timing)
+                    }
+                }
+                .font(BrandFont.body(11)).foregroundStyle(row.isMissed ? c.warn : c.on2).lineLimit(1)
                 if model.showsSims, let sub = call.subId, let slot = model.sims.first(where: { $0.subId == sub })?.slot {
                     Text("\(slot + 1)").font(BrandFont.body(9, .semibold)).foregroundStyle(c.on2)
                         .frame(width: 14, height: 14).background(Circle().fill(c.s3))
@@ -1038,11 +974,11 @@ private struct RowAction: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(tint == .call ? c.tgi : Color(hex: c.isDark ? 0x5EF2B2 : 0x0B7A3E))
+                .foregroundStyle(tint == .call ? c.tgi : c.good)
                 .frame(width: 30, height: 30)
                 .background(Circle().fill(tint == .call ? c.tg : c.s3))
         }
-        .buttonStyle(PressScaleStyle())
+        .buttonStyle(MacActionStyle(radius: 100))
         .help(help)
         .accessibilityLabel(help)
     }
@@ -1160,7 +1096,7 @@ struct CallsPanelButton: View {
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(c.olv, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressScaleStyle())
+        .buttonStyle(MacActionStyle())
         .help(L10n.text("calls.entry.help", fallback: "Call through your device from this Mac"))
     }
 }

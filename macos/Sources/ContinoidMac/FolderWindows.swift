@@ -98,7 +98,7 @@ struct FolderSendSheetView: View {
         }
         .padding(20)
         .frame(width: 640)
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
     }
 
     private var placesList: some View {
@@ -135,7 +135,7 @@ struct FolderSendSheetView: View {
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(place.placeId == state.placeID ? c.tb : Color.clear))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MacActionStyle())
                 .disabled(!place.available)
             }
             Spacer(minLength: 0)
@@ -176,15 +176,10 @@ struct FolderSendSheetView: View {
                         } else {
                             TextField(L10n.text("folders.sheet.newFolderName", fallback: "Folder name"),
                                       text: Binding(get: { state.newFolderName }, set: actions.setNewFolderName))
-                                .textFieldStyle(.plain)
+                                .textFieldStyle(.roundedBorder)
                                 .onSubmit { if !state.creating { actions.createFolder() } }
                         }
                     }
-                    .font(BrandFont.body(13))
-                    .padding(.horizontal, 8)
-                    .frame(height: 26)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(c.bg))
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(c.pri, lineWidth: 1.5))
                     Button(L10n.text("folders.sheet.create", fallback: "Create"), action: actions.createFolder)
                         .buttonStyle(PillButtonStyle(kind: .tonal, height: 26))
                         .disabled(state.creating || state.newFolderName.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -198,14 +193,14 @@ struct FolderSendSheetView: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(c.olv, lineWidth: 1))
     }
 
-    private func pathButton(_ title: String, depth: Int) -> some View {
-        Button { actions.goTo(depth) } label: {
-            Text(title)
-                .font(BrandFont.body(13, depth == state.path.count ? .semibold : .regular))
-                .foregroundStyle(depth == state.path.count ? c.on : c.pri)
+    @ViewBuilder private func pathButton(_ title: String, depth: Int) -> some View {
+        if depth == state.path.count {
+            Text(title).font(BrandFont.body(13, .semibold)).foregroundStyle(c.on).lineLimit(1)
+        } else {
+            Button(title) { actions.goTo(depth) }
+                .buttonStyle(MacLinkStyle())
                 .lineLimit(1)
         }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder private var folderList: some View {
@@ -240,7 +235,7 @@ struct FolderSendSheetView: View {
                         .padding(.horizontal, 4)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MacActionStyle())
                 }
                 if state.hasMore {
                     Button(L10n.text("folders.sheet.more", fallback: "Show more"), action: actions.loadMore)
@@ -418,7 +413,7 @@ struct FolderConflictView: View {
         }
         .padding(20)
         .frame(width: 520)
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
     }
 
     @ViewBuilder private var countdown: some View {
@@ -563,7 +558,7 @@ struct BrandCheckboxStyle: ToggleStyle {
             Toggle(isOn: configuration.$isOn) {
                 configuration.label
             }
-            .toggleStyle(.checkbox)
+            .toggleStyle(.checkbox).macClickPointer()
         } else {
             Button { configuration.isOn.toggle() } label: {
                 HStack(spacing: 6) {

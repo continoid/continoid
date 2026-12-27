@@ -313,7 +313,7 @@ private struct AgentBlock: View {
             .padding(.vertical, 10)
             .contentShape(Rectangle())
         }
-        .buttonStyle(AgentHeaderPressStyle())
+        .buttonStyle(MacActionStyle())
         .settingsSearchAnchor(agent.name)
         .accessibilityLabel(agent.name)
         .accessibilityHint(open ? L10n.agents("mac.hide", fallback: "Hide permissions and activity")
@@ -348,18 +348,6 @@ private struct AgentBlock: View {
                 }
             }
         }
-    }
-}
-
-/// A wide row dims a little while pressed (a full-width scale would jump); reduced motion keeps it still.
-private struct AgentHeaderPressStyle: ButtonStyle {
-    @Environment(\.brandReduceMotion) private var reduce
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.7 : 1)
-            .scaleEffect(configuration.isPressed && !reduce ? 0.99 : 1)
-            .animation(reduce ? nil : BrandMotion.small, value: configuration.isPressed)
     }
 }
 
@@ -415,7 +403,7 @@ private struct AgentTabs: View {
                     Text(item.title).tag(item)
                 }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.segmented).macClickPointer()
             .labelsHidden()
             .fixedSize()
         } else {
@@ -461,21 +449,28 @@ private struct AgentGrantRow: View {
     var body: some View {
         let grant = agent.grant(key)
         let isOn = AgentsMirrorRules.shownOn(grant, pending: pending, now: now)
-        Toggle(isOn: Binding(get: { isOn }, set: { change($0) })) {
-            HStack(spacing: 10) {
-                RowText(title: AgentsText.grantTitle(key), subtitle: AgentsText.grantDetail(key, agent: agent))
-                Text(pending == nil ? AgentsText.state(grant, now: now)
-                                    : String(format: L10n.agents("mac.pending", fallback: "Changing on %1$@"), phoneName))
-                    .font(BrandFont.body(12, .medium))
-                    .foregroundStyle(grant?.state == .waiting && pending == nil ? c.tpi : c.on2)
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 200, alignment: .trailing)
-                    .animation(nil, value: pending)
-            }
+        let title = AgentsText.grantTitle(key)
+        let state = pending == nil ? AgentsText.state(grant, now: now)
+            : String(format: L10n.agents("mac.pending", fallback: "Changing on %1$@"), phoneName)
+        HStack(spacing: 10) {
+            RowText(title: title, subtitle: AgentsText.grantDetail(key, agent: agent), switchLabel: true)
+            Text(state)
+                .font(BrandFont.body(12, .medium))
+                .foregroundStyle(grant?.state == .waiting && pending == nil ? c.tpi : c.on2)
+                .multilineTextAlignment(.trailing)
+                .frame(maxWidth: 200, alignment: .trailing)
+                .animation(nil, value: pending)
+                .allowsHitTesting(false)
+            Toggle(title, isOn: Binding(get: { isOn }, set: change))
+                .labelsHidden()
+                .toggleStyle(BrandSwitchStyle())
+                .fixedSize()
+                .accessibilityLabel(title)
+                .accessibilityValue(state)
         }
-        .toggleStyle(BrandSwitchStyle())
         .padding(.vertical, 8)
         .frame(minHeight: 44)
+        .macSwitchRow(isOn: isOn, set: change)
         .settingsSearchAnchor(AgentsText.grantTitle(key))
         .overlay(alignment: .top) { Rectangle().fill(c.olv).frame(height: 1) }
         .opacity(pending == nil ? 1 : 0.7)

@@ -534,6 +534,8 @@ final class PhoneMediaCellView: NSView {
         CATransaction.commit()
     }
 
+    override func resetCursorRects() { registerVisibleCursor(.pointingHand) }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }

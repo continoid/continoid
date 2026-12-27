@@ -177,7 +177,7 @@ struct AutoUpdateSettingsRows: View {
     @Environment(\.brand) private var c
 
     var body: some View {
-        SettingsToggle(title: AutoUpdateText.title, info: AutoUpdateText.subtitle, isOn: display.enabled, set: set)
+        SettingsToggle(title: AutoUpdateText.title, isOn: display.enabled, set: set)
             .disabled(!display.available)
         let lines = AutoUpdateText.statusLines(display)
         if !lines.isEmpty {
@@ -376,7 +376,7 @@ struct AutoUpdateNoticeView: View {
                         .background(Circle().fill(c.s3))
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MacActionStyle(radius: 100))
                 .help(L10n.text("action.close", fallback: "Close"))
                 .accessibilityLabel(L10n.text("action.close", fallback: "Close"))
             }

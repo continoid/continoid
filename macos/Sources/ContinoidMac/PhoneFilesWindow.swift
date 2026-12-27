@@ -32,7 +32,7 @@ enum PhoneFilesWindowController {
         if let section { model.section = section }
         let promises = PhoneFilePromises(model: model)
         let window = PhoneFilesNSWindow(contentRect: NSRect(origin: .zero, size: PhoneFilesWindowView.size),
-                                        styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                        styleMask: ContinoidWindows.splitWindowStyle,
                                         backing: .buffered, defer: false)
         let root = PhoneFilesLiveView(model: model, promises: promises,
                                       quickLook: { [weak window] entries in quickLook(entries, model: model, window: window) },
@@ -42,11 +42,8 @@ enum PhoneFilesWindowController {
         hosting.sizingOptions = []
         window.contentViewController = hosting
         window.title = L10n.text("phonefiles.window", fallback: "Android files")
-        window.titlebarHeaderHeight = 56
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 760, height: 480)
+        window.contentMinSize = NSSize(width: 760, height: 480)
         window.setContentSize(PhoneFilesWindowView.size)
         window.setFrameAutosaveName("ContinoidPhoneFilesWindow")
         if window.frame.origin == .zero { window.center() }
@@ -120,7 +117,6 @@ private struct PhoneFilesLiveView: View {
             PhoneFilesWindowView(model: model, promises: promises, quickLook: quickLook, showInFinder: showInFinder,
                                  openDevices: openDevices)
         }
-        .ignoresSafeArea()
     }
 }
 

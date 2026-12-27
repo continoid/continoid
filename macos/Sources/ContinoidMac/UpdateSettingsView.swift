@@ -13,16 +13,10 @@ struct UpdatesPane: View {
                 .settingsSearchAnchor(SettingsSearchRegistry.checkForUpdates)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
-                    HStack(spacing: 6) {
-                        Text(L10n.text("updates.channel", fallback: "Release channel"))
-                            .font(BrandFont.body(13, .medium))
-                            .foregroundStyle(c.on)
-                        SettingsInfoButton(
-                            title: L10n.text("updates.channel", fallback: "Release channel"),
-                            text: L10n.text("updates.channel.note", fallback: "Switching to a steadier channel waits for its next release; nothing is downgraded.")
-                        )
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(L10n.text("updates.channel", fallback: "Release channel"))
+                        .font(BrandFont.body(13, .medium))
+                        .foregroundStyle(c.on)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     ChannelPicker(selected: model.channel, onSelect: actions.setChannel)
                         .frame(width: 282)
                 }
@@ -46,7 +40,6 @@ struct UpdatesPane: View {
                 .settingsSearchAnchor(L10n.text("updateAll.devices", fallback: "Your devices"))
             SettingsToggle(
                 title: L10n.text("updates.remoteStart", fallback: "Let paired devices start updates on this Mac"),
-                info: L10n.text("updates.remoteStart.detail", fallback: "Only starts Continoid\u{2019}s own signed update from this Mac\u{2019}s channel."),
                 isOn: model.remoteStartUpdates && model.updatesAvailable,
                 set: actions.setRemoteStartUpdates
             )
@@ -112,7 +105,7 @@ private struct UpdateStatusCard: View {
                             .foregroundStyle(c.pri)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(MacLinkStyle())
                         .padding(.leading, 48)
                     }
                     Spacer(minLength: 0)
@@ -254,7 +247,7 @@ private struct ReleaseNotesList: View {
                         .foregroundStyle(c.pri)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MacLinkStyle())
                 .padding(.top, 2)
             }
         }
@@ -335,7 +328,7 @@ private struct ChannelPicker: View {
                     Text(channel.title).tag(channel)
                 }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.segmented).macClickPointer()
             .labelsHidden()
         } else {
             HStack(spacing: 2) {
@@ -357,7 +350,7 @@ private struct ChannelPicker: View {
                         .background {
                             if on {
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(c.isDark ? Color(hex: 0x2A3242) : c.s1)
+                                    .fill(c.s1)
                                     .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
                             }
                         }
@@ -414,24 +407,24 @@ struct UpdateFlowButtons: View {
     }
 }
 
-/// Thin progress track in brand colours. Nil progress draws a short static segment.
+/// A nil fraction uses the system's indeterminate progress indicator.
 struct UpdateProgressBar: View {
     let progress: Double?
-    @Environment(\.brand) private var c
+    @Environment(\.snapshotRendering) private var snapshot
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule().fill(c.s3)
-                Capsule()
-                    .fill(LinearGradient(colors: [BrandPalette.auroraPurple, BrandPalette.auroraGreen], startPoint: .leading, endPoint: .trailing))
-                    .frame(width: max(6, proxy.size.width * (progress ?? 0.3)))
-                    .opacity(progress == nil ? 0.6 : 1)
-            }
+        let value = progress.map { min(1, max(0, $0)) }
+        if snapshot {
+            Capsule().fill(.quaternary)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Color.accentColor).scaleEffect(x: value ?? 0.3, anchor: .leading)
+                }
+                .frame(height: 4)
+        } else {
+            ProgressView(value: value)
+                .progressViewStyle(.linear)
+                .controlSize(.small)
         }
-        .frame(height: 4)
-        .accessibilityElement()
-        .accessibilityValue(progress.map { "\(Int(($0 * 100).rounded())) %" } ?? "")
     }
 }
 

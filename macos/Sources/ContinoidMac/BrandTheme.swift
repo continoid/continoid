@@ -2,92 +2,41 @@ import AppKit
 import CoreText
 import SwiftUI
 
-/*
- * Native macOS Liquid Glass & vibrancy theme tokens for ContinoidMac, with Midnight Aurora
- * accents, native SF Pro typography, and macOS 26+ Liquid Glass / NSVisualEffectView
- * surfaces. Controls stay pure SwiftUI where screenshot tests render with ImageRenderer.
- */
-
+/// Semantic colors resolve in the hosting window, including inactive and increased-contrast appearances.
 struct BrandPalette: Equatable {
-    let bg, s1, s2, s3, s4: Color
-    let on, on2: Color
-    let ol, olv: Color
-    let pri, onpri, good: Color
-    let tp, tpi, tb, tbi, tg, tgi: Color
-    let warn: Color
-    let panel, panelBorder: Color
-    let switchOn, switchThumb, switchOff: Color
-    let ringGap: Color
     let isDark: Bool
+    var bg: Color { isDark ? Color(hex: 0x1A1C21) : Color(hex: 0xF2F5F8) }
+    var s1: Color { Color.white.opacity(isDark ? 0.085 : 0.76) }
+    let s2 = Color(nsColor: .quaternaryLabelColor).opacity(0.5)
+    let s3 = Color(nsColor: .quaternaryLabelColor)
+    let s4 = Color(nsColor: .tertiaryLabelColor)
+    let on = Color(nsColor: .labelColor)
+    let on2 = Color(nsColor: .secondaryLabelColor)
+    let ol = Color(nsColor: .separatorColor)
+    let olv = Color(nsColor: .separatorColor).opacity(0.7)
+    let pri = Color.accentColor
+    let onpri = Color(nsColor: .alternateSelectedControlTextColor)
+    let good = Color(nsColor: .systemGreen)
+    let warn = Color(nsColor: .systemRed)
+    var tpi: Color { Color(hex: isDark ? 0xDFAAFF : 0x7A2EA6) }
+    var tbi: Color { Color(hex: isDark ? 0x64D2FF : 0x005EC4) }
+    var tgi: Color { Color(hex: isDark ? 0x5EE87D : 0x157A40) }
+    var tp: Color { Color.purple.opacity(isDark ? 0.20 : 0.14) }
+    var tb: Color { Color.blue.opacity(isDark ? 0.20 : 0.13) }
+    var tg: Color { good.opacity(isDark ? 0.18 : 0.16) }
+    var panel: Color { isDark ? Color(hex: 0x212329) : Color(hex: 0xFAFAFA) }
+    var panelBorder: Color { isDark ? .white.opacity(0.16) : .black.opacity(0.10) }
+    var switchOn: Color { pri }
+    var switchThumb: Color { .white }
+    var switchOff: Color { s4 }
 
-    static let midnight = Color(hex: 0x050B18)
-    static let frost = Color(hex: 0xF4F7FA)
-    static let auroraBlue = Color(hex: 0x54C7F5)
-    static let auroraGreen = Color(hex: 0x5EF2B2)
-    static let auroraPurple = Color(hex: 0x9B7CFF)
-
-    static let dark = BrandPalette(
-        bg: Color(red: 0.10, green: 0.11, blue: 0.13),
-        s1: Color.white.opacity(0.085),
-        s2: Color.white.opacity(0.055),
-        s3: Color.white.opacity(0.11),
-        s4: Color.white.opacity(0.16),
-        on: Color.white.opacity(0.95),
-        on2: Color.white.opacity(0.64),
-        ol: Color.white.opacity(0.15),
-        olv: Color.white.opacity(0.09),
-        pri: Color(hex: 0x47BFFF),
-        onpri: Color(hex: 0x06101B),
-        good: Color(hex: 0x32D74B),
-        tp: Color(hex: 0xBF5AF2).opacity(0.20), tpi: Color(hex: 0xDFAAFF),
-        tb: Color(hex: 0x0A84FF).opacity(0.20), tbi: Color(hex: 0x64D2FF),
-        tg: Color(hex: 0x30D158).opacity(0.18), tgi: Color(hex: 0x5EE87D),
-        warn: Color(hex: 0xFF6961),
-        panel: Color(red: 0.13, green: 0.14, blue: 0.16).opacity(0.88),
-        panelBorder: Color.white.opacity(0.16),
-        switchOn: Color(hex: 0x38B6FF), switchThumb: Color.white, switchOff: Color.white.opacity(0.16),
-        ringGap: Color(red: 0.12, green: 0.13, blue: 0.15),
-        isDark: true
-    )
-
-    static let light = BrandPalette(
-        bg: Color(red: 0.95, green: 0.96, blue: 0.97),
-        s1: Color.white.opacity(0.76),
-        s2: Color.black.opacity(0.048),
-        s3: Color.black.opacity(0.075),
-        s4: Color.black.opacity(0.11),
-        on: Color(white: 0.08),
-        on2: Color(white: 0.36),
-        ol: Color.black.opacity(0.11),
-        olv: Color.black.opacity(0.07),
-        pri: Color(hex: 0x007AFF),
-        onpri: Color.white,
-        good: Color(hex: 0x1D8F4E),
-        tp: Color(hex: 0xAF52DE).opacity(0.14), tpi: Color(hex: 0x7A2EA6),
-        tb: Color(hex: 0x007AFF).opacity(0.13), tbi: Color(hex: 0x005EC4),
-        tg: Color(hex: 0x28CD41).opacity(0.16), tgi: Color(hex: 0x157A40),
-        warn: Color(hex: 0xD93025),
-        panel: Color(white: 0.98).opacity(0.86),
-        panelBorder: Color.black.opacity(0.10),
-        switchOn: Color(hex: 0x007AFF), switchThumb: Color.white, switchOff: Color.black.opacity(0.14),
-        ringGap: Color.white.opacity(0.92),
-        isDark: false
-    )
-
-    /// Kept for API compatibility; matches dark translucent palette.
-    static let band = BrandPalette.dark
-
+    static let light = BrandPalette(isDark: false)
+    static let dark = BrandPalette(isDark: true)
     static func forScheme(_ scheme: ColorScheme) -> BrandPalette { scheme == .dark ? .dark : .light }
 
-    /// The aurora gradient: purple, blue, green.
-    static let auroraStops: [Gradient.Stop] = [
-        .init(color: auroraPurple, location: 0),
-        .init(color: auroraBlue, location: 0.55),
-        .init(color: auroraGreen, location: 1),
-    ]
-    static var aurora: LinearGradient {
-        LinearGradient(stops: auroraStops, startPoint: UnitPoint(x: 0, y: 0.36), endPoint: UnitPoint(x: 1, y: 0.64))
-    }
+    static let auroraBlue = Color(hex: 0x54C7F5)
+    static let auroraPurple = Color(hex: 0x9B7CFF)
+    static let auroraGreen = Color(hex: 0x5EF2B2)
 }
 
 extension Color {
@@ -144,7 +93,7 @@ struct BrandRoot<Content: View>: View {
         content
             .environment(\.brand, BrandPalette.forScheme(scheme))
             .environment(\.brandReduceMotion, reduceMotion || systemReduceMotion)
-            .font(BrandFont.body(13))
+            .font(.body)
     }
 }
 
@@ -218,66 +167,15 @@ private extension BrandFont.Weight {
 
 // MARK: - Motion
 
-/// Springs from the design's motion table (Expressive Snap; mass 1). A Compose spring
-/// (damping ratio z, stiffness k) is SwiftUI's interpolating spring with damping 2z*sqrt(k).
 enum BrandMotion {
-    static func spring(_ dampingRatio: Double, _ stiffness: Double) -> Animation {
-        .interpolatingSpring(mass: 1, stiffness: stiffness, damping: 2 * dampingRatio * stiffness.squareRoot(), initialVelocity: 0)
-    }
+    static let pop = Animation.spring(response: 0.28, dampingFraction: 0.78)
+    static let small = Animation.spring(response: 0.24, dampingFraction: 0.86)
+    static let effects = Animation.easeOut(duration: 0.12)
+    static let page = Animation.easeInOut(duration: 0.2)
+    static let fade = Animation.linear(duration: 0.12)
 
-    /// New stream item, selected ring, menus popping in.
-    static let pop = spring(0.5, 600)
-    /// Items sliding down, presses, small moves.
-    static let small = spring(0.6, 800)
-    /// Opacity and route cross-fades.
-    static let effects = spring(1.0, 1600)
-    /// Pages and the stream swap: shared axis.
-    static let page = spring(0.8, 380)
-    /// Reduced motion: a 150 ms cross-fade on the Sharp curve.
-    static let fade = Animation.timingCurve(0.33, 0, 0.67, 1, duration: 0.15)
-
-    static let arriveRise: CGFloat = 24
-    static let arriveScale: CGFloat = 0.7
-    static let pressScale: CGFloat = 0.92
-
-    /// The animation for a change, or the reduced-motion cross-fade.
     static func animation(_ animation: Animation, reduce: Bool) -> Animation { reduce ? fade : animation }
-
-    /// A new item drops from 24 pt above and grows from 0.7; reduced motion only fades.
-    static func arrival(reduce: Bool) -> AnyTransition {
-        guard !reduce else { return .opacity }
-        return .asymmetric(
-            insertion: .modifier(
-                active: ArrivalModifier(progress: 0),
-                identity: ArrivalModifier(progress: 1)
-            ),
-            removal: .opacity
-        )
-    }
-}
-
-private struct ArrivalModifier: ViewModifier {
-    let progress: CGFloat
-
-    func body(content: Content) -> some View {
-        let scale = BrandMotion.arriveScale + (1 - BrandMotion.arriveScale) * progress
-        content
-            .scaleEffect(scale, anchor: .top)
-            .offset(y: -(1 - progress) * BrandMotion.arriveRise)
-            .opacity(progress)
-    }
-}
-
-/// Presses to 0.92 on spring(0.6, 800); reduced motion keeps the size.
-struct PressScaleStyle: ButtonStyle {
-    @Environment(\.brandReduceMotion) private var reduce
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduce ? BrandMotion.pressScale : 1)
-            .opacity(configuration.isPressed && reduce ? 0.8 : 1)
-            .animation(reduce ? nil : BrandMotion.small, value: configuration.isPressed)
-    }
+    static func arrival(reduce: Bool) -> AnyTransition { .opacity }
 }
 
 // MARK: - App mark
@@ -338,60 +236,17 @@ struct AuroraMark: View {
     }()
 }
 
-// MARK: - Device ring
-
-/// A device glyph inside a ring whose style shows how it is reached.
-struct DeviceRingView: View {
-    let state: RingState
-    let platform: String?
-    var size: CGFloat = 36
-    @Environment(\.brand) private var c
+/// A plain system symbol. The adjacent status text describes the connection.
+struct MacDeviceIcon: View {
+    var platform: String? = nil
+    let size: CGFloat
 
     var body: some View {
-        ZStack {
-            ring
-            Circle()
-                .fill(c.ringGap)
-                .padding(3)
-            Circle()
-                .fill(c.s3)
-                .padding(6)
-            Image(systemName: symbol)
-                .font(.system(size: size * 0.4, weight: .medium))
-                .foregroundStyle(state == .offline ? c.on2 : c.on)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-
-    @ViewBuilder private var ring: some View {
-        switch state {
-        case .connected:
-            Circle().fill(AngularGradient(
-                colors: [BrandPalette.auroraPurple, BrandPalette.auroraBlue, BrandPalette.auroraGreen, BrandPalette.auroraPurple],
-                center: .center,
-                startAngle: .degrees(110),
-                endAngle: .degrees(470)
-            ))
-        case .connecting, .privateNetwork:
-            Circle().fill(BrandPalette.auroraBlue)
-        case .nearby:
-            Circle()
-                .strokeBorder(c.good, style: StrokeStyle(lineWidth: 2, dash: [3.2, 2.6]))
-                .padding(0.5)
-        case .relay:
-            Circle()
-                .strokeBorder(BrandPalette.auroraPurple, style: StrokeStyle(lineWidth: 3, dash: [3, 3]))
-        case .offline:
-            Circle().fill(c.ol)
-        }
-    }
-
-    private var symbol: String {
-        switch platform {
-        case "macos": "laptopcomputer"
-        default: "smartphone"
-        }
+        Image(systemName: platform == "macos" ? "laptopcomputer" : "iphone")
+            .font(.system(size: size * 0.78, weight: .regular))
+            .foregroundStyle(.secondary)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 
@@ -399,7 +254,7 @@ struct DeviceRingView: View {
 
 /// The toggle switch: native macOS NSSwitch in the live app, pure SwiftUI track for ImageRenderer snapshots.
 struct BrandSwitchStyle: ToggleStyle {
-    var scale: CGFloat = 0.75
+    var compact = false
     @Environment(\.brand) private var c
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.brandReduceMotion) private var reduce
@@ -407,17 +262,9 @@ struct BrandSwitchStyle: ToggleStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         if !snapshot {
-            HStack(spacing: 12) {
-                configuration.label
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Toggle(isOn: configuration.$isOn) { EmptyView() }
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(scale <= 0.65 ? .mini : .small)
-                    .accessibilityValue(configuration.isOn ? L10n.text("action.on", fallback: "On") : L10n.text("action.off", fallback: "Off"))
-            }
-            .accessibilityElement(children: .combine)
-            .switchAccessibility(isOn: configuration.isOn)
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .toggleStyle(.switch).macClickPointer()
+                .controlSize(compact ? .mini : .small)
         } else {
             let toggle = {
                 guard isEnabled else { return }
@@ -440,19 +287,18 @@ struct BrandSwitchStyle: ToggleStyle {
     }
 
     private func track(isOn: Bool) -> some View {
-        ZStack(alignment: .leading) {
-            Capsule()
-                .fill(isOn ? c.switchOn : c.switchOff)
-                .overlay(Capsule().strokeBorder(isOn ? Color.clear : c.ol, lineWidth: 1))
-            Circle()
-                .fill(c.switchThumb)
-                .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
-                .frame(width: 24, height: 24)
-                .offset(x: isOn ? 24 : 4)
-        }
-        .frame(width: 52, height: 32)
-        .scaleEffect(scale)
-        .frame(width: 52 * scale, height: 32 * scale)
+        // The system switch uses a wide sliding thumb. Match its proportions in ImageRenderer.
+        let height: CGFloat = compact ? 16 : 20
+        let width = height * 2.15
+        return Capsule()
+            .fill(isOn ? c.switchOn : c.switchOff)
+            .frame(width: width, height: height)
+            .overlay(alignment: isOn ? .trailing : .leading) {
+                Capsule().fill(c.switchThumb)
+                    .frame(width: height * 1.32, height: height - 4)
+                    .shadow(color: .black.opacity(0.15), radius: 1, y: 0.5)
+                    .padding(.horizontal, 2)
+            }
     }
 }
 
@@ -481,19 +327,17 @@ enum PillKind {
     case gradient, tonal, accent, outline, neutral, danger, good
 }
 
-/// Native macOS push buttons by default, with pure SwiftUI pills for custom styling and snapshots.
+/// Use native push buttons. ImageRenderer needs a drawn stand-in for AppKit controls.
 struct PillButtonStyle: PrimitiveButtonStyle {
     var kind: PillKind = .tonal
     var height: CGFloat = 32
     var horizontalPadding: CGFloat = 14
-    var usesNativeStyle = true
     @Environment(\.brand) private var c
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.brandReduceMotion) private var reduce
     @Environment(\.snapshotRendering) private var snapshot
 
     func makeBody(configuration: Configuration) -> some View {
-        if snapshot || !usesNativeStyle {
+        if snapshot {
             Button(role: configuration.role, action: configuration.trigger) {
                 configuration.label
                     .font(BrandFont.body(13, .semibold))
@@ -516,46 +360,25 @@ struct PillButtonStyle: PrimitiveButtonStyle {
     @ViewBuilder
     private func nativeButton(_ configuration: Configuration) -> some View {
         let size: ControlSize = height <= 25 ? .small : (height >= 34 ? .large : .regular)
-        switch kind {
-        case .gradient:
-            Button(role: configuration.role, action: configuration.trigger) {
-                configuration.label.lineLimit(1)
+        let button = Button(role: kind == .danger ? .destructive : configuration.role, action: configuration.trigger) {
+            configuration.label.lineLimit(1)
+        }
+        .controlSize(size)
+        .macClickPointer()
+        if #available(macOS 26, *), height >= 32 {
+            switch kind {
+            case .gradient, .accent: button.buttonStyle(.glassProminent)
+            case .good: button.buttonStyle(.glassProminent).tint(.green)
+            case .danger: button.buttonStyle(.glass).tint(.red)
+            case .tonal, .neutral, .outline: button.buttonStyle(.glass)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(size)
-        case .tonal:
-            Button(role: configuration.role, action: configuration.trigger) {
-                configuration.label.lineLimit(1)
+        } else {
+            switch kind {
+            case .gradient, .accent: button.buttonStyle(.borderedProminent)
+            case .good: button.buttonStyle(.borderedProminent).tint(.green)
+            case .danger: button.buttonStyle(.bordered).tint(.red)
+            case .tonal, .neutral, .outline: button.buttonStyle(.bordered)
             }
-            .buttonStyle(.bordered)
-            .controlSize(size)
-        case .accent:
-            Button(role: configuration.role, action: configuration.trigger) {
-                configuration.label.lineLimit(1)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.accentColor)
-            .controlSize(size)
-        case .outline, .neutral:
-            Button(role: configuration.role, action: configuration.trigger) {
-                configuration.label.lineLimit(1)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(size)
-        case .danger:
-            Button(role: .destructive, action: configuration.trigger) {
-                configuration.label.lineLimit(1)
-            }
-            .buttonStyle(.bordered)
-            .tint(.red)
-            .controlSize(size)
-        case .good:
-            Button(role: configuration.role, action: configuration.trigger) {
-                configuration.label.lineLimit(1)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.green)
-            .controlSize(size)
         }
     }
 
@@ -590,6 +413,7 @@ struct PillButtonStyle: PrimitiveButtonStyle {
 struct MacVibrancyView: View {
     var material: NSVisualEffectView.Material = .underWindowBackground
     var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
+    var isWindowBackdrop = false
     @Environment(\.snapshotRendering) private var snapshot
     @Environment(\.brand) private var c
 
@@ -597,19 +421,31 @@ struct MacVibrancyView: View {
         if snapshot {
             c.bg
         } else {
-            Representable(material: material, blendingMode: blendingMode)
+            Representable(material: material, blendingMode: blendingMode, isWindowBackdrop: isWindowBackdrop)
         }
     }
 
     private struct Representable: NSViewRepresentable {
         let material: NSVisualEffectView.Material
         let blendingMode: NSVisualEffectView.BlendingMode
+        let isWindowBackdrop: Bool
+
+        // Only a full-window material owns its window's backing. A sidebar
+        // or a clipped popover should never clear the rest of its host.
+        private final class WindowMaterial: NSVisualEffectView {
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                guard let window else { return }
+                window.isOpaque = false
+                window.backgroundColor = .clear
+            }
+        }
 
         func makeNSView(context: Context) -> NSVisualEffectView {
-            let view = NSVisualEffectView()
+            let view = isWindowBackdrop ? WindowMaterial() : NSVisualEffectView()
             view.material = material
             view.blendingMode = blendingMode
-            view.state = .active
+            view.state = isWindowBackdrop ? .active : .followsWindowActiveState
             view.isEmphasized = false
             return view
         }
@@ -617,125 +453,26 @@ struct MacVibrancyView: View {
         func updateNSView(_ view: NSVisualEffectView, context: Context) {
             if view.material != material { view.material = material }
             if view.blendingMode != blendingMode { view.blendingMode = blendingMode }
-            if view.state != .active { view.state = .active }
         }
     }
 }
 
-/// Ensures the hosting NSWindow allows desktop blur / Liquid Glass to bleed cleanly through.
-private struct MacWindowTransparencyBridge: NSViewRepresentable {
-    func makeNSView(context: Context) -> BridgeView { BridgeView() }
-    func updateNSView(_ nsView: BridgeView, context: Context) {}
-
-    final class BridgeView: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard let window else { return }
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            (window as? ContinoidChromeWindow)?.placeWindowButtons()
-            ContinoidWindows.ensureTitlebarAboveContent(window)
-            DispatchQueue.main.async { [weak window] in
-                (window as? ContinoidChromeWindow)?.placeWindowButtons()
-                ContinoidWindows.ensureTitlebarAboveContent(window)
-            }
-        }
-    }
-}
-
-/// Drag target for custom full-size titlebar headers; supports dragging and double-click zoom/minimize.
-struct ContinoidWindowDragArea: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { DragView() }
-    func updateNSView(_ nsView: NSView, context: Context) {}
-
-    final class DragView: NSView {
-        override var mouseDownCanMoveWindow: Bool { true }
-
-        override func mouseDown(with event: NSEvent) {
-            guard let window else { return }
-            if event.clickCount == 2 {
-                switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
-                case "Minimize": window.performMiniaturize(nil)
-                case "None": break
-                default: window.performZoom(nil)
-                }
-            } else {
-                window.performDrag(with: event)
-            }
-        }
-    }
-}
-
-/// Specular highlight hairline rim that gives glass & translucent cards native macOS depth.
-struct MacGlassSpecularRim: View {
-    var cornerRadius: CGFloat
-    @Environment(\.brand) private var c
-
-    var body: some View {
-        let top = Color.white.opacity(c.isDark ? 0.24 : 0.65)
-        let bottom = Color.white.opacity(c.isDark ? 0.06 : 0.18)
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .strokeBorder(
-                LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom),
-                lineWidth: 1
-            )
-            .allowsHitTesting(false)
-    }
-}
-
-/// Native macOS Liquid Glass surface on macOS 26+, falling back to frosted Material + specular
-/// rim on earlier releases and during ImageRenderer snapshots.
-struct MacGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
+/// AppKit supplies the highlights and borders for glass surfaces.
+private struct MacGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     let shape: S
-    var material: Material = .ultraThinMaterial
-    var interactive: Bool = false
-    var tint: Color? = nil
-    var showBorder: Bool = true
+    let material: Material
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.snapshotRendering) private var snapshot
     @Environment(\.brand) private var c
 
     func body(content: Content) -> some View {
-        if snapshot {
-            content
-                .background(shape.fill(c.panel))
-                .overlay {
-                    if showBorder {
-                        shape.strokeBorder(c.panelBorder, lineWidth: 1)
-                    }
-                }
+        if snapshot || reduceTransparency {
+            content.background(c.bg, in: shape)
+                .overlay(shape.strokeBorder(c.ol).allowsHitTesting(false))
         } else if #available(macOS 26.0, *) {
-            let base = Glass.regular
-            let tinted = tint.map { base.tint($0) } ?? base
-            let glass = interactive ? tinted.interactive() : tinted
-            content
-                .glassEffect(glass, in: shape)
+            content.glassEffect(.regular, in: shape)
         } else {
-            content
-                .background {
-                    shape.fill(material)
-                        .overlay(shape.fill(c.isDark ? Color.white.opacity(0.03) : Color.white.opacity(0.28)).allowsHitTesting(false))
-                }
-                .overlay {
-                    if let tint {
-                        shape.fill(tint.opacity(0.14)).allowsHitTesting(false)
-                    }
-                }
-                .overlay {
-                    if showBorder {
-                        shape.strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(c.isDark ? 0.24 : 0.72),
-                                    Color.white.opacity(c.isDark ? 0.06 : 0.16),
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 1
-                        )
-                        .allowsHitTesting(false)
-                    }
-                }
+            content.background(material, in: shape)
         }
     }
 }
@@ -746,22 +483,20 @@ struct MacFloatingGlassBackdrop: View {
     var cornerRadius: CGFloat = 20
     var tint: NSColor? = nil
     var material: NSVisualEffectView.Material = .popover
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.snapshotRendering) private var snapshot
     @Environment(\.brand) private var c
 
     var body: some View {
-        if snapshot {
+        if snapshot || reduceTransparency {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(c.panel)
                 .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(c.panelBorder, lineWidth: 1))
         } else if #available(macOS 26.0, *) {
             GlassRepresentable(cornerRadius: cornerRadius, tint: tint)
         } else {
-            ZStack {
-                MacVibrancyView(material: material, blendingMode: .behindWindow)
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                MacGlassSpecularRim(cornerRadius: cornerRadius)
-            }
+            MacVibrancyView(material: material)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         }
     }
 
@@ -785,67 +520,31 @@ struct MacFloatingGlassBackdrop: View {
     }
 }
 
+private struct MacWindowBackdrop: View {
+    let material: NSVisualEffectView.Material
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    var body: some View {
+        if opaque {
+            Color(nsColor: .windowBackgroundColor)
+        } else {
+            MacVibrancyView(material: material, isWindowBackdrop: true)
+        }
+    }
+}
+
 extension View {
-    /// Applies a translucent NSVisualEffectView backdrop and enables transparent NSWindow chrome.
     func macWindowBackdrop(_ material: NSVisualEffectView.Material = .underWindowBackground) -> some View {
-        self
-            .background {
-                ZStack {
-                    MacVibrancyView(material: material, blendingMode: .behindWindow)
-                    MacWindowTransparencyBridge().frame(width: 0, height: 0)
-                }
-                .ignoresSafeArea()
-            }
+        background { MacWindowBackdrop(material: material).ignoresSafeArea() }
     }
 
-    /// Applies a Liquid Glass surface (macOS 26+) or frosted material fallback for rounded cards/banners.
-    func macGlassSurface(
-        cornerRadius: CGFloat = 16,
-        material: Material = .ultraThinMaterial,
-        interactive: Bool = false,
-        tint: Color? = nil,
-        showBorder: Bool = true
-    ) -> some View {
-        modifier(MacGlassSurfaceModifier(
-            shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
-            material: material,
-            interactive: interactive,
-            tint: tint,
-            showBorder: showBorder
-        ))
+    func macGlassSurface(cornerRadius: CGFloat, material: Material) -> some View {
+        modifier(MacGlassSurfaceModifier(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+                                         material: material))
     }
 
-    /// Applies a Liquid Glass capsule (macOS 26+) or frosted material capsule fallback.
-    func macGlassCapsule(
-        material: Material = .ultraThinMaterial,
-        interactive: Bool = false,
-        tint: Color? = nil,
-        showBorder: Bool = true
-    ) -> some View {
-        modifier(MacGlassSurfaceModifier(
-            shape: Capsule(),
-            material: material,
-            interactive: interactive,
-            tint: tint,
-            showBorder: showBorder
-        ))
-    }
-
-    /// Applies a Liquid Glass surface in any insettable shape.
-    func macGlass<S: InsettableShape>(
-        in shape: S,
-        material: Material = .ultraThinMaterial,
-        interactive: Bool = false,
-        tint: Color? = nil,
-        showBorder: Bool = true
-    ) -> some View {
-        modifier(MacGlassSurfaceModifier(
-            shape: shape,
-            material: material,
-            interactive: interactive,
-            tint: tint,
-            showBorder: showBorder
-        ))
+    func macGlassCapsule(material: Material) -> some View {
+        modifier(MacGlassSurfaceModifier(shape: Capsule(), material: material))
     }
 }
 
@@ -928,9 +627,9 @@ struct PopUpMenuButton<Label: View>: View {
         }
         Group {
             if bordered && !snapshot {
-                button.buttonStyle(.bordered)
+                button.buttonStyle(.bordered).macClickPointer()
             } else {
-                button.buttonStyle(.plain)
+                button.buttonStyle(MacActionStyle())
             }
         }
         .background { if !snapshot { MenuAnchorView(anchor: anchor) } }
@@ -1075,6 +774,41 @@ struct BoundedScroll<Content: View>: View {
                 VStack(spacing: 0) { content }
             }
             .scrollIndicators(.automatic)
+        }
+    }
+}
+
+/// Give the sidebar a resizable divider and preserve the detail pane's minimum width.
+/// ImageRenderer cannot draw AppKit split views.
+struct MacSplitView<Sidebar: View, Detail: View>: View {
+    var width: CGFloat
+    var minimum: CGFloat
+    var maximum: CGFloat
+    @ViewBuilder let sidebar: Sidebar
+    @ViewBuilder let detail: Detail
+    @Environment(\.snapshotRendering) private var snapshot
+
+    var body: some View {
+        if snapshot {
+            HStack(spacing: 0) {
+                sidebar.frame(width: width)
+                Divider()
+                detail
+            }
+        } else if #available(macOS 26, *) {
+            NavigationSplitView {
+                sidebar.navigationSplitViewColumnWidth(min: minimum, ideal: width, max: maximum)
+            } detail: {
+                detail
+            }
+            .navigationSplitViewStyle(.balanced)
+        } else {
+            HSplitView {
+                sidebar
+                    .frame(minWidth: minimum, idealWidth: width, maxWidth: maximum, maxHeight: .infinity)
+                    .background { MacVibrancyView(material: .sidebar) }
+                detail
+            }
         }
     }
 }

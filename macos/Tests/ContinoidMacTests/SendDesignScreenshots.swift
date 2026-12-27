@@ -93,7 +93,6 @@ final class SendDesignScreenshots: XCTestCase {
         for state in TailscaleSetupState.allCases {
             for scheme in [ColorScheme.light, .dark] {
                 var model = SettingsModel()
-                model.connect.available = true
                 model.tailscaleSetup = TailscaleSetupDisplay(state: state, hasApplication: state != .notInstalled,
                                                            hasCommandLine: state != .notInstalled, refreshing: state == .checking)
                 let suffix = "\(state.rawValue)-\(scheme == .dark ? "dark" : "light")"

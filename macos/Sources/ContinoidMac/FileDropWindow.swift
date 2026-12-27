@@ -75,6 +75,6 @@ private struct FileDropView: View {
         }
         .padding(24)
         .frame(minWidth: 400, minHeight: 240)
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
     }
 }

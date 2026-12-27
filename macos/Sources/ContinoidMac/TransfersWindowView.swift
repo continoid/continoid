@@ -63,9 +63,10 @@ struct TransfersWindowView: View {
     var scrollToken = 0
     var actions = TransfersWindowActions()
 
+    @State private var searching = false
     @State private var confirmClear = false
     @State private var dropTargeted = false
-    @Namespace private var chipSpace
+    @Environment(\.snapshotRendering) private var snapshot
     @Environment(\.brand) private var c
     @Environment(\.brandReduceMotion) private var reduce
 
@@ -78,8 +79,15 @@ struct TransfersWindowView: View {
         GeometryReader { proxy in
             let width = proxy.size.width
             VStack(spacing: 0) {
-                TransfersHeader(canSend: !state.connected.isEmpty, query: $filter.query, compact: width < 640,
-                                choose: state.connected.isEmpty ? actions.openDevices : actions.chooseFiles)
+                if snapshot {
+                    HStack {
+                        send
+                        Spacer()
+                        search
+                    }
+                    .padding(.horizontal, Self.inset)
+                    .frame(height: Self.headerHeight)
+                }
                 if !state.items.isEmpty { filters(width: width) }
                 if state.hasLive {
                     // A short window keeps one detailed row, so the history still shows.
@@ -96,9 +104,22 @@ struct TransfersWindowView: View {
                     .equatable()
                 footer
             }
+            .padding(.top, snapshot ? 0 : 12)
             .animation(BrandMotion.animation(BrandMotion.page, reduce: reduce), value: state.hasLive)
         }
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
+        .toolbar {
+            if !snapshot {
+                ToolbarItem(placement: .primaryAction) { send }
+                ToolbarItem(placement: .automatic) { search }
+            }
+        }
+        .background {
+            Button("") { searching = true }
+                .keyboardShortcut("f", modifiers: .command)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
         .overlay { if dropTargeted { dropHighlight.transition(.opacity) } }
         .sheet(isPresented: Binding(get: { pendingSend != nil }, set: { if !$0 { pendingSend = nil } })) {
             if let urls = pendingSend {
@@ -135,56 +156,63 @@ struct TransfersWindowView: View {
         reduce ? .opacity : .opacity.combined(with: .offset(y: -10)).combined(with: .scale(scale: 0.98, anchor: .top))
     }
 
+    private var search: some View {
+        MacSearchField(prompt: L10n.text("transfers.window.search", fallback: "Search"), text: $filter.query, focused: $searching)
+            .frame(width: 170)
+    }
+
+    private var send: some View {
+        let canSend = !state.connected.isEmpty
+        let title = canSend ? L10n.text("transfers.window.send", fallback: "Send Files…")
+            : L10n.text("devices.openSettings", fallback: "Open Device Settings")
+        return Button(action: canSend ? actions.chooseFiles : actions.openDevices) {
+            Label(title, systemImage: canSend ? "arrow.up.doc" : "laptopcomputer.and.iphone")
+        }
+        .macClickPointer()
+        .help(title)
+    }
+
     // MARK: Filters
 
     private var failedCount: Int { state.items.filter(\.failed).count }
 
-    /// Narrow windows keep every chip and fold the device menu's label into an icon.
     private func filters(width: CGFloat) -> some View {
-        HStack(spacing: 6) {
-            ForEach(TransfersFilter.Category.allCases, id: \.self) { category in
-                if category != .failed || failedCount > 0 || filter.category == .failed {
-                    chip(category)
+        let categories = TransfersFilter.Category.allCases.filter {
+            $0 != .failed || failedCount > 0 || filter.category == .failed
+        }
+        return HStack(spacing: 8) {
+            if snapshot {
+                ForEach(categories, id: \.self) { category in
+                    Text(categoryTitle(category)).font(.callout)
+                        .padding(5)
+                        .background(category == filter.category ? c.s3 : .clear, in: RoundedRectangle(cornerRadius: 5))
+                }
+            } else {
+                let picker = Picker(L10n.text("transfers.window.title", fallback: "Transfers"), selection: $filter.category) {
+                    ForEach(categories, id: \.self) { category in
+                        Text(categoryTitle(category)).tag(category)
+                    }
+                }.labelsHidden()
+                if width >= 760 {
+                    picker.pickerStyle(.segmented).macClickPointer()
+                } else {
+                    picker.pickerStyle(.menu).macClickPointer()
                 }
             }
-            Spacer(minLength: 12)
+            Spacer(minLength: 8)
             deviceMenu(compact: width < 700)
         }
         .padding(.horizontal, Self.inset)
         .padding(.bottom, 12)
     }
 
-    private func chip(_ category: TransfersFilter.Category) -> some View {
-        let selected = filter.category == category
-        return Button {
-            // Reduce Motion: the indicator jumps instead of sliding.
-            withAnimation(reduce ? nil : BrandMotion.small) { filter.category = category }
-        } label: {
-            HStack(spacing: 6) {
-                Text(TransfersText.category(category)).fixedSize()
-                if category == .failed {
-                    Text(FolderText.number(failedCount)).monospacedDigit().opacity(0.8)
-                }
-            }
-            .font(BrandFont.body(12.5, .medium))
-            .foregroundStyle(selected ? c.bg : c.on2)
-            .padding(.horizontal, 12)
-            .frame(height: 28)
-            .background {
-                if selected {
-                    Capsule().fill(c.on).matchedGeometryEffect(id: "chip", in: chipSpace)
-                } else {
-                    Capsule().strokeBorder(c.ol, lineWidth: 1)
-                }
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(TransfersPressStyle())
-        .accessibilityAddTraits(selected ? .isSelected : [])
+    private func categoryTitle(_ category: TransfersFilter.Category) -> String {
+        let title = TransfersText.category(category)
+        return category == .failed ? "\(title) (\(FolderText.number(failedCount)))" : title
     }
 
     private func deviceMenu(compact: Bool) -> some View {
-        PopUpMenuButton(items: deviceItems) {
+        PopUpMenuButton(items: deviceItems, bordered: true) {
             HStack(spacing: 6) {
                 if compact {
                     Image(systemName: "line.3.horizontal.decrease").font(.system(size: 13, weight: .medium))
@@ -194,9 +222,7 @@ struct TransfersWindowView: View {
                 Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
             }
             .foregroundStyle(filter.deviceID != nil || filter.direction != nil ? c.on : c.on2)
-            .padding(.leading, 10)
-            .padding(.trailing, 4)
-            .frame(height: 28)
+            .lineLimit(1)
             .contentShape(Rectangle())
         }
         .help(deviceTitle)
@@ -242,7 +268,7 @@ struct TransfersWindowView: View {
                 .frame(height: 30)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(TransfersPressStyle(hover: true))
+            .buttonStyle(MacActionStyle())
             Spacer(minLength: 8)
             if let today = state.today {
                 Text(today)
@@ -389,98 +415,6 @@ private struct TransfersHistoryList: View, Equatable {
     }
 }
 
-// MARK: - Header
-
-private struct TransfersHeader: View {
-    /// A device is connected: Send Files works.
-    let canSend: Bool
-    @Binding var query: String
-    let compact: Bool
-    let choose: () -> Void
-    @FocusState private var searching: Bool
-    @Environment(\.brand) private var c
-    @Environment(\.snapshotRendering) private var snapshot
-    @Environment(\.brandReduceMotion) private var reduce
-
-    private var sendTitle: String {
-        canSend ? L10n.text("transfers.window.send", fallback: "Send Files…")
-            : L10n.text("devices.openSettings", fallback: "Open Device Settings")
-    }
-
-    var body: some View {
-        HStack(spacing: 14) {
-            // The window's own close, minimise and zoom buttons sit here (TransfersNSWindow places them).
-            Color.clear.frame(width: 58, height: 1)
-            Text(L10n.text("transfers.window.title", fallback: "Transfers"))
-                .font(BrandFont.heading(18))
-                .tracking(-0.18)
-                .foregroundStyle(c.on)
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            search
-            send
-        }
-        .padding(.horizontal, TransfersWindowView.inset)
-        .frame(height: TransfersWindowView.headerHeight)
-        .background { if !snapshot { ContinoidWindowDragArea() } }
-        .background {
-            // Command-F goes to search.
-            Button("") { searching = true }
-                .keyboardShortcut("f", modifiers: .command)
-                .opacity(0)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private var search: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium)).foregroundStyle(c.on2)
-            if snapshot {
-                Text(query.isEmpty ? L10n.text("transfers.window.search", fallback: "Search") : query)
-                    .foregroundStyle(query.isEmpty ? c.on2 : c.on)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                TextField(L10n.text("transfers.window.search", fallback: "Search"), text: $query)
-                    .textFieldStyle(.plain)
-                    .focused($searching)
-                    .onExitCommand { query = ""; searching = false }
-                if !query.isEmpty {
-                    Button { query = "" } label: {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(c.on2)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L10n.text("action.clear", fallback: "Clear"))
-                }
-            }
-        }
-        .font(BrandFont.body(13))
-        .lineLimit(1)
-        .padding(.horizontal, 10)
-        .frame(minWidth: compact ? 110 : 150, maxWidth: 190)
-        .frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(c.s2))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(searching ? c.pri : c.ol, lineWidth: searching ? 1.5 : 1))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(c.pri.opacity(searching ? 0.25 : 0), lineWidth: 3).padding(-2))
-        .animation(BrandMotion.animation(BrandMotion.effects, reduce: reduce), value: searching)
-    }
-
-    private var send: some View {
-        Button(action: choose) {
-            HStack(spacing: 7) {
-                Image(systemName: canSend ? "arrow.up.right" : "laptopcomputer.and.iphone").font(.system(size: 12, weight: .semibold))
-                Text(sendTitle).font(BrandFont.body(13, .semibold))
-            }
-            .foregroundStyle(c.onpri)
-            .padding(.horizontal, 13)
-            .frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(c.pri))
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(TransfersPressStyle())
-    }
-}
-
 // MARK: - Live card
 
 /// The live card. It alone observes the feed, so progress redraws it and nothing else.
@@ -559,13 +493,13 @@ private struct TransferLiveRow: View {
                         .frame(width: 28, height: 28)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(TransfersPressStyle(hover: true))
+                .buttonStyle(MacActionStyle())
                 .help(L10n.text("action.cancel", fallback: "Cancel"))
                 .accessibilityLabel(L10n.text("action.cancel", fallback: "Cancel"))
             }
             VStack(alignment: .leading, spacing: 7) {
                 if let fraction = live.fraction {
-                    AuroraBar(fraction: fraction).padding(.top, 10)
+                    UpdateProgressBar(progress: fraction).padding(.top, 10)
                     stats
                 } else {
                     Text(StatusText.localized(live.status))
@@ -616,34 +550,6 @@ private struct TransferLiveRow: View {
         .font(BrandFont.body(12).monospacedDigit())
         .lineLimit(1)
     }
-}
-
-/// The aurora progress bar. The fill scales from the leading edge (a transform, so only it animates).
-private struct AuroraBar: View {
-    let fraction: Double
-    @Environment(\.brand) private var c
-    @Environment(\.brandReduceMotion) private var reduce
-
-    var body: some View {
-        Capsule()
-            .fill(c.s4)
-            .overlay(alignment: .leading) {
-                Capsule()
-                    .fill(LinearGradient(stops: c.isDark ? BrandPalette.auroraStops : Self.lightStops, startPoint: .leading, endPoint: .trailing))
-                    .scaleEffect(x: max(0.001, fraction), anchor: .leading)
-            }
-            .clipShape(Capsule())
-            .frame(height: 6)
-            .animation(reduce ? nil : BrandMotion.small, value: fraction)
-            .accessibilityValue(Text("\(Int((fraction * 100).rounded())) %"))
-    }
-
-    /// The light theme's deeper aurora, for contrast on white.
-    static let lightStops: [Gradient.Stop] = [
-        .init(color: Color(hex: 0x6B4FD8), location: 0),
-        .init(color: Color(hex: 0x0089B3), location: 0.55),
-        .init(color: Color(hex: 0x00915F), location: 1),
-    ]
 }
 
 // MARK: - Grid and rows
@@ -744,11 +650,11 @@ private struct TransferCard: View, Equatable {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(c.s1))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .strokeBorder(selected ? c.pri : c.panelBorder, lineWidth: selected ? 2 : 1))
+            .strokeBorder(selected ? c.pri : (hovered ? c.on2 : c.panelBorder), lineWidth: selected ? 2 : 1))
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .scaleEffect(hovering && !reduce ? 1.01 : 1)
         .animation(BrandMotion.animation(BrandMotion.small, reduce: reduce), value: hovered)
         .animation(BrandMotion.animation(BrandMotion.small, reduce: reduce), value: selected)
+        .macClickPointer()
         .onHover { hovering = $0 }
         .onTapGesture(count: 2) { if available, let url = item.localURL { actions.open(url) } }
         .simultaneousGesture(TapGesture().onEnded { select() })
@@ -807,6 +713,7 @@ private struct TransferHistoryRow: View, Equatable {
         .padding(.horizontal, -8)
         .contentShape(Rectangle())
         .animation(BrandMotion.animation(BrandMotion.effects, reduce: reduce), value: hovered)
+        .macClickPointer()
         .onHover { hovering = $0 }
         .onTapGesture(count: 2) { if available, let url = item.localURL { actions.open(url) } }
         .simultaneousGesture(TapGesture().onEnded { select() })
@@ -877,7 +784,7 @@ private struct TransferHistoryRow: View, Equatable {
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(c.ol, lineWidth: 1))
                     .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                .buttonStyle(TransfersPressStyle())
+                .buttonStyle(MacActionStyle())
             }
         }
     }
@@ -1070,7 +977,7 @@ private struct TransferOverlayButton: View {
 
     var body: some View {
         Button(action: action) { TransferOverlayIcon(symbol: symbol) }
-            .buttonStyle(TransfersPressStyle())
+            .buttonStyle(MacActionStyle())
             .help(help)
             .accessibilityLabel(help)
     }
@@ -1096,37 +1003,9 @@ private struct TransferIconButton: View {
 
     var body: some View {
         Button(action: action) { TransferIconLabel(symbol: symbol) }
-            .buttonStyle(TransfersPressStyle(hover: true))
+            .buttonStyle(MacActionStyle())
             .help(help)
             .accessibilityLabel(help)
-    }
-}
-
-/// Presses to 0.97; hover tints the background for borderless buttons. Reduce Motion keeps the size.
-struct TransfersPressStyle: ButtonStyle {
-    var hover = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        TransfersPressBody(configuration: configuration, hover: hover)
-    }
-}
-
-private struct TransfersPressBody: View {
-    let configuration: ButtonStyleConfiguration
-    let hover: Bool
-    @State private var hovering = false
-    @Environment(\.brand) private var c
-    @Environment(\.brandReduceMotion) private var reduce
-    @Environment(\.isEnabled) private var enabled
-
-    var body: some View {
-        configuration.label
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover && hovering && enabled ? c.s3 : Color.clear))
-            .scaleEffect(configuration.isPressed && !reduce ? 0.97 : 1)
-            .opacity(configuration.isPressed && reduce ? 0.8 : 1)
-            .animation(reduce ? nil : BrandMotion.small, value: configuration.isPressed)
-            .animation(BrandMotion.animation(BrandMotion.effects, reduce: reduce), value: hovering)
-            .onHover { hovering = $0 }
     }
 }
 
@@ -1244,7 +1123,7 @@ private struct TransfersDevicePicker: View {
             .frame(height: 38)
             .contentShape(Rectangle())
         }
-        .buttonStyle(TransfersPressStyle(hover: true))
+        .buttonStyle(MacActionStyle())
         if index == 0 {
             button.keyboardShortcut(.defaultAction)
         } else if index < 9 {
