@@ -104,6 +104,7 @@ final class InAppUpdateDriver: NSObject, SPUUserDriver {
 
     /// Later: Sparkle reminds at its next scheduled check. A downloaded update installs on quit.
     func later() {
+        autoInstallUntil = nil
         if let reply = foundReply {
             foundReply = nil
             reply(.dismiss)
@@ -115,6 +116,7 @@ final class InAppUpdateDriver: NSObject, SPUUserDriver {
     }
 
     func skip() {
+        autoInstallUntil = nil
         guard let reply = foundReply else { return }
         foundReply = nil
         flow = .idle
@@ -122,6 +124,7 @@ final class InAppUpdateDriver: NSObject, SPUUserDriver {
     }
 
     func cancel() {
+        autoInstallUntil = nil
         if let cancel = cancelDownload {
             cancelDownload = nil
             cancel()

@@ -237,7 +237,7 @@ enum VersionNames {
         var core: String { "\(major).\(minor).\(patch)" }
     }
 
-    private static let pattern = try! NSRegularExpression(pattern: #"^(\d+)\.(\d+)\.(\d+)(?:-rev\.(\d+))?(?:-(beta|nightly)\.(\d+))?$"#)
+    private static let pattern = try! NSRegularExpression(pattern: #"\A(\d+)\.(\d+)\.(\d+)(?:-rev\.(\d+))?(?:-(beta|nightly)\.(\d+))?\z"#)
 
     static func parse(_ name: String) -> Parsed? {
         let range = NSRange(name.startIndex..., in: name)

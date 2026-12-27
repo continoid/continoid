@@ -252,33 +252,84 @@ final class UpdateControlServer: @unchecked Sendable {
     func start() throws {
         let directory = (path as NSString).deletingLastPathComponent
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        // Owner only, even if the folder was made earlier with wider permissions.
-        chmod(directory, 0o700)
-        if FileManager.default.fileExists(atPath: path) {
+        var dirInfo = stat()
+        guard lstat(directory, &dirInfo) == 0,
+              (dirInfo.st_mode & S_IFMT) == S_IFDIR,
+              dirInfo.st_uid == ownUID,
+              (dirInfo.st_mode & 0o1000) == 0 else {
+            throw UpdateControlError.system("chmod", EPERM)
+        }
+        if (dirInfo.st_mode & 0o077) != 0 {
+            guard chmod(directory, 0o700) == 0 else {
+                throw UpdateControlError.system("chmod", errno)
+            }
+        }
+        var info = stat()
+        if lstat(path, &info) == 0 {
+            guard (info.st_mode & S_IFMT) == S_IFSOCK, info.st_uid == ownUID else {
+                throw UpdateControlError.system("exists", EEXIST)
+            }
             if case let .success(fd) = UpdateControlSocket.connect(path) {
                 Darwin.close(fd)
                 throw UpdateControlError.alreadyServed
             }
-            unlink(path)
+            guard unlink(path) == 0 || errno == ENOENT else {
+                throw UpdateControlError.system("unlink", errno)
+            }
         }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw UpdateControlError.system("socket", errno) }
-        var address = try UpdateControlSocket.address(path)
-        let bound = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        var started = false
+        defer { if !started { Darwin.close(fd) } }
+        let templatePath = (directory as NSString).appendingPathComponent(".uXXXXXX")
+        let candidateLength = (templatePath as NSString).appendingPathComponent("s").utf8.count
+        let sunPathCapacity = MemoryLayout.size(ofValue: sockaddr_un().sun_path)
+        if candidateLength < sunPathCapacity {
+            var templateBytes = Array(templatePath.utf8CString)
+            let created = templateBytes.withUnsafeMutableBufferPointer { buffer -> String? in
+                guard let base = buffer.baseAddress, mkdtemp(base) != nil else { return nil }
+                return String(cString: base)
+            }
+            guard let tempDir = created else {
+                throw UpdateControlError.system("mkdtemp", errno)
+            }
+            let tempSocket = (tempDir as NSString).appendingPathComponent("s")
+            defer {
+                unlink(tempSocket)
+                rmdir(tempDir)
+            }
+            var tempAddress = try UpdateControlSocket.address(tempSocket)
+            let bound = withUnsafePointer(to: &tempAddress) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            guard bound == 0 else { throw UpdateControlError.system("bind", errno) }
+            guard chmod(tempSocket, 0o600) == 0 else {
+                throw UpdateControlError.system("chmod", errno)
+            }
+            guard listen(fd, 4) == 0 else {
+                throw UpdateControlError.system("listen", errno)
+            }
+            guard link(tempSocket, path) == 0 else {
+                throw UpdateControlError.system("link", errno)
+            }
+        } else {
+            var address = try UpdateControlSocket.address(path)
+            let bound = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            guard bound == 0 else { throw UpdateControlError.system("bind", errno) }
+            guard chmod(path, 0o600) == 0 else {
+                let code = errno
+                unlink(path)
+                throw UpdateControlError.system("chmod", code)
+            }
+            guard listen(fd, 4) == 0 else {
+                let code = errno
+                unlink(path)
+                throw UpdateControlError.system("listen", code)
+            }
         }
-        guard bound == 0 else {
-            let code = errno
-            Darwin.close(fd)
-            throw UpdateControlError.system("bind", code)
-        }
-        chmod(path, 0o600)
-        guard listen(fd, 4) == 0 else {
-            let code = errno
-            Darwin.close(fd)
-            unlink(path)
-            throw UpdateControlError.system("listen", code)
-        }
+        started = true
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in self?.acceptOne(fd) }
         let socketPath = path

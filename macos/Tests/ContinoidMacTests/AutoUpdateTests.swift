@@ -686,8 +686,15 @@ final class UpdateControlTests: XCTestCase {
             return true
         }
         // A stale socket file from a crash does not count as a running app.
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: socketPath, contents: nil)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let staleFD = socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(staleFD, 0)
+        var staleAddress = try UpdateControlSocket.address(socketPath)
+        let bound = withUnsafePointer(to: &staleAddress) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(staleFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        XCTAssertEqual(bound, 0)
+        Darwin.close(staleFD)
         XCTAssertEqual(UpdateControlCLI.run(arguments: ["ContinoidMac", "--update-all"], environment: environment), 3)
         wait(for: [received], timeout: 5)
         server?.stop()
