@@ -167,12 +167,41 @@ final class CodeModelTests: XCTestCase {
         XCTAssertEqual(CodeModelText.title(display), "Apple Intelligence ready")
     }
 
-    func testGemmaDownloadRemainsOptionalWhenAppleIntelligenceIsReady() {
-        var display = CodeModelDisplay()
-        display.manifest = manifest()
+    func testGemmaOfferedOnlyWhenAppleIntelligenceIsUnavailableOrMissesTheSample() {
+        var display = CodeModelDisplay(manifest: manifest())
         XCTAssertTrue(display.offersGemmaDownload)
         display.appleIntelligenceAvailable = true
-        XCTAssertTrue(display.offersGemmaDownload)
+        XCTAssertFalse(display.offersGemmaDownload, "Ready without a test")
+        for result in [
+            CodeModelTestResult(code: nil, seconds: 0.1, loaded: false, failed: false),
+            CodeModelTestResult(code: nil, seconds: 0.1, loaded: false, failed: true),
+            CodeModelTestResult(code: nil, seconds: 2, loaded: false, failed: true, timedOut: true),
+        ] {
+            display.testResult = result
+            XCTAssertTrue(display.offersGemmaDownload)
+            XCTAssertEqual(CodeModelText.title(display), "Apple Intelligence test failed")
+        }
+        display.testing = true
+        XCTAssertFalse(display.offersGemmaDownload)
+        display.testing = false
+        display.testResult = CodeModelTestResult(code: CodeModelSample.expectedCode, seconds: 0.1, loaded: false, failed: false)
+        XCTAssertFalse(display.offersGemmaDownload)
+        XCTAssertEqual(CodeModelText.title(display), "Apple Intelligence ready")
+    }
+
+    func testGemmaOfferRequiresAnAvailableDownloadAndNoExistingCopy() {
+        let file = manifest()
+        var display = CodeModelDisplay(manifest: file)
+        display.download = CodeModelDownload(manifest: file, received: 1, state: .paused)
+        XCTAssertFalse(display.offersGemmaDownload)
+        display.download = nil
+        display.installed = InstalledCodeModel(version: file.version, name: file.name, size: file.size,
+                                               sha256: file.sha256, fileName: file.fileName, installedAt: Date())
+        XCTAssertFalse(display.offersGemmaDownload)
+        display.installed = nil
+        display.available = false
+        XCTAssertFalse(display.offersGemmaDownload)
+        XCTAssertFalse(CodeModelDisplay().offersGemmaDownload)
     }
 
     func testPreparingSystemModelWithoutGemmaManifestShowsPreparingDetail() {
@@ -202,6 +231,15 @@ final class CodeModelTests: XCTestCase {
         let reader = CodeReader(source: AppleCodeSource(), budget: 15)
         let outcome = await reader.read(text: "Your Example sign-in code is 482913. It expires in 10 minutes.", sender: "Example")
         XCTAssertEqual(outcome, .code("482913"))
+    }
+
+    func testAppleIntelligenceReadsSettingsSampleAndIgnoresPromoWhenAvailable() async throws {
+        try XCTSkipUnless(AppleCodeSource.isAvailable, "Requires Apple Intelligence and a ready system model")
+        let reader = CodeReader(source: AppleCodeSource())
+        let sample = await reader.read(text: CodeModelSample.text, sender: CodeModelSample.sender)
+        XCTAssertEqual(sample, .code(CodeModelSample.expectedCode))
+        let promo = await reader.read(text: "Use code SAVE50 for 50% off your next order! Valid till 31 Dec.", sender: "SWIGGY")
+        XCTAssertEqual(promo, .noCode)
     }
 
     // MARK: Local engine

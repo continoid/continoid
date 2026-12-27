@@ -41,8 +41,17 @@ struct CodeModelDisplay: Equatable {
 
     var ready: Bool { appleIntelligenceAvailable || installed != nil }
     var size: Int64 { download?.manifest.size ?? manifest?.size ?? installed?.size ?? 0 }
-    /// An optional local fallback can be downloaded even when Apple Intelligence is ready.
-    var offersGemmaDownload: Bool { manifest != nil && installed == nil && available }
+
+    /// A completed test must find the known sample code. No result means it hasn't run yet.
+    var appleTestFailed: Bool {
+        guard appleIntelligenceAvailable, installed == nil, !testing, let testResult else { return false }
+        return testResult.code == nil
+    }
+
+    var offersGemmaDownload: Bool {
+        available && manifest != nil && installed == nil && download == nil &&
+            (!appleIntelligenceAvailable || appleTestFailed)
+    }
 }
 
 extension CodeModelDownload {
@@ -103,6 +112,7 @@ enum CodeModelText {
             case .failed: L10n.text("codes.model.failed", fallback: "Download stopped")
             }
         }
+        if model.appleTestFailed { return L10n.text("codes.model.apple.testFailed", fallback: "Apple Intelligence test failed") }
         if model.appleIntelligenceAvailable { return L10n.text("codes.model.apple.ready", fallback: "Apple Intelligence ready") }
         if model.installed != nil { return L10n.text("codes.model.ready", fallback: "Code model ready") }
         if model.appleIntelligencePreparing { return L10n.text("codes.model.apple.preparing", fallback: "Apple Intelligence preparing") }
@@ -347,7 +357,7 @@ struct CodeModelRow: View {
     }
 
     private var isWarning: Bool {
-        if !model.available { return true }
+        if !model.available || model.appleTestFailed { return true }
         if case .failed = model.download?.state { return true }
         return false
     }
@@ -361,6 +371,7 @@ struct CodeModelRow: View {
             case .failed: ("exclamationmark.triangle", .neutral)
             }
         }
+        if model.appleTestFailed { return ("exclamationmark.triangle", .neutral) }
         return model.ready ? ("cpu", .green) : ("arrow.down.circle", .blue)
     }
 
@@ -385,25 +396,25 @@ struct CodeModelRow: View {
                 Button(L10n.text("action.retry", fallback: "Retry"), action: actions.retryCodeModel)
                     .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
             }
-        } else if model.ready {
-            if model.update != nil {
-                Button(L10n.text("codes.model.updateAction", fallback: "Update"), action: update)
-                    .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
+        } else {
+            if model.ready {
+                if model.update != nil {
+                    Button(L10n.text("codes.model.updateAction", fallback: "Update"), action: update)
+                        .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
+                }
+                Button(model.testing ? L10n.text("codes.model.testing", fallback: "Testing") : L10n.text("codes.model.test", fallback: "Test"), action: actions.testCodeModel)
+                    .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
+                    .disabled(model.testing)
+                if model.installed != nil {
+                    let label = model.appleIntelligenceAvailable ? L10n.text("codes.model.apple.remove", fallback: "Remove Gemma") : L10n.text("codes.model.remove", fallback: "Remove")
+                    Button(label, action: remove)
+                        .buttonStyle(PillButtonStyle(kind: .danger, height: 28))
+                }
             }
-            Button(model.testing ? L10n.text("codes.model.testing", fallback: "Testing") : L10n.text("codes.model.test", fallback: "Test"), action: actions.testCodeModel)
-                .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
-                .disabled(model.testing)
-            if model.installed != nil {
-                let label = model.appleIntelligenceAvailable ? L10n.text("codes.model.apple.remove", fallback: "Remove Gemma") : L10n.text("codes.model.remove", fallback: "Remove")
-                Button(label, action: remove)
-                    .buttonStyle(PillButtonStyle(kind: .danger, height: 28))
-            } else if model.offersGemmaDownload {
+            if model.offersGemmaDownload {
                 Button(L10n.text("codes.model.apple.download", fallback: "Download Gemma…"), action: download)
                     .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
             }
-        } else if model.available {
-            Button(L10n.text("codes.model.download", fallback: "Download\u{2026}"), action: download)
-                .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
         }
     }
 }

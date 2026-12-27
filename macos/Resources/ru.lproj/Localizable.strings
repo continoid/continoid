@@ -821,7 +821,6 @@
 "codes.model.updateAction" = "Обновить";
 "codes.model.testing" = "Проверяем";
 "codes.model.test" = "Проверить";
-"codes.model.download" = "Загрузить…";
 "codes.sheet.title" = "Читать коды на этом Mac";
 "codes.sheet.subtitle" = "Небольшая модель ИИ находит одноразовый код в каждом SMS с устройства и показывает его с кнопкой «Скопировать».";
 "codes.email" = "Также читать коды из почты";
@@ -2172,6 +2171,7 @@
 "status.phoneQuiet.silenceFailed" = "Не удалось изменить режим звука на %@";
 "status.phoneQuiet.noAnswer" = "%@ не ответил на запрос";
 "status.phoneQuiet.requiresApp" = "Управление режимом тишины требует обновления Continoid на %@";
+"codes.model.apple.testFailed" = "Проверка Apple Intelligence не пройдена";
 "codes.model.apple.ready" = "Apple Intelligence готова";
 "codes.model.apple.detail" = "Используется встроенная модель на этом Mac.";
 "codes.model.apple.fallback" = "Используется встроенная модель. Gemma установлена как запасная.";

@@ -433,8 +433,9 @@ its terms are described below. Build with the macOS 26 SDK or later to include A
   panel opens, when the app becomes active, before reading a code, and every five minutes while the app
   runs. A preparing system model is shown as such.
   Gemma stays installed (or continues its user-approved download) when Apple Intelligence becomes
-  ready, so codes can still be read if the built-in model is unavailable. Settings offers the optional
-  Gemma download and lets users explicitly remove it to free disk space. If no model is installed
+  ready, so codes can still be read if the built-in model is unavailable. Settings offers Gemma when
+  Apple Intelligence is unavailable or its test misses the sample code. Users can remove an
+  installed copy of Gemma to free disk space. If no model is installed
   and Apple Intelligence is unavailable, a missing-model result can prompt for the download.
 - **Test and errors:** Settings' Test uses the same two-second deadline and extraction path as
   notifications. If code reading is enabled, Apple Intelligence is prewarmed when it becomes available,

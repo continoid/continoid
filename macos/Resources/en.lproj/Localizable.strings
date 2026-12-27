@@ -821,7 +821,6 @@
 "codes.model.updateAction" = "Update";
 "codes.model.testing" = "Testing";
 "codes.model.test" = "Test";
-"codes.model.download" = "Download…";
 "codes.sheet.title" = "Read codes on this Mac";
 "codes.sheet.subtitle" = "A small AI model finds the one-time code in each text message from your device and shows it with a Copy button.";
 "codes.email" = "Also read codes in email";
@@ -2172,6 +2171,7 @@
 "status.phoneQuiet.silenceFailed" = "Could not update ringer mode on %@";
 "status.phoneQuiet.noAnswer" = "%@ did not respond to the quiet request";
 "status.phoneQuiet.requiresApp" = "Quiet controls require an updated Continoid app on %@";
+"codes.model.apple.testFailed" = "Apple Intelligence test failed";
 "codes.model.apple.ready" = "Apple Intelligence ready";
 "codes.model.apple.detail" = "Uses the built-in model on this Mac.";
 "codes.model.apple.fallback" = "Uses the built-in model. Gemma is installed as a fallback.";
