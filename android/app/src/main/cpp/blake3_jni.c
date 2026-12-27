@@ -12,12 +12,17 @@ JNIEXPORT jlong JNICALL Java_dev_continoid_android_bench_Blake3Native_nativeCrea
 }
 
 JNIEXPORT void JNICALL Java_dev_continoid_android_bench_Blake3Native_nativeReset(JNIEnv *env, jclass cls, jlong handle) {
+    if (handle == 0) return;
     blake3_hasher_reset((blake3_hasher *)(intptr_t)handle);
 }
 
 
 JNIEXPORT void JNICALL Java_dev_continoid_android_bench_Blake3Native_nativeUpdateArray(
     JNIEnv *env, jclass cls, jlong handle, jbyteArray array, jint offset, jint length) {
+    if (handle == 0 || array == NULL || offset < 0 || length < 0) return;
+    jsize arrayLen = (*env)->GetArrayLength(env, array);
+    if (offset > arrayLen || length > arrayLen - offset) return;
+    if (length == 0) return;
     jbyte *data = (*env)->GetPrimitiveArrayCritical(env, array, NULL);
     if (data == NULL) return;
     blake3_hasher_update((blake3_hasher *)(intptr_t)handle, (const uint8_t *)data + offset, (size_t)length);
@@ -25,6 +30,7 @@ JNIEXPORT void JNICALL Java_dev_continoid_android_bench_Blake3Native_nativeUpdat
 }
 
 JNIEXPORT jbyteArray JNICALL Java_dev_continoid_android_bench_Blake3Native_nativeFinalize(JNIEnv *env, jclass cls, jlong handle) {
+    if (handle == 0) return NULL;
     uint8_t out[BLAKE3_OUT_LEN];
     blake3_hasher_finalize((const blake3_hasher *)(intptr_t)handle, out, BLAKE3_OUT_LEN);
     jbyteArray result = (*env)->NewByteArray(env, BLAKE3_OUT_LEN);
@@ -33,5 +39,6 @@ JNIEXPORT jbyteArray JNICALL Java_dev_continoid_android_bench_Blake3Native_nativ
 }
 
 JNIEXPORT void JNICALL Java_dev_continoid_android_bench_Blake3Native_nativeDestroy(JNIEnv *env, jclass cls, jlong handle) {
+    if (handle == 0) return;
     free((void *)(intptr_t)handle);
 }

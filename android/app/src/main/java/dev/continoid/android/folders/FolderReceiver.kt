@@ -152,8 +152,16 @@ class FolderReceiver(
             synchronized(droppedTransfers) { while (droppedTransfers.size > 256) droppedTransfers.remove(droppedTransfers.first()) }
             return true
         }
-        session.claim(transferId)
-        byTransfer[transferId] = session
+        synchronized(this) {
+            val existing = byTransfer[transferId]
+            if (existing != null && existing !== session) {
+                log("FOLDER fileOffer transferId already owned")
+                return true
+            }
+            if (transferId in droppedTransfers) return true
+            session.claim(transferId)
+            byTransfer[transferId] = session
+        }
         session.fileOffer(
             transferId, fields, payload.optString("name"), payload.optLong("size", -1), payload.optString("sha256"),
         )

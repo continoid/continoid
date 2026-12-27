@@ -40,8 +40,16 @@ object BenchState {
  */
 class BenchService : Service() {
     @Volatile private var cancelled = false
+    private val lock = Any()
     private var worker: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
+
+    private fun releaseWakeLock() {
+        val held = synchronized(lock) {
+            wakeLock.also { wakeLock = null }
+        }
+        held?.takeIf { it.isHeld }?.let { runCatching { it.release() } }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -65,14 +73,16 @@ class BenchService : Service() {
         BenchState.set(BenchUiState.Running(BenchMode.WRITE_ONLY, 0, BenchMode.entries.size, 0f))
         val lock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "continoid:perf-test")
-            .also { it.acquire(WAKE_LOCK_MAX_MS) }
-        wakeLock = lock
+            .also {
+                it.setReferenceCounted(false)
+                it.acquire(WAKE_LOCK_MAX_MS)
+            }
+        synchronized(this.lock) { wakeLock = lock }
         worker = Thread({
             try {
                 BenchState.set(execute(applicationContext, bytes) { cancelled })
             } finally {
-                if (lock.isHeld) lock.release()
-                wakeLock = null
+                releaseWakeLock()
                 worker = null
                 AppNotifications.stopForeground(this, NOTIFICATION_ID)
                 stopSelf()
@@ -82,7 +92,7 @@ class BenchService : Service() {
 
     override fun onDestroy() {
         cancelled = true
-        wakeLock?.takeIf { it.isHeld }?.release()
+        releaseWakeLock()
         super.onDestroy()
     }
 

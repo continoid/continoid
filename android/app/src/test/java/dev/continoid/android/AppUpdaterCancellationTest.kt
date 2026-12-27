@@ -31,6 +31,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowStatFs
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], application = Application::class)
@@ -43,6 +44,9 @@ class AppUpdaterCancellationTest {
         val preferences = context.getSharedPreferences("continoid.updates", Context.MODE_PRIVATE)
         preferences.edit().clear().putString("channel", UpdateChannel.BETA.key).commit()
         shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
+
+        // Give the simulated update cache enough space to reach the blocking download.
+        ShadowStatFs.registerStats(context.cacheDir.resolve("updates"), 65_536, 32_768, 32_768)
 
         val betaStarted = CountDownLatch(1)
         val releaseBeta = CountDownLatch(1)

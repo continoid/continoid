@@ -614,6 +614,10 @@ class AppUpdater(
         work.ensureActive()
         val directory = File(context.cacheDir, "updates").apply { mkdirs() }
         directory.listFiles()?.forEach { it.delete() }
+        val availableBytes = runCatching { android.os.StatFs(directory.path).availableBytes }.getOrNull()
+        if (availableBytes != null && (update.size <= 0L || update.size > UpdateFeeds.MAX_APK_BYTES || availableBytes < FREE_SPACE_MARGIN_BYTES || availableBytes - FREE_SPACE_MARGIN_BYTES < update.size)) {
+            throw UpdateFeedException("Not enough free space to download the update.", UpdateError.DOWNLOAD)
+        }
         val partial = File(directory, "continoid-${update.versionCode}.apk.part")
         val connection = openConnection(update.apkUrl)
         try {
@@ -796,6 +800,7 @@ class AppUpdater(
         private const val KEY_NOTIFIED_CODE = "notified_version_code"
         private const val KEY_SKIPPED_CODE = "skipped_version_code"
         private const val NETWORK_TIMEOUT_MILLIS = 15_000
+        private const val FREE_SPACE_MARGIN_BYTES = 16L * 1024 * 1024
         private const val PERIODIC_WAKE_MILLIS = 5L * 60 * 1000
         private const val NOTIFICATION_CHANNEL_ID = "continoid.updates"
         private const val NOTIFICATION_ID = 42_470

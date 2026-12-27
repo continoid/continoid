@@ -36,12 +36,25 @@ object Blake3Native {
 
     private class NativeHasher : BlockHasher {
         private var handle = nativeCreate().also { check(it != 0L) { "out of memory" } }
-        override fun reset() = nativeReset(handle)
-        override fun update(data: ByteArray, offset: Int, length: Int) = nativeUpdateArray(handle, data, offset, length)
-        override fun digest(): ByteArray = nativeFinalize(handle)
-        override fun close() {
-            if (handle != 0L) nativeDestroy(handle)
+        @Synchronized override fun reset() {
+            check(handle != 0L) { "hasher is closed" }
+            nativeReset(handle)
+        }
+        @Synchronized override fun update(data: ByteArray, offset: Int, length: Int) {
+            check(handle != 0L) { "hasher is closed" }
+            require(offset >= 0 && length >= 0 && offset <= data.size - length) {
+                "invalid slice offset=$offset length=$length size=${data.size}"
+            }
+            nativeUpdateArray(handle, data, offset, length)
+        }
+        @Synchronized override fun digest(): ByteArray {
+            check(handle != 0L) { "hasher is closed" }
+            return nativeFinalize(handle)
+        }
+        @Synchronized override fun close() {
+            val h = handle
             handle = 0L
+            if (h != 0L) nativeDestroy(h)
         }
     }
 }

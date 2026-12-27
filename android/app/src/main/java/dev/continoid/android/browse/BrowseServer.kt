@@ -358,9 +358,15 @@ class BrowseServer(
             if (ref.name.startsWith(".") || ref.name.endsWith(".continoid-part", ignoreCase = true)) {
                 null
             } else {
-                val listing = listing(ref.placeId, ref.path, fresh = false)
-                val entry = listing?.byName?.get(ref.name) ?: listing(ref.placeId, ref.path, fresh = true)?.byName?.get(ref.name)
-                val store = listing?.store
+                val cached = listing(ref.placeId, ref.path, fresh = false)
+                var chosenListing = cached
+                var entry = cached?.byName?.get(ref.name)
+                if (entry == null) {
+                    val refreshed = listing(ref.placeId, ref.path, fresh = true)
+                    chosenListing = refreshed
+                    entry = refreshed?.byName?.get(ref.name)
+                }
+                val store = chosenListing?.store
                 if (entry == null || store == null) {
                     null
                 } else {
@@ -450,7 +456,7 @@ class BrowseServer(
         if (offset >= fileSize) return part(offset, ByteArray(0), true)
         resolved.open().use { input ->
             var skipped = 0L
-            while (skipped < offset) {
+            while (skipped < offset && !flag.cancelled) {
                 val step = input.skip(offset - skipped)
                 if (step <= 0) {
                     if (input.read() < 0) return part(offset, ByteArray(0), true)
@@ -459,6 +465,7 @@ class BrowseServer(
                     skipped += step
                 }
             }
+            if (flag.cancelled) return
             val end = minOf(fileSize, offset + length)
             var at = offset
             val buffer = ByteArray(BrowseLimits.PART_BYTES)
