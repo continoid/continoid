@@ -47,6 +47,10 @@
     "message": "Not connected",
     "description": "Device state"
   },
+  "stateCallsOff": {
+    "message": "Calls unavailable",
+    "description": "Device cannot accept a telephone link"
+  },
   "stateLinksOff": {
     "message": "Links are off",
     "description": "Device state: the Links setting is off on this computer or the device"

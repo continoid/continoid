@@ -60,6 +60,7 @@ html, body {
 
 .panel {
   width: 360px;
+  max-width: 100%;
   padding: 18px 16px 14px;
   display: flex;
   flex-direction: column;
@@ -96,10 +97,22 @@ h1 {
   text-overflow: ellipsis;
 }
 
-.devices { display: flex; flex-direction: column; gap: 6px; }
+.devices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 316px;
+  overflow-y: auto;
+  /* Keep the keyboard focus ring inside the scrollable area. */
+  padding: 4px;
+  margin: -4px;
+  scroll-padding: 4px;
+}
+.devices:empty { display: none; }
 
 .device {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 12px;
   width: 100%;
@@ -120,14 +133,15 @@ h1 {
 .device:active:not([aria-disabled='true']) { transform: scale(0.985); }
 .device:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }
 .device[aria-disabled='true'] { cursor: default; }
-.device[aria-disabled='true'] .device-text, .device[aria-disabled='true'] .radio { opacity: 0.5; }
+.device[aria-disabled='true'] .device-text { color: var(--on2); }
+.device[aria-disabled='true'] .radio, .device[aria-disabled='true'] .glyph { opacity: 0.55; }
 
 .radio {
   flex: none;
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  border: 2px solid var(--s4);
+  border: 2px solid var(--on2);
   display: grid;
   place-items: center;
 }
@@ -183,6 +197,7 @@ h1 {
 .status {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--on2);
   font-size: 12.5px;

@@ -34,8 +34,8 @@ LABELS = {"chrome": "Chrome", "edge": "Edge", "firefox": "Firefox"}
 # Files that go into every package, relative to src/ (the background and popup scripts, styles, locales, fonts, icons).
 SHARED = ("lib.js", "background.js", "popup.html", "popup.css", "popup.js")
 ZIP_TIME = (2026, 1, 1, 0, 0, 0)
-FIREFOX_MIN = "115.0"
-CHROME_MIN = "116"
+FIREFOX_MIN = "140.0"
+CHROME_MIN = "127"
 
 
 class BuildError(Exception):
@@ -153,6 +153,13 @@ def check(package: dict[str, bytes]) -> None:
     for name in ("popup.js", "background.js", "popup.html"):
         text = package[name].decode()
         used |= set(re.findall(r"""\bt\(\s*'(\w+)'""", text)) | set(re.findall(r'data-i18n="(\w+)"', text))
+    popup_js = package["popup.js"].decode()
+    for title_key, detail_key in re.findall(r"""\bshowEmpty\(\s*'(\w+)'(?:\s*,\s*'(\w+)')?""", popup_js):
+        used.add(title_key)
+        if detail_key:
+            used.add(detail_key)
+    used |= set(re.findall(r"""\bkey:\s*'(\w+)'""", popup_js))
+    used |= set(re.findall(r"""'(state[A-Z]\w+|result[A-Z]\w+|error[A-Z]\w+|ago[A-Z]\w+)'""", package["lib.js"].decode()))
     missing = used - keys
     if missing:
         raise BuildError(f"message keys used but not defined: {sorted(missing)}")

@@ -47,6 +47,10 @@
     "message": "Не подключено",
     "description": "Device state"
   },
+  "stateCallsOff": {
+    "message": "Звонки недоступны",
+    "description": "Device cannot accept a telephone link"
+  },
   "stateLinksOff": {
     "message": "Ссылки выключены",
     "description": "Device state: the Links setting is off on this computer or the device"

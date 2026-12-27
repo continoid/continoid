@@ -44,7 +44,7 @@ enum BrowserTabFailure: Error, Equatable {
 @MainActor
 final class BrowserTabReader: ObservableObject {
     @Published private(set) var lastBrowser: SupportedBrowser?
-    private var observer: NSObjectProtocol?
+    private nonisolated(unsafe) var observer: NSObjectProtocol?
     private let queue = DispatchQueue(label: "\(Edition.identifier).browser")
 
     init() {
@@ -55,6 +55,12 @@ final class BrowserTabReader: ObservableObject {
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             guard let id = app?.bundleIdentifier, let browser = SupportedBrowser(rawValue: id) else { return }
             Task { @MainActor in self?.lastBrowser = browser }
+        }
+    }
+
+    deinit {
+        if let observer {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
     }
 
@@ -81,21 +87,41 @@ final class BrowserTabReader: ObservableObject {
 
 /// Runs a fixed script with osascript (no shell) and returns its output, nil on failure or after 5 s.
 func runFixedAppleScript(_ source: String) -> String? {
+    runBoundedScript(executableURL: URL(fileURLWithPath: "/usr/bin/osascript"), arguments: ["-e", source])
+}
+
+/// Runs a fixed executable with bounded stdout; returns nil on overflow, timeout, or non-zero exit.
+func runBoundedScript(executableURL: URL, arguments: [String], limit: Int = 8192, timeout: TimeInterval = 5) -> String? {
     let process = Process()
     let pipe = Pipe()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-    process.arguments = ["-e", source]
+    process.executableURL = executableURL
+    process.arguments = arguments
     process.standardOutput = pipe
     process.standardError = FileHandle.nullDevice
-    let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
+    let stateLock = NSLock()
+    var exited = false
+    let deadline = DispatchWorkItem {
+        stateLock.withLock {
+            guard !exited, process.isRunning else { return }
+            process.terminate()
+        }
+    }
     do { try process.run() } catch { return nil }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: deadline)
+    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
     var data = Data()
-    while let chunk = try? pipe.fileHandleForReading.read(upToCount: 8192), !chunk.isEmpty {
-        guard data.count + chunk.count <= 8192 else { process.terminate(); break }
+    while let chunk = try? pipe.fileHandleForReading.read(upToCount: min(8192, limit + 1)), !chunk.isEmpty {
+        guard data.count + chunk.count <= limit else {
+            stateLock.withLock { if !exited, process.isRunning { process.terminate() } }
+            try? pipe.fileHandleForReading.close()
+            process.waitUntilExit()
+            stateLock.withLock { exited = true }
+            deadline.cancel()
+            return nil
+        }
         data.append(chunk)
     }
     process.waitUntilExit()
+    stateLock.withLock { exited = true }
     deadline.cancel()
     guard process.terminationStatus == 0 else { return nil }
     return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)

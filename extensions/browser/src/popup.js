@@ -71,9 +71,10 @@
       const name = document.createElement('span');
       name.className = 'device-name';
       name.textContent = d.name;
+      name.title = d.name;
       const line = document.createElement('span');
-      const key = Lib.stateKey(d);
-      line.className = 'device-state' + (key === 'stateConnected' ? ' connected' : '');
+      const key = Lib.stateKey(d, state.kind);
+      line.className = 'device-state' + (usable ? ' connected' : '');
       line.textContent = t(key);
       text.append(name, line);
       const glyph = document.createElement('span');
@@ -89,6 +90,7 @@
       return row;
     });
     list.replaceChildren(...rows);
+    list.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: 'nearest' });
     updateSend();
   }
 
@@ -154,11 +156,19 @@
     state.busy = true;
     updateSend();
     setStatus('', null);
-    const outcome = await ext.runtime.sendMessage({ type: 'send', device: { id: target.id, name: target.name }, url: state.url, title: state.title });
-    state.busy = false;
-    updateSend();
+    let outcome = null;
+    try {
+      outcome = await ext.runtime.sendMessage({ type: 'send', device: { id: target.id, name: target.name }, url: state.url, title: state.title });
+    } catch (e) {
+      outcome = Lib.describeSend({ v: 1, ok: false, error: 'failed' });
+    } finally {
+      state.busy = false;
+      updateSend();
+    }
     if (outcome) setStatus(t(outcome.key, target.name), outcome.ok ? 'good' : 'bad');
-    await renderRecent();
+    try {
+      await renderRecent();
+    } catch (e) {}
   }
 
   async function loadDevices() {
@@ -192,13 +202,47 @@
 
   async function start() {
     translateStatic();
-    const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
-    state.url = Lib.normaliseUrl((tab && tab.url) || '');
+    let linkTarget = null;
+    try {
+      let pending = null;
+      let known = false;
+      try {
+        const response = await ext.runtime.sendMessage({ type: 'take-pending-target' });
+        if (response && typeof response.known === 'boolean') {
+          known = response.known;
+          pending = response.pendingTarget || null;
+        }
+      } catch (e) {}
+      if (!known) {
+        const values = await ext.storage.local.get('pendingTarget');
+        pending = values && values.pendingTarget;
+        if (pending) {
+          await ext.storage.local.remove('pendingTarget');
+        }
+      }
+      if (pending) {
+        const age = typeof pending.at === 'number' ? Date.now() - pending.at : -1;
+        if (typeof pending.url === 'string' && age >= 0 && age < 30000) {
+          linkTarget = pending;
+        }
+      }
+    } catch (e) {}
+    const pendingUrl = linkTarget ? Lib.normaliseUrl(linkTarget.url) : null;
+    if (pendingUrl) {
+      state.url = pendingUrl;
+      state.title = typeof linkTarget.title === 'string' ? linkTarget.title : '';
+    } else {
+      const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
+      state.url = Lib.normaliseUrl((tab && tab.url) || '');
+      state.title = (tab && tab.title) || '';
+    }
     state.kind = state.url ? Lib.kindOf(state.url) : null;
-    state.title = (tab && tab.title) || '';
     let where = '';
     try {
-      where = state.url ? new URL(state.url).hostname : '';
+      if (state.url) {
+        const parsed = new URL(state.url);
+        where = parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.hostname : parsed.protocol.slice(0, -1);
+      }
     } catch (e) {
       where = '';
     }

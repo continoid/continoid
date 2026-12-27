@@ -34,8 +34,23 @@ cask "continoid" do
 
   zap trash: [
     "~/Library/Application Support/com.continoid.app",
+    "~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.continoid.app.json",
+    "~/Library/Application Support/Google/Chrome Beta/NativeMessagingHosts/com.continoid.app.json",
+    "~/Library/Application Support/Google/Chrome Dev/NativeMessagingHosts/com.continoid.app.json",
+    "~/Library/Application Support/Google/Chrome Canary/NativeMessagingHosts/com.continoid.app.json",
+    "~/Library/Application Support/Chromium/NativeMessagingHosts/com.continoid.app.json",
+    "~/Library/Application Support/Microsoft Edge/NativeMessagingHosts/com.continoid.app.json",
+    "~/Library/Application Support/Microsoft Edge Beta/NativeMessagingHosts/com.continoid.app.json",
+    "~/Library/Application Support/Microsoft Edge Dev/NativeMessagingHosts/com.continoid.app.json",
+    "~/Library/Application Support/Microsoft Edge Canary/NativeMessagingHosts/com.continoid.app.json",
+    "~/Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.continoid.app.json",
+    "~/Library/Application Support/Arc/User Data/NativeMessagingHosts/com.continoid.app.json",
+    "~/Library/Application Support/Vivaldi/NativeMessagingHosts/com.continoid.app.json",
+    "~/Library/Application Support/Mozilla/NativeMessagingHosts/com.continoid.app.json",
     "~/Library/Caches/com.continoid.app",
+    "~/Library/HTTPStorages/com.continoid.app",
     "~/Library/Preferences/com.continoid.app.plist",
+    "~/Library/Saved Application State/com.continoid.app.savedState",
   ]
 
   caveats <<~EOS

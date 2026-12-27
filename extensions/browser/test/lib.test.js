@@ -41,8 +41,30 @@ test('mailto and tel addresses', () => {
   assert.equal(Lib.normaliseUrl('mailto:hello@example.invalid'), 'mailto:hello@example.invalid');
   assert.equal(Lib.normaliseUrl('mailto:a@b.c,d@e.f?subject=Hi there'), 'mailto:a@b.c,d@e.f?subject=Hi%20there');
   assert.equal(Lib.normaliseUrl('tel:+44 20 7946 0958'), 'tel:+44%2020%207946%200958');
+  assert.equal(Lib.normaliseUrl('tel://+442079460958'), 'tel://+442079460958');
   assert.equal(Lib.normaliseUrl('tel:+1-555-123-4567;ext=12'), 'tel:+1-555-123-4567;ext=12');
-  for (const bad of ['mailto:', 'mailto:nobody', 'mailto:<a@b>', 'tel:', 'tel:12', 'tel:1234567890123456', 'tel:abc', 'tel:12+34']) {
+  for (const bad of [
+    'mailto:',
+    'mailto:?subject=x',
+    'mailto:nobody',
+    'mailto:<a@b>',
+    'mailto:a@[127.0.0.1]',
+    'mailto:a@b.c%07',
+    'mailto:a@b.c%0A',
+    'mailto:a@b.c#%0A',
+    'mailto:a@b.c%7f',
+    'mailto:%C3%BC@example.com',
+    'mailto:a\\b@example.com',
+    'tel:',
+    'tel:12',
+    'tel:1234567890123456',
+    'tel:abc',
+    'tel:12+34',
+    'tel:+442079460958%0A',
+    'tel:%0A+442079460958',
+    'tel:+442079460958%09',
+    'tel:+442079460958%25',
+  ]) {
     assert.equal(Lib.normaliseUrl(bad), null, bad);
   }
   assert.equal(Lib.kindOf('https://a.b/'), 'web');
@@ -100,6 +122,10 @@ test('who can take what', () => {
   assert.equal(Lib.stateKey(phone), 'stateConnected');
   assert.equal(Lib.stateKey(off), 'stateOffline');
   assert.equal(Lib.stateKey(linksOff), 'stateLinksOff');
+  assert.equal(Lib.stateKey(linksOff, 'mailto'), 'stateConnected');
+  assert.equal(Lib.stateKey(mac, 'tel'), 'stateCallsOff');
+  assert.equal(Lib.stateKey({ ...phone, links: false }, 'tel'), 'stateConnected');
+  assert.equal(Lib.stateKey(off, 'tel'), 'stateOffline');
   assert.equal(Lib.glyphOf(phone), 'phone');
   assert.equal(Lib.glyphOf(mac), 'computer');
   assert.equal(Lib.glyphOf(off), 'device');
@@ -141,7 +167,9 @@ test('recent sends keep the title and host only, five at most', () => {
   assert.deepEqual(entry, { title: 'A story', host: 'news.example', deviceId: 'a', deviceName: 'Pixel 8', ok: true, key: 'resultOpened', at: 1000 });
   assert.ok(!JSON.stringify(entry).includes('secret'));
   assert.equal(Lib.recentEntry('tel:+44', '', device, { ok: true, key: 'resultCalling' }, 0).host, 'tel');
+  assert.equal(Lib.recentEntry('tel://+442079460958', '', device, { ok: true, key: 'resultCalling' }, 0).host, 'tel');
   assert.equal(Lib.recentEntry('mailto:a@b.c', '', device, { ok: true, key: 'resultCopied' }, 0).title, 'mailto');
+  assert.equal(Lib.recentEntry('mailto://a@b.c', '', device, { ok: true, key: 'resultCopied' }, 0).host, 'mailto');
   let list = [];
   for (let i = 0; i < 8; i++) list = Lib.addRecent(list, { ...entry, title: 'Page ' + i, at: i });
   assert.equal(list.length, Lib.RECENT_LIMIT);

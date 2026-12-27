@@ -715,14 +715,27 @@ mod tests {
         assert_eq!(validate_url("mailto:hello@example.invalid").as_deref(), Some("mailto:hello@example.invalid"));
         assert_eq!(validate_url("mailto:a@b.c,d@e.f?subject=Hi").as_deref(), Some("mailto:a@b.c,d@e.f?subject=Hi"));
         assert_eq!(validate_url("MAILTO:a%40b.c").as_deref(), Some("mailto:a%40b.c"));
-        for bad in ["mailto:", "mailto:?subject=x", "mailto:nobody", "mailto:a@@b", "mailto:a@b%0Ac", "mailto:<a@b>"] {
+        for bad in [
+            "mailto:",
+            "mailto:?subject=x",
+            "mailto:nobody",
+            "mailto:a@@b",
+            "mailto:a@b%0Ac",
+            "mailto:a@b.c#%0A",
+            "mailto:a@b%07c",
+            "mailto:a@b%7fc",
+            "mailto:%C3%BC@example.com",
+            "mailto:a@[127.0.0.1]",
+            "mailto:<a@b>",
+        ] {
             assert_eq!(validate_url(bad), None, "{bad}");
         }
         assert_eq!(validate_url("tel:+44%2020%207946%200958").as_deref(), Some("tel:+442079460958"));
+        assert_eq!(validate_url("tel://+442079460958").as_deref(), Some("tel:+442079460958"));
         assert_eq!(validate_url("tel:(555)%20123-4567").as_deref(), Some("tel:5551234567"));
         assert_eq!(validate_url("tel:+1-555-123-4567;ext=12").as_deref(), Some("tel:+15551234567"));
         assert_eq!(validate_url("TEL:112").as_deref(), Some("tel:112"));
-        for bad in ["tel:", "tel:12", "tel:1234567890123456", "tel:12+34", "tel:++123", "tel:abc123", "tel:%0A123", "tel:%zz123"] {
+        for bad in ["tel:", "tel:12", "tel:1234567890123456", "tel:12+34", "tel:++123", "tel:abc123", "tel:%0A123", "tel:+442079460958%0A", "tel:%0A+442079460958", "tel:+442079460958%09", "tel:+442079460958%25", "tel:%zz123"] {
             assert_eq!(validate_url(bad), None, "{bad}");
         }
     }

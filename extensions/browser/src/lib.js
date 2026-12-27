@@ -51,13 +51,24 @@
         if (!url.hostname || url.username || url.password) return null;
         return href;
       case 'mailto:': {
-        const addresses = decode(url.pathname);
-        if (!addresses || !addresses.split(',').every((a) => /^[^@\s<>"(),;:]+@[^@\s<>"(),;:]+$/.test(a.trim()))) return null;
+        const rawRest = href.slice('mailto:'.length);
+        const addresses = decode(rawRest.split('?')[0]);
+        if (
+          !addresses ||
+          /[^\x20-\x7e]/.test(addresses) ||
+          !addresses
+            .split(',')
+            .every((a) => /^[^@\s<>"(),;:[\]\\]+@[^@\s<>"(),;:[\]\\]+$/.test(a.trim()))
+        ) {
+          return null;
+        }
         return href;
       }
       case 'tel:': {
-        const number = decode(url.pathname.split(';')[0]);
-        if (number === null || !/^\+?[0-9().\- ]+$/.test(number.trim())) return null;
+        const rawRest = href.slice('tel:'.length);
+        const rawPath = rawRest.startsWith('//') ? rawRest.slice(2) : rawRest;
+        const number = decode(rawPath.split(';')[0]);
+        if (number === null || !/^ *\+?[0-9().\- ]+$/.test(number)) return null;
         const digits = number.replace(/[^0-9]/g, '');
         if (digits.length < 3 || digits.length > 15) return null;
         return href;
@@ -111,9 +122,11 @@
   }
 
   /** The message key for a device's state line. */
-  function stateKey(device) {
+  function stateKey(device, kind = 'web') {
     if (!device.connected) return 'stateOffline';
-    return device.links ? 'stateConnected' : 'stateLinksOff';
+    if (kind === 'tel' && !device.calls) return 'stateCallsOff';
+    if (kind === 'web' && !device.links) return 'stateLinksOff';
+    return 'stateConnected';
   }
 
   /** phone, computer or device, for the row's glyph. */

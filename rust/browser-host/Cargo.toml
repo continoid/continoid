@@ -4,6 +4,7 @@ description = "The native messaging helper that connects Continoid's browser ext
 edition.workspace = true
 license.workspace = true
 version = "1.0.0"
+rust-version.workspace = true
 
 [lib]
 name = "continoid_browser_host"

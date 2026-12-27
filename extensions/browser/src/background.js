@@ -19,6 +19,22 @@ const BADGE_ALARM = 'clear-badge';
 
 let cachedDevices = null;
 let cachedLastDevice = '';
+let pendingTarget = null;
+let pendingTargetKnown = false;
+let pendingTargetWrite = Promise.resolve();
+
+function clearPendingTarget(expected) {
+  if (expected !== undefined && pendingTarget !== expected) return;
+  pendingTarget = null;
+  pendingTargetKnown = true;
+  const remove = () => {
+    try {
+      const p = ext.storage.local.remove('pendingTarget');
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (e) {}
+  };
+  pendingTargetWrite.then(remove, remove);
+}
 
 async function hydrateCache() {
   try {
@@ -48,11 +64,15 @@ async function stored(key, fallback) {
 
 /** Asks the app for the device list and rebuilds the menus. Returns { devices } or { error }. */
 async function refreshDevices() {
+  await cacheReady;
   const reply = await askHost(Lib.devicesRequest());
   const devices = Lib.readDevices(reply);
   if (devices === null) {
     const error = reply && reply.ok === false && typeof reply.error === 'string' ? reply.error : 'failed';
-    await rebuildMenus([]);
+    // Keep existing per-device menus across transient host errors; clear only when uninstalled or uncached.
+    if (error === 'not_installed' || !Array.isArray(cachedDevices)) {
+      await rebuildMenus([]);
+    }
     return { error };
   }
   cachedDevices = devices;
@@ -123,7 +143,7 @@ function badge(ok) {
   ext.storage.local.set({ badgeClearAt }).catch(() => {});
   clearBadgeWhenDue();
   // MV3 service workers may suspend before 4s; an alarm guarantees the badge clears on wake.
-  // Use 1 minute to match CHROME_MIN (116) and FIREFOX_MIN (115) without clamping or warnings.
+  // Use 1 minute to match CHROME_MIN (127) and FIREFOX_MIN (140.0) without clamping or warnings.
   if (ext.alarms && typeof ext.alarms.create === 'function') {
     ext.alarms.create(BADGE_ALARM, { delayInMinutes: 1 });
   }
@@ -155,18 +175,42 @@ async function send(device, url, title) {
   return outcome;
 }
 
+async function openPopupFor(normalised, title, isLink) {
+  let target = null;
+  if (isLink) {
+    target = { url: normalised, title: String(title || '').slice(0, 80), at: Date.now() };
+    pendingTarget = target;
+    pendingTargetKnown = true;
+    try {
+      const p = ext.storage.local.set({ pendingTarget: target });
+      pendingTargetWrite = p && typeof p.then === 'function' ? p.catch(() => {}) : Promise.resolve();
+    } catch (e) {
+      pendingTargetWrite = Promise.resolve();
+    }
+  } else {
+    clearPendingTarget();
+  }
+  try {
+    await ext.action.openPopup();
+  } catch (error) {
+    if (isLink) clearPendingTarget(target);
+    throw error;
+  }
+}
+
 /** A menu item or the shortcut without a device: the last device used, or the only one that can take it. */
-async function sendToChosen(url, title, deviceId) {
-  const kind = Lib.kindOf(Lib.normaliseUrl(url) || '');
+async function sendToChosen(url, title, deviceId, isLink) {
+  const normalised = Lib.normaliseUrl(url);
+  const kind = Lib.kindOf(normalised || '');
   if (!kind) {
     badge(false);
     return;
   }
-  // Open the popup before any async native round-trip so user-gesture activation is preserved.
+  // Never await storage.local before openPopup(), so Firefox keeps the active user-input handler context.
   if (deviceId === '' && Array.isArray(cachedDevices) && cachedDevices.length > 0 && !Lib.pickDevice(cachedDevices, cachedLastDevice, kind)) {
     try {
-      await ext.action.openPopup();
-      refreshDevices();
+      await openPopupFor(normalised, title, isLink);
+      refreshDevices().catch(() => {});
       return;
     } catch (e) {
       // Fall through to refreshing devices and picking/reporting below.
@@ -183,13 +227,13 @@ async function sendToChosen(url, title, deviceId) {
   if (!device) {
     // Several devices could take it: let the person choose in the popup where the browser allows opening it.
     try {
-      await ext.action.openPopup();
+      await openPopupFor(normalised, title, isLink);
     } catch (e) {
       badge(false);
     }
     return;
   }
-  await send(device, url, title);
+  await send(device, normalised, title);
 }
 
 ext.contextMenus.onClicked.addListener((info, tab) => {
@@ -199,8 +243,9 @@ ext.contextMenus.onClicked.addListener((info, tab) => {
   const deviceId = id.slice(split + 1);
   const isLink = id.startsWith('link:');
   const url = isLink ? info.linkUrl : info.pageUrl || (tab && tab.url);
+  // info.linkText is Firefox-only; Chrome and Edge leave it undefined so recent sends show the host instead.
   const title = isLink ? info.linkText || '' : (tab && tab.title) || '';
-  sendToChosen(url || '', title, deviceId);
+  sendToChosen(url || '', title, deviceId, isLink).catch(() => badge(false));
 });
 
 ext.commands.onCommand.addListener(async (command, tab) => {
@@ -210,30 +255,37 @@ ext.commands.onCommand.addListener(async (command, tab) => {
     const tabs = await ext.tabs.query({ active: true, currentWindow: true });
     target = tabs[0];
   }
-  sendToChosen((target && target.url) || '', (target && target.title) || '', '');
+  sendToChosen((target && target.url) || '', (target && target.title) || '', '', false).catch(() => badge(false));
 });
 
 ext.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== ext.runtime.id || !message || typeof message.type !== 'string') return false;
   if (message.type === 'devices') {
-    refreshDevices().then(reply);
+    refreshDevices().then(reply, () => reply({ error: 'failed' }));
     return true;
   }
   if (message.type === 'send' && message.device && typeof message.device.id === 'string' && typeof message.url === 'string') {
     const device = { id: message.device.id, name: String(message.device.name || '').slice(0, 64) };
-    send(device, message.url, String(message.title || '')).then(reply);
+    send(device, message.url, String(message.title || '')).then(reply, () => reply(Lib.describeSend({ v: 1, ok: false, error: 'failed' })));
     return true;
   }
+  if (message.type === 'take-pending-target') {
+    const known = pendingTargetKnown;
+    const target = pendingTarget;
+    if (known) clearPendingTarget(target);
+    reply({ pendingTarget: target, known });
+    return false;
+  }
   if (message.type === 'clear-recent') {
-    ext.storage.local.remove('recent').then(() => reply({ ok: true }));
+    ext.storage.local.remove('recent').then(() => reply({ ok: true }), () => reply({ ok: false }));
     return true;
   }
   return false;
 });
 
 ext.runtime.onInstalled.addListener(() => {
-  refreshDevices();
+  refreshDevices().catch(() => {});
 });
 ext.runtime.onStartup.addListener(() => {
-  refreshDevices();
+  refreshDevices().catch(() => {});
 });
