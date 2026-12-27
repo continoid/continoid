@@ -497,7 +497,7 @@ struct SendSheetView: View {
                 .foregroundStyle(c.warn)
                 .padding(.horizontal, 20)
                 .frame(height: 36)
-                .background(c.warn.opacity(c.isDark ? 0.12 : 0.08))
+                .background(c.warningBackground)
             }
             footer
         }

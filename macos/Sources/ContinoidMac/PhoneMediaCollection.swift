@@ -491,7 +491,6 @@ final class PhoneMediaCellView: NSView {
         caption.isHidden = true
         caption.translatesAutoresizingMaskIntoConstraints = false
         badge.wantsLayer = true
-        badge.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
         badge.layer?.cornerRadius = 9
         badge.isHidden = true
         badge.translatesAutoresizingMaskIntoConstraints = false
@@ -601,6 +600,7 @@ final class PhoneMediaCellView: NSView {
         guard let entry else { return }
         let image = box?.image
         let state = box?.state ?? .waiting
+        badge.layer?.backgroundColor = NSColor(palette.mediaOverlay).cgColor
         shownState = image == nil ? (state == .loaded ? .waiting : state) : .loaded
         CATransaction.begin()
         CATransaction.setDisableActions(true)

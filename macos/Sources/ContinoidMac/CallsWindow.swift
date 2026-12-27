@@ -825,7 +825,7 @@ private struct CallsRowView: View {
 
     @ViewBuilder private var avatar: some View {
         ZStack {
-            Circle().fill(row.isMissed ? c.warn.opacity(0.14) : c.tb)
+            Circle().fill(row.isMissed ? c.warningBackground : c.tb)
             switch row {
             case .number: Image(systemName: "phone.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(c.tbi)
             case let .contact(contact):

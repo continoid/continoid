@@ -87,7 +87,7 @@ struct PermissionChipView: View {
     private var background: Color {
         switch chip {
         case .allowed: c.tg
-        case .notAllowed: c.warn.opacity(c.isDark ? 0.16 : 0.1)
+        case .notAllowed: c.warningBackground
         case .notNeededYet, .notOnThisDevice: c.s3
         }
     }

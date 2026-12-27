@@ -384,6 +384,7 @@ final class CallRinger {
 }
 
 struct CallOverlayView: View {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
     @ObservedObject var content: CallCardContent
     var version: Int = 0
     let hide: () -> Void
@@ -431,7 +432,7 @@ struct CallOverlayView: View {
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.secondary)
                             .frame(width: 24, height: 24)
-                            .background(Circle().fill(Color.primary.opacity(0.08)))
+                            .background(Circle().fill(Color(nsColor: opaque ? .controlBackgroundColor : .quaternaryLabelColor)))
                             .contentShape(Circle())
                     }
                     .buttonStyle(MacActionStyle(radius: 100))

@@ -288,7 +288,7 @@ struct TransfersWindowView: View {
 
     private var dropHighlight: some View {
         RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .fill(c.pri.opacity(0.06))
+            .fill(c.reduceTransparency ? .clear : c.selection)
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(c.pri, style: StrokeStyle(lineWidth: 2, dash: [7, 5])))
             .overlay {
                 Label(L10n.text("transfers.window.drop", fallback: "Drop to send"), systemImage: "arrow.down.doc")
@@ -601,10 +601,12 @@ private struct TransferCard: View, Equatable {
                 TransferThumb(url: available ? item.localURL : nil, name: item.name, kind: item.kind,
                               side: width, height: 92, corner: 0, preview: preview, fixedDuration: duration, badge: .topLeading)
                 if hovered && available {
-                    LinearGradient(colors: [Color(hex: 0x050B18).opacity(0), Color(hex: 0x050B18).opacity(0.72)],
-                                   startPoint: UnitPoint(x: 0.5, y: 0.35), endPoint: .bottom)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
+                    if !c.reduceTransparency {
+                        LinearGradient(colors: [.clear, c.mediaOverlay],
+                                       startPoint: UnitPoint(x: 0.5, y: 0.35), endPoint: .bottom)
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
+                    }
                     HStack(spacing: 5) {
                         TransferOverlayButton(symbol: "eye", help: L10n.text("phonefiles.quickLook.short", fallback: "Quick Look")) {
                             if let url = item.localURL { actions.quickLook(url) }
@@ -868,7 +870,7 @@ private struct TransferFailureChip: View {
         .foregroundStyle(c.warn)
         .padding(.horizontal, 8)
         .frame(height: 20)
-        .background(Capsule().fill(c.warn.opacity(c.isDark ? 0.12 : 0.1)))
+        .background(Capsule().fill(c.warningBackground))
     }
 }
 
@@ -917,10 +919,10 @@ private struct TransferThumb: View {
             if kind == .video, let length = fixedDuration ?? duration {
                 Text(length)
                     .font(BrandFont.body(badge == .topLeading ? 10 : 9, .semibold).monospacedDigit())
-                    .foregroundStyle(Color(hex: 0xF4F7FA))
+                    .foregroundStyle(Color.white)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
-                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color(hex: 0x050B18).opacity(0.72)))
+                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(c.mediaOverlay))
                     .padding(badge == .topLeading ? 5 : 3)
             }
         }
@@ -941,7 +943,7 @@ private struct TransferThumb: View {
         case .blue: c.tb
         case .green: c.tg
         case .purple: c.tp
-        case .warn: c.warn.opacity(c.isDark ? 0.12 : 0.1)
+        case .warn: c.warningBackground
         case .neutral: c.s3
         }
     }
@@ -959,13 +961,14 @@ private struct TransferThumb: View {
 
 private struct TransferOverlayIcon: View {
     let symbol: String
+    @Environment(\.brand) private var c
 
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(Color(hex: 0xF4F7FA))
+            .foregroundStyle(Color.white)
             .frame(width: 26, height: 26)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color(hex: 0x0D1321).opacity(0.85)))
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(c.mediaOverlay))
             .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }

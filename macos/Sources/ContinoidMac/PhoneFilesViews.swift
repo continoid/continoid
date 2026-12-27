@@ -603,7 +603,7 @@ private struct MediaCell: View {
                     .foregroundStyle(Color.white)
                     .padding(.horizontal, 6)
                     .frame(height: 18)
-                    .background(Capsule().fill(Color.black.opacity(0.55)))
+                    .background(Capsule().fill(c.mediaOverlay))
                     .padding(5)
                 }
             }
@@ -896,7 +896,7 @@ struct PhoneDropHighlight: View {
         let folder = model.path.last ?? model.place?.label ?? ""
         ZStack {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(c.tb.opacity(0.6))
+                .fill(c.reduceTransparency ? .clear : c.selection)
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(model.writable ? c.pri : c.warn, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
             VStack(spacing: 8) {
@@ -1128,7 +1128,7 @@ struct PhonePreviewOverlay: View {
                     .padding(.bottom, 14)
                 }
             }
-            .background(c.bg.opacity(0.97))
+            .background(c.bg)
             .onChange(of: state.entry.id) { _ in stopPlayer() }
             .onDisappear { stopPlayer() }
         }
@@ -1196,7 +1196,7 @@ struct PhonePreviewOverlay: View {
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(c.on)
                 .frame(width: 36, height: 36)
-                .background(Circle().fill(c.s2.opacity(0.9)))
+                .background(Circle().fill(c.s2))
         }
         .buttonStyle(MacActionStyle(radius: 100))
         .help(help)

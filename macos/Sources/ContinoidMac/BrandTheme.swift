@@ -5,27 +5,68 @@ import SwiftUI
 /// Semantic colors resolve in the hosting window, including inactive and increased-contrast appearances.
 struct BrandPalette: Equatable {
     let isDark: Bool
-    var bg: Color { isDark ? Color(hex: 0x1A1C21) : Color(hex: 0xF2F5F8) }
-    var s1: Color { Color.white.opacity(isDark ? 0.085 : 0.76) }
-    let s2 = Color(nsColor: .quaternaryLabelColor).opacity(0.5)
-    let s3 = Color(nsColor: .quaternaryLabelColor)
+    var reduceTransparency = false
+    var increasedContrast = false
+
+    let bg = Color(nsColor: .windowBackgroundColor)
+    let panel = Color(nsColor: .controlBackgroundColor)
+    let panelBorder = Color(nsColor: .separatorColor)
+    // Use the system's fill hierarchy for group boxes, rows and small controls.
+    var s1: Color {
+        if reduceTransparency { return panel }
+        if #available(macOS 14, *) { return Color(nsColor: .secondarySystemFill) }
+        return Color(nsColor: .quaternaryLabelColor)
+    }
+    var s2: Color {
+        if reduceTransparency { return Color(nsColor: .unemphasizedSelectedContentBackgroundColor) }
+        if #available(macOS 14, *) { return Color(nsColor: .tertiarySystemFill) }
+        return Color(nsColor: .quaternaryLabelColor)
+    }
+    var s3: Color {
+        if reduceTransparency { return Color(nsColor: .unemphasizedSelectedContentBackgroundColor) }
+        if #available(macOS 14, *) { return Color(nsColor: .systemFill) }
+        return Color(nsColor: .quaternaryLabelColor)
+    }
     let s4 = Color(nsColor: .tertiaryLabelColor)
     let on = Color(nsColor: .labelColor)
     let on2 = Color(nsColor: .secondaryLabelColor)
     let ol = Color(nsColor: .separatorColor)
-    let olv = Color(nsColor: .separatorColor).opacity(0.7)
+    var olv: Color { increasedContrast ? on2 : ol }
     let pri = Color.accentColor
     let onpri = Color(nsColor: .alternateSelectedControlTextColor)
     let good = Color(nsColor: .systemGreen)
     let warn = Color(nsColor: .systemRed)
-    var tpi: Color { Color(hex: isDark ? 0xDFAAFF : 0x7A2EA6) }
-    var tbi: Color { Color(hex: isDark ? 0x64D2FF : 0x005EC4) }
-    var tgi: Color { Color(hex: isDark ? 0x5EE87D : 0x157A40) }
-    var tp: Color { Color.purple.opacity(isDark ? 0.20 : 0.14) }
-    var tb: Color { Color.blue.opacity(isDark ? 0.20 : 0.13) }
-    var tg: Color { good.opacity(isDark ? 0.18 : 0.16) }
-    var panel: Color { isDark ? Color(hex: 0x212329) : Color(hex: 0xFAFAFA) }
-    var panelBorder: Color { isDark ? .white.opacity(0.16) : .black.opacity(0.10) }
+    var tpi: Color { ink(.purple) }
+    var tbi: Color { ink(.blue) }
+    var tgi: Color { ink(good) }
+    var tp: Color { tint(.purple) }
+    var tb: Color { tint(.blue) }
+    var tg: Color { tint(good) }
+    var warningBackground: Color { tint(warn) }
+    var selection: Color { tint(pri) }
+
+    // Photos may be light or dark regardless of the window's appearance.
+    var mediaOverlay: Color {
+        // Keep white glyphs legible even over a pure white photo.
+        reduceTransparency || increasedContrast ? .black : .black.opacity(0.65)
+    }
+
+    // Retain the system hue while giving small badge text more contrast against its tint.
+    private func ink(_ color: Color) -> Color {
+        if increasedContrast { return on }
+        if #available(macOS 15, *) { return color.mix(with: .primary, by: isDark ? 0.35 : 0.5) }
+        return isDark ? color : on
+    }
+
+    private func tint(_ color: Color) -> Color {
+        let amount = isDark ? 0.18 : 0.12
+        if reduceTransparency {
+            if #available(macOS 15, *) { return panel.mix(with: color, by: amount) }
+            return s3
+        }
+        return color.opacity(amount)
+    }
+
     var switchOn: Color { pri }
     var switchThumb: Color { .white }
     var switchOff: Color { s4 }
@@ -88,10 +129,13 @@ struct BrandRoot<Content: View>: View {
     @ViewBuilder let content: Content
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         content
-            .environment(\.brand, BrandPalette.forScheme(scheme))
+            .environment(\.brand, BrandPalette(isDark: scheme == .dark, reduceTransparency: reduceTransparency,
+                                              increasedContrast: contrast == .increased))
             .environment(\.brandReduceMotion, reduceMotion || systemReduceMotion)
             .font(.body)
     }
@@ -401,7 +445,7 @@ struct PillButtonStyle: PrimitiveButtonStyle {
         case .accent: Color.accentColor
         case .outline: Color.clear
         case .neutral: c.s3
-        case .danger: c.warn.opacity(c.isDark ? 0.18 : 0.12)
+        case .danger: c.warningBackground
         case .good: c.tg
         }
     }
@@ -411,6 +455,7 @@ struct PillButtonStyle: PrimitiveButtonStyle {
 
 /// Behind-window NSVisualEffectView wrapper; falls back cleanly during ImageRenderer snapshots.
 struct MacVibrancyView: View {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
     var material: NSVisualEffectView.Material = .underWindowBackground
     var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
     var isWindowBackdrop = false
@@ -418,7 +463,7 @@ struct MacVibrancyView: View {
     @Environment(\.brand) private var c
 
     var body: some View {
-        if snapshot {
+        if snapshot || opaque {
             c.bg
         } else {
             Representable(material: material, blendingMode: blendingMode, isWindowBackdrop: isWindowBackdrop)

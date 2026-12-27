@@ -84,7 +84,7 @@ struct PairingCodeText: View {
             .lineLimit(1)
             .frame(maxWidth: .infinity)
             .frame(height: size * 1.9)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(c.s3.opacity(c.isDark ? 0.7 : 1)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(c.s3))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(pairingCodeSpokenLabel(code))
             .accessibilityAddTraits(.isStaticText)

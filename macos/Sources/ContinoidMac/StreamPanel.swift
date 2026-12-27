@@ -629,6 +629,7 @@ private struct DeviceHeaderButton: View {
 
 /// The selected phone is the panel's title. Keep the route and battery on its secondary line.
 private struct DeviceChip: View {
+    @Environment(\.brand) private var c
     let ring: DeviceRing
     let battery: RemoteBatteryStatus?
     let now: Date
@@ -646,7 +647,7 @@ private struct DeviceChip: View {
         )
         .frame(height: 52)
         .padding(.horizontal, 10)
-        .background(Color.accentColor.opacity(selected ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 12))
+        .background(selected ? c.selection : Color.clear, in: RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -1705,7 +1706,7 @@ private struct SendBar: View {
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 10)
-        .background(shape.fill(targeted ? Color.accentColor.opacity(0.14) : c.s1))
+        .background(shape.fill(targeted ? c.selection : c.s1))
         .overlay(shape.strokeBorder(targeted ? Color.accentColor : .clear, lineWidth: 2))
         .modifier(FileDrop(enabled: !snapshot) { urls in
             guard canDrop, !urls.isEmpty else { return false }

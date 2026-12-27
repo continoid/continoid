@@ -796,7 +796,6 @@ struct SettingsInfoButton: View {
     let text: String
     @State private var open = false
     @Environment(\.brand) private var c
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.brandReduceMotion) private var reduce
 
     var body: some View {
@@ -827,7 +826,7 @@ struct SettingsInfoButton: View {
             }
             .padding(14)
             .frame(width: 300, alignment: .leading)
-            .environment(\.brand, BrandPalette.forScheme(scheme))
+            .environment(\.brand, c)
             .environment(\.brandReduceMotion, reduce)
         }
     }

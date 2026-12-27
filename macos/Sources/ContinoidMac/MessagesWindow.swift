@@ -1790,7 +1790,7 @@ private struct OutgoingBubble: View {
                 .foregroundStyle(item.failed ? c.on : c.onpri)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(item.failed ? c.s2 : c.pri.opacity(0.75)))
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(item.failed ? c.s2 : c.pri))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(item.failed ? c.warn : Color.clear, lineWidth: 1))
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
