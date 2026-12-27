@@ -24,6 +24,23 @@ DMG_NAME="$ASSET_PREFIX-$ASSET_SUFFIX.dmg"
 ZIP_NAME="$ASSET_PREFIX-$ASSET_SUFFIX.zip"
 
 mkdir -p "$OUTPUT_DIR"
+
+if [ -n "${APPLE_API_KEY_PATH:-}" ] && [ -n "${APPLE_API_KEY_ID:-}" ] && [ -n "${APPLE_API_ISSUER_ID:-}" ]; then
+  NOTARY_DIR=$(mktemp -d "${TMPDIR:-/private/tmp}/continoid-notary-$ASSET_SUFFIX.XXXXXX")
+  trap 'rm -rf "$NOTARY_DIR"' EXIT
+  NOTARY_ZIP="$NOTARY_DIR/app.zip"
+  ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$NOTARY_ZIP"
+  xcrun notarytool submit "$NOTARY_ZIP" \
+    --key "$APPLE_API_KEY_PATH" \
+    --key-id "$APPLE_API_KEY_ID" \
+    --issuer "$APPLE_API_ISSUER_ID" \
+    --wait
+  rm -rf "$NOTARY_DIR"
+  trap - EXIT
+  xcrun stapler staple "$APP_PATH"
+  xcrun stapler validate "$APP_PATH"
+fi
+
 rm -rf "$DMG_ROOT"
 mkdir -p "$DMG_ROOT"
 ditto "$APP_PATH" "$DMG_ROOT/$APP_NAME.app"
@@ -40,7 +57,7 @@ if [ -n "${APPLE_API_KEY_PATH:-}" ] && [ -n "${APPLE_API_KEY_ID:-}" ] && [ -n "$
   xcrun stapler validate "$OUTPUT_DIR/$DMG_NAME"
 fi
 
-# The zip is also the Sparkle update archive.
+# The zip is also the Sparkle update archive (now carrying the stapled ticket).
 ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$OUTPUT_DIR/$ZIP_NAME"
 python3 ../scripts/continoid/release_tools.py verify-macos-archive --arch "$CONTINOID_MAC_ARCH" --zip "$OUTPUT_DIR/$ZIP_NAME"
 (

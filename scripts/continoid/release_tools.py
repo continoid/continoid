@@ -703,10 +703,24 @@ def verify(dist: Path, props: dict[str, str], public_key: str) -> list[str]:
         raise ReleaseError(str(error)) from error
     sums = release_dir / "SHA256SUMS"
     if sums.is_file():
-        for line in sums.read_text().splitlines():
+        seen_names: set[str] = set()
+        for line in sums.read_text(encoding="utf-8").splitlines():
+            if "  " not in line:
+                raise ReleaseError(f"malformed SHA256SUMS line: {line!r}")
             digest, name = line.split("  ", 1)
-            if sha256_file(release_dir / name) != digest:
+            if not SHA256_PATTERN.match(digest):
+                raise ReleaseError(f"invalid digest in SHA256SUMS for {name}")
+            if not name or name in (".", "..") or "/" in name or "\\" in name or name in seen_names:
+                raise ReleaseError(f"invalid or duplicate entry in SHA256SUMS: {name!r}")
+            seen_names.add(name)
+            target = (release_dir / name).resolve()
+            if target.parent != release_dir.resolve() or not target.is_file():
+                raise ReleaseError(f"SHA256SUMS entry missing or outside release directory: {name!r}")
+            if sha256_file(target) != digest:
                 raise ReleaseError(f"SHA256SUMS mismatch for {name}")
+        actual_files = {p.name for p in release_dir.iterdir() if p.is_file() and p.name != "SHA256SUMS"}
+        if missing_sums := actual_files - seen_names:
+            raise ReleaseError(f"SHA256SUMS missing entries: {', '.join(sorted(missing_sums))}")
         report.append("SHA256SUMS ok")
     return report
 

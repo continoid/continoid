@@ -24,18 +24,18 @@ from dataclasses import dataclass
 CHANNELS = ("stable", "beta")
 
 CURRENT = {
-    "stable": re.compile(r"^\d+\.\d+\.\d+$"),
-    "beta": re.compile(r"^\d+\.\d+\.\d+-beta\.\d+$"),
-    "nightly": re.compile(r"^\d+\.\d+\.\d+-nightly\.\d{8}$"),
+    "stable": re.compile(r"^\d+\.\d+\.\d+\Z"),
+    "beta": re.compile(r"^\d+\.\d+\.\d+-beta\.\d+\Z"),
+    "nightly": re.compile(r"^\d+\.\d+\.\d+-nightly\.\d{8}\Z"),
 }
 LEGACY = {
-    "stable": re.compile(r"^\d+\.\d+\.\d+-rev\.\d+$"),
-    "beta": re.compile(r"^\d+\.\d+\.\d+-rev\.\d+-beta\.\d+$"),
-    "nightly": re.compile(r"^\d+\.\d+\.\d+-rev\.\d+-nightly\.\d{8}$"),
+    "stable": re.compile(r"^\d+\.\d+\.\d+-rev\.\d+\Z"),
+    "beta": re.compile(r"^\d+\.\d+\.\d+-rev\.\d+-beta\.\d+\Z"),
+    "nightly": re.compile(r"^\d+\.\d+\.\d+-rev\.\d+-nightly\.\d{8}\Z"),
 }
 NEXT_VERSION = CURRENT["stable"]
 
-_PARTS = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-rev\.(\d+))?(?:-(beta|nightly)\.(\d+))?$")
+_PARTS = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-rev\.(\d+))?(?:-(beta|nightly)\.(\d+))?\Z")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
@@ -99,7 +99,7 @@ def store_version(name: str) -> str:
     1.0.0-beta.3 -> 1.0.0. The build number stays the store's build (versionCode, CFBundleVersion)."""
     version = parse(name)
     if version is None:
-        dev = re.match(r"^(\d+\.\d+\.\d+)(?:-rev\.\d+)?-dev\d*$", name or "")
+        dev = re.match(r"^(\d+\.\d+\.\d+)(?:-rev\.\d+)?-dev\d*\Z", name or "")
         if dev:
             return dev.group(1)
         raise ValueError(f"{name!r} is not a version")

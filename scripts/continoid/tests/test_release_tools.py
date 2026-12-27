@@ -246,6 +246,56 @@ class AssembleTests(unittest.TestCase):
         with self.assertRaises(release_tools.ReleaseError):
             release_tools.verify(dist, self.props, self.fixture.public)
 
+    def test_adversarial_sha256sums_rejected(self):
+        dist = self.root / "dist"
+        self.fixture.assemble(dist, "beta", "1.1.0-beta.1", 262981315, "v1.1.0-beta.1")
+        release_dir = dist / "release"
+        sums_path = release_dir / "SHA256SUMS"
+        original_lines = sums_path.read_text(encoding="utf-8").splitlines()
+        original = sums_path.read_text(encoding="utf-8")
+        first_digest, first_name = original_lines[0].split("  ", 1)
+        outside = self.root / "outside.bin"
+        outside.write_bytes(b"outside")
+        outside_digest = release_tools.sha256_file(outside)
+        cases = [
+            ("malformed separator", f"{first_digest} {first_name}\n", "malformed SHA256SUMS"),
+            ("invalid hex digest", f"{'g' * 64}  {first_name}\n" + "\n".join(original_lines[1:]) + "\n", "invalid digest"),
+            ("uppercase digest", f"{first_digest.upper()}  {first_name}\n" + "\n".join(original_lines[1:]) + "\n", "invalid digest"),
+            ("short digest", f"{first_digest[:-1]}  {first_name}\n" + "\n".join(original_lines[1:]) + "\n", "invalid digest"),
+            ("dot entry", original + f"{first_digest}  .\n", "invalid or duplicate entry"),
+            ("dotdot entry", original + f"{first_digest}  ..\n", "invalid or duplicate entry"),
+            ("empty name", original + f"{first_digest}  \n", "invalid or duplicate entry"),
+            ("path traversal", original + f"{outside_digest}  ../outside.bin\n", "invalid or duplicate entry"),
+            ("subdirectory entry", original + f"{first_digest}  sub/{first_name}\n", "invalid or duplicate entry"),
+            ("backslash entry", original + f"{first_digest}  sub\\{first_name}\n", "invalid or duplicate entry"),
+            ("duplicate entry", original + original_lines[0] + "\n", "invalid or duplicate entry"),
+            ("missing referenced file", original + f"{first_digest}  missing.bin\n", "missing or outside release directory"),
+            ("missing entry for extra file", "\n".join(original_lines[1:]) + "\n", "missing entries"),
+        ]
+        for label, content, pattern in cases:
+            with self.subTest(label=label):
+                sums_path.write_text(content, encoding="utf-8")
+                with self.assertRaisesRegex(release_tools.ReleaseError, pattern):
+                    release_tools.verify(dist, self.props, self.fixture.public)
+        # Symlink inside release/ pointing outside release_dir must be rejected.
+        link_name = "escape.bin"
+        (release_dir / link_name).symlink_to(outside)
+        try:
+            sums_path.write_text(original + f"{outside_digest}  {link_name}\n", encoding="utf-8")
+            with self.assertRaisesRegex(release_tools.ReleaseError, "missing or outside release directory"):
+                release_tools.verify(dist, self.props, self.fixture.public)
+        finally:
+            (release_dir / link_name).unlink()
+        # Extra unreferenced file is rejected even when existing entries match.
+        sums_path.write_text(original, encoding="utf-8")
+        extra = release_dir / "unlisted.bin"
+        extra.write_bytes(b"sneaky")
+        try:
+            with self.assertRaisesRegex(release_tools.ReleaseError, "missing entries"):
+                release_tools.verify(dist, self.props, self.fixture.public)
+        finally:
+            extra.unlink()
+
     def test_wrong_key_is_refused(self):
         dist = self.root / "dist"
         other = base64.b64encode(bytes(32)).decode()

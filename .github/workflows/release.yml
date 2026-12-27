@@ -40,21 +40,27 @@ jobs:
       - name: Resolve release metadata
         id: meta
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           now=$(date -u +%Y-%m-%dT%H:%M:00Z)
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [ "$EVENT_NAME" = "push" ]; then
             tag="${GITHUB_REF_NAME}"
             version="${tag#v}"
             case "$version" in
               *-beta.*) channel=beta ;;
+              *[!0-9.]*) echo "unsupported release tag $tag" >&2; exit 1 ;;
               *) channel=stable ;;
             esac
           else
-            channel="${{ inputs.channel }}"
-            version="${{ inputs.version }}"
+            channel="$INPUT_CHANNEL"
+            version="$INPUT_VERSION"
             tag="v${version}"
           fi
-          eval "$(python3 scripts/continoid/release_tools.py version "$channel" --version "$version" --now "$now")"
+          version_env=$(python3 scripts/continoid/release_tools.py version "$channel" --version "$version" --now "$now")
+          eval "$version_env"
           {
             echo "channel=$CHANNEL"
             echo "version=$VERSION_NAME"
@@ -105,13 +111,22 @@ jobs:
       - name: Record Android dependencies for SBOM
         run: sh scripts/continoid/android-deps.sh "$RUNNER_TEMP/android-dependencies.txt"
       - name: Stage APK
+        env:
+          CONTINOID_VERSION_NAME: ${{ needs.metadata.outputs.version }}
+          CONTINOID_BUILD_NUMBER: ${{ needs.metadata.outputs.build_number }}
+          HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/android-out"
           if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
             cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/android-out/Continoid-Android.apk"
+            sh scripts/continoid/check-release-apk.sh "$RUNNER_TEMP/android-out/Continoid-Android.apk" signed
+          elif [ "$HAS_KEYSTORE" = "true" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is set but signed app-release.apk was not produced"
+            exit 1
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; staging unsigned APK (Android will refuse to install unsigned builds)"
             cp android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/android-out/Continoid-Android.apk"
+            sh scripts/continoid/check-release-apk.sh "$RUNNER_TEMP/android-out/Continoid-Android.apk" unsigned
           fi
           cp "$RUNNER_TEMP/android-dependencies.txt" "$RUNNER_TEMP/android-out/android-dependencies.txt"
       - uses: actions/upload-artifact@v7
@@ -207,7 +222,7 @@ jobs:
             cp "$RUNNER_TEMP/macos/Continoid-macOS-x86_64.dmg" "dist/release/Continoid-${VERSION}-macOS-x86_64.dmg"
             cp "$RUNNER_TEMP/macos/Continoid-macOS-x86_64.zip" "dist/release/Continoid-${VERSION}-macOS-x86_64.zip"
             cp dist/browser/*.zip dist/release/
-            (cd dist/release && shasum -a 256 * > SHA256SUMS)
+            (cd dist/release && tmp=$(mktemp) && shasum -a 256 -- * > "$tmp" && chmod 644 "$tmp" && mv "$tmp" SHA256SUMS)
           fi
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
@@ -241,6 +256,7 @@ jobs:
             gh release delete-asset channels nightly.json -R "${{ github.repository }}" --yes
           fi
       - name: Bump Homebrew cask
+        if: needs.metadata.outputs.channel == 'stable'
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           VERSION: ${{ needs.metadata.outputs.version }}

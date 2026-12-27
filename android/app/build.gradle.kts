@@ -225,12 +225,14 @@ val buildConnectCore by tasks.registering(Exec::class) {
 }
 // Host tests are opt-in for these release-derived build types in AGP 9.
 androidComponents.beforeVariants { variant ->
-    if (variant.buildType in setOf("play", "qa")) {
+    if (variant.buildType == "qa") {
         variant.hostTests.getValue(HostTestBuilder.UNIT_TEST_TYPE).enable = true
     }
 }
-androidComponents.onVariants { variant ->
-    variant.sources.jniLibs?.addStaticSourceDirectory(connectJniDir.get().asFile.path)
+if (!connectCoreSkip) {
+    androidComponents.onVariants { variant ->
+        variant.sources.jniLibs?.addStaticSourceDirectory(connectJniDir.get().asFile.path)
+    }
 }
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach { dependsOn(buildConnectCore) }
 

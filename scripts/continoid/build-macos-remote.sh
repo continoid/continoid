@@ -12,6 +12,8 @@ HOST=${1:?usage: build-macos-remote.sh <host> <output-dir>}
 OUTPUT=${2:?usage: build-macos-remote.sh <host> <output-dir>}
 : "${CONTINOID_VERSION_NAME:?set CONTINOID_VERSION_NAME}"
 : "${CONTINOID_BUILD_NUMBER:?set CONTINOID_BUILD_NUMBER}"
+case "$CONTINOID_VERSION_NAME" in ""|*[!0-9A-Za-z._-]*) die "invalid CONTINOID_VERSION_NAME: $CONTINOID_VERSION_NAME" ;; esac
+case "$CONTINOID_BUILD_NUMBER" in ""|*[!0-9]*) die "invalid CONTINOID_BUILD_NUMBER: $CONTINOID_BUILD_NUMBER" ;; esac
 # One folder per build, so two releases never share it.
 REMOTE=/tmp/continoid-release-$(date -u +%Y%m%d%H%M%S)-$$
 mkdir -p "$OUTPUT"

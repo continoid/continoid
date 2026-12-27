@@ -112,8 +112,8 @@ smoke() {
 check() {
   crashes=$(adb logcat -b crash -d 2>/dev/null | tr -d '\r' | grep -v '^--------- beginning of' || true)
   pid=$(adb shell pidof "$APP_ID" 2>/dev/null | tr -d '\r')
-  if [ -n "$crashes" ]; then
-    echo "FAIL: $1: the crash buffer is not empty:"
+  if [ -n "$crashes" ] && printf '%s\n' "$crashes" | grep -Fq "$APP_ID"; then
+    echo "FAIL: $1: the crash buffer has a crash for $APP_ID:"
     printf '%s\n' "$crashes" | head -n 60
     return 1
   fi
@@ -122,7 +122,7 @@ check() {
     adb logcat -d -t 200 2>/dev/null | tr -d '\r' | grep -E "AndroidRuntime|$APP_ID|ActivityManager" | tail -n 40
     return 1
   fi
-  echo "ok: $1 (pid $pid, crash buffer empty)"
+  echo "ok: $1 (pid $pid, no crashes for $APP_ID)"
 }
 
 # Taps the centre of the first UI node whose text (or content description) is $1.

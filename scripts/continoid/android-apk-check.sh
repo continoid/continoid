@@ -15,8 +15,13 @@ android_build_tools() {
 
 check_release_apk() {
   apk=$1
+  mode=${2:-}
+  case "$mode" in
+    signed|unsigned) ;;
+    *) echo "usage: check_release_apk <apk> <signed|unsigned>" >&2; exit 2 ;;
+  esac
   android_build_tools
-  if [ "$2" = signed ]; then
+  if [ "$mode" = signed ]; then
     EXPECTED_CERT=$(edition_value ANDROID_CERT_SHA256 | tr -d ':' | tr 'A-F' 'a-f')
     CERTS=$("$BUILD_TOOLS/apksigner" verify --print-certs "$apk") || die "apksigner could not verify the APK"
     # Every signer's certificate, whatever apksigner calls it: build-tools 36 prints "Signer #1 certificate
@@ -30,7 +35,7 @@ check_release_apk() {
   done
   "$BUILD_TOOLS/zipalign" -c -P 16 4 "$apk" >/dev/null 2>&1 || die "the APK's native libraries are not aligned to 16 KB pages"
   BADGING=$("$BUILD_TOOLS/aapt2" dump badging "$apk" | head -n 1)
-  echo "$BADGING" | grep -q "name='$(edition_value EDITION_APP_ID)'" || die "unexpected package: $BADGING"
-  echo "$BADGING" | grep -q "versionCode='$CONTINOID_BUILD_NUMBER'" || die "unexpected versionCode: $BADGING"
-  echo "$BADGING" | grep -q "versionName='$CONTINOID_VERSION_NAME'" || die "unexpected versionName: $BADGING"
+  echo "$BADGING" | grep -Fq "name='$(edition_value EDITION_APP_ID)'" || die "unexpected package: $BADGING"
+  echo "$BADGING" | grep -Fq "versionCode='$CONTINOID_BUILD_NUMBER'" || die "unexpected versionCode: $BADGING"
+  echo "$BADGING" | grep -Fq "versionName='$CONTINOID_VERSION_NAME'" || die "unexpected versionName: $BADGING"
 }

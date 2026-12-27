@@ -28,8 +28,16 @@ class VersionTests(unittest.TestCase):
         for name, channel in cases.items():
             self.assertEqual(versions.channel_of(name), channel, name)
             self.assertTrue(versions.matches_channel(name, channel))
-        for name in ("1.0.0-dev", "1.0", "v1.0.0", "1.0.0-rc.1", "1.0.0-nightly.2026", "1.0.0-beta.", ""):
-            self.assertIsNone(versions.parse(name), name)
+        for name in ("1.0.0-dev", "1.0", "v1.0.0", "1.0.0-rc.1", "1.0.0-nightly.2026", "1.0.0-beta.", "",
+                     "1.0.0\n", "1.0.0-beta.1\n", "1.0.0-rev.1\n", "1.0.0-rev.1-beta.1\n"):
+            self.assertIsNone(versions.parse(name), repr(name))
+        for channel, bad in (("stable", "1.0.0\n"), ("beta", "1.0.0-beta.1\n"), ("nightly", "1.0.0-nightly.20261116\n"),
+                             ("stable", "1.0.0-rev.1\n"), ("beta", "1.0.0-rev.1-beta.1\n"), ("nightly", "1.0.0-rev.1-nightly.20261116\n")):
+            self.assertFalse(versions.matches_channel(bad, channel), repr(bad))
+            self.assertIsNone(versions.CURRENT[channel].match(bad), repr(bad))
+            self.assertIsNone(versions.LEGACY[channel].match(bad), repr(bad))
+        with self.assertRaises(ValueError):
+            versions.store_version("1.0.0-dev\n")
         self.assertFalse(versions.matches_channel("0.11.0-rev.1-beta.3", "beta", legacy=False))
         self.assertTrue(versions.matches_channel("1.0.0-beta.3", "beta", legacy=False))
 
