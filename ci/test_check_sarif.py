@@ -44,3 +44,45 @@ class SecurityGateTests(unittest.TestCase):
         self.assertEqual(blocking_findings(data), ["test/rule"])
         data["runs"][0]["results"] = [{"rule": {"index": 0, "toolComponent": {"index": 0}}}]
         self.assertEqual(blocking_findings(data), ["test/rule"])
+
+    def test_null_rule_id_and_bool_index_edge_cases(self):
+        data = report("8.5")
+        data["runs"][0]["results"] = [{"ruleId": None, "rule": {"id": "test/rule"}}]
+        self.assertEqual(blocking_findings(data), ["test/rule"])
+        # ruleIndex: False must not match index 0 on a 1-rule report.
+        data = report("8.5")
+        data["runs"][0]["results"] = [{"ruleId": None, "ruleIndex": False}]
+        self.assertEqual(blocking_findings(data), [])
+        # ruleIndex: True must not match index 1 on a 2-rule report.
+        data = {"runs": [{"tool": {"driver": {"rules": [
+            {"id": "test/low", "properties": {"security-severity": "2.0"}, "defaultConfiguration": {"level": "warning"}},
+            {"id": "test/high", "properties": {"security-severity": "8.5"}, "defaultConfiguration": {"level": "warning"}},
+        ]}}, "results": [{"ruleId": None, "ruleIndex": True}]}]}
+        self.assertEqual(blocking_findings(data), [])
+
+    def test_bool_tool_component_index_and_null_level(self):
+        # toolComponent.index: False must not select extensions[0].
+        data = report("8.5")
+        tool = data["runs"][0]["tool"]
+        tool["extensions"] = [{"name": "codeql/java-queries", "rules": tool["driver"].pop("rules")}]
+        data["runs"][0]["results"] = [{"ruleId": None, "rule": {"index": 0, "toolComponent": {"index": False}}}]
+        self.assertEqual(blocking_findings(data), [])
+        # level: None falls back to rule defaultConfiguration.level.
+        data = report(level="error")
+        data["runs"][0]["results"][0]["level"] = None
+        self.assertEqual(blocking_findings(data), ["test/rule"])
+        data = report(level="warning")
+        data["runs"][0]["results"][0]["level"] = None
+        self.assertEqual(blocking_findings(data), [])
+
+    def test_duplicate_rule_ids_prefer_driver_over_extension(self):
+        data = {"runs": [{"tool": {
+            "driver": {"rules": [{"id": "dup/rule", "properties": {"security-severity": "9.0"}, "defaultConfiguration": {"level": "warning"}}]},
+            "extensions": [{"name": "ext", "rules": [{"id": "dup/rule", "properties": {"security-severity": "1.0"}, "defaultConfiguration": {"level": "note"}}]}],
+        }, "results": [{"ruleId": "dup/rule"}]}]}
+        self.assertEqual(blocking_findings(data), ["dup/rule"])
+        data = {"runs": [{"tool": {
+            "driver": {"rules": [{"id": "dup/rule", "properties": {"security-severity": "1.0"}, "defaultConfiguration": {"level": "note"}}]},
+            "extensions": [{"name": "ext", "rules": [{"id": "dup/rule", "properties": {"security-severity": "9.0"}, "defaultConfiguration": {"level": "error"}}]}],
+        }, "results": [{"ruleId": "dup/rule"}]}]}
+        self.assertEqual(blocking_findings(data), [])

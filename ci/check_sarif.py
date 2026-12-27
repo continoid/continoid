@@ -19,28 +19,33 @@ def blocking_findings(report):
         extensions = tool.get("extensions", [])
         # CodeQL query packs store rule metadata in extensions, not the driver.
         rules = rules + [rule for component in extensions for rule in component.get("rules", [])]
-        by_id = {rule["id"]: rule for rule in rules}
+        by_id = {}
+        for rule in rules:
+            by_id.setdefault(rule["id"], rule)
         if not isinstance(run.get("results"), list):
             raise ValueError("SARIF has no results array")
         for finding in run["results"]:
-            reference = finding.get("rule", {})
-            rule = by_id.get(finding.get("ruleId", reference.get("id")), {})
+            reference = finding.get("rule") or {}
+            rule_id = finding.get("ruleId") or reference.get("id")
+            rule = {}
             index = finding.get("ruleIndex")
             indexed_rules = tool["driver"].get("rules", [])
-            component = reference.get("toolComponent", {}).get("index")
-            if isinstance(component, int) and 0 <= component < len(extensions):
+            component = (reference.get("toolComponent") or {}).get("index")
+            if isinstance(component, int) and not isinstance(component, bool) and 0 <= component < len(extensions):
                 indexed_rules = extensions[component].get("rules", [])
                 index = reference.get("index")
-            if not rule and isinstance(index, int) and 0 <= index < len(indexed_rules):
+            if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(indexed_rules):
                 rule = indexed_rules[index]
+            if not rule and rule_id:
+                rule = by_id.get(rule_id, {})
             score = rule.get("properties", {}).get("security-severity")
             if score is not None:
                 score = float(score)
                 if not math.isfinite(score) or not 0 <= score <= 10:
                     raise ValueError("Invalid security severity")
-            level = finding.get("level", rule.get("defaultConfiguration", {}).get("level", "warning"))
+            level = finding.get("level") or rule.get("defaultConfiguration", {}).get("level", "warning")
             if (score is not None and score >= 7) or level == "error":
-                blocked.append(finding.get("ruleId", rule.get("id", "unknown-rule")))
+                blocked.append(rule_id or rule.get("id", "unknown-rule"))
     return blocked
 
 
