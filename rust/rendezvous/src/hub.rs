@@ -44,7 +44,11 @@ struct Window {
 
 impl Window {
     fn new(length: Duration) -> Self {
-        Window { start: Instant::now(), count: 0, length }
+        Self::new_at(length, Instant::now())
+    }
+
+    fn new_at(length: Duration, start: Instant) -> Self {
+        Window { start, count: 0, length }
     }
 
     /// Counts one event; false when the window already holds `limit`.
@@ -78,6 +82,139 @@ struct PendingGrant {
 
 /// Expired pending grants and rate windows are swept at most once per second.
 const SWEEP_EVERY: Duration = Duration::from_secs(1);
+/// Upper bound on tracked per-node and per-address-group grant rate windows (1-hour lifetime).
+const MAX_GRANT_WINDOWS: usize = 100_000;
+/// Multiplier over `grants_per_hour` applied per address group (/64 for IPv6) so ephemeral node keys cannot
+/// exhaust the hourly grant table or bypass grant rate limiting when `pow_bits == 0`.
+const GRANTS_PER_GROUP_FACTOR: u32 = 16;
+/// Multiplier over `grants_per_hour` applied per IPv6 `/48` prefix so one routed allocation (up to 65,536 `/64`s)
+/// cannot churn `BoundedWindows` or evade grant rate limiting when `pow_bits == 0`.
+const GRANTS_PER_V6_PREFIX_FACTOR: u32 = 64;
+
+/// The `/48` prefix of a native IPv6 address (IPv4 and IPv4-mapped addresses return `None`).
+fn ipv6_prefix_48(ip: IpAddr) -> Option<IpAddr> {
+    match ip {
+        IpAddr::V6(v6) if v6.to_ipv4_mapped().is_none() => {
+            Some(IpAddr::V6(std::net::Ipv6Addr::from(u128::from(v6) & !((1u128 << 80) - 1))))
+        }
+        _ => None,
+    }
+}
+
+/// Bounded map of fixed-duration rate windows ordered by window start for amortized expiry and hard capping.
+/// When full after pruning expired entries, evicts unsaturated (below-limit) windows before rate-limited ones.
+struct BoundedWindows<K: Eq + std::hash::Hash + Clone> {
+    entries: HashMap<K, Window>,
+    order: VecDeque<(Instant, K)>,
+    unsaturated: VecDeque<(Instant, K)>,
+    length: Duration,
+    cap: usize,
+}
+
+impl<K: Eq + std::hash::Hash + Clone> BoundedWindows<K> {
+    fn new(length: Duration, cap: usize) -> Self {
+        BoundedWindows { entries: HashMap::new(), order: VecDeque::new(), unsaturated: VecDeque::new(), length, cap }
+    }
+
+    /// Returns whether `hit` would allow an event for `key` without inserting or evicting any entry.
+    fn would_allow(&self, key: &K, limit: u32, now: Instant) -> bool {
+        match self.entries.get(key) {
+            Some(window) if !window.expired(now) => window.count < limit,
+            _ => limit > 0,
+        }
+    }
+
+    /// Read-only `retry_after_ms` for a key denied by `would_allow`.
+    fn retry_after(&self, key: &K, now: Instant) -> u64 {
+        match self.entries.get(key) {
+            Some(window) if !window.expired(now) => window.retry_after(now),
+            _ => self.length.as_millis() as u64,
+        }
+    }
+
+    /// Records one hit against `key`, returning `Err(retry_after_ms)` when already at `limit`.
+    fn hit(&mut self, key: K, limit: u32, now: Instant) -> Result<(), u64> {
+        if limit == 0 {
+            return Err(self.length.as_millis() as u64);
+        }
+        let inserted = if !self.entries.contains_key(&key) {
+            self.prune_expired(now);
+            while self.entries.len() >= self.cap {
+                if !self.evict_unsaturated(limit) {
+                    let Some((start, oldest)) = self.order.pop_front() else { break };
+                    if self.entries.get(&oldest).is_some_and(|w| w.start == start) {
+                        self.entries.remove(&oldest);
+                    }
+                }
+            }
+            self.entries.insert(key.clone(), Window::new_at(self.length, now));
+            self.order.push_back((now, key.clone()));
+            true
+        } else {
+            false
+        };
+        let window = self.entries.get_mut(&key).expect("inserted window");
+        let prev_start = window.start;
+        if !window.hit(limit, now) {
+            return Err(window.retry_after(now));
+        }
+        let reset = window.start != prev_start;
+        let still_under = window.count < limit;
+        if reset {
+            self.order.push_back((window.start, key.clone()));
+        }
+        if (inserted || reset) && still_under {
+            self.unsaturated.push_back((window.start, key));
+        }
+        self.compact(Some(limit));
+        Ok(())
+    }
+
+    fn evict_unsaturated(&mut self, limit: u32) -> bool {
+        while let Some((start, victim)) = self.unsaturated.pop_front() {
+            if self.entries.get(&victim).is_some_and(|w| w.start == start && w.count < limit) {
+                self.entries.remove(&victim);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn prune_expired(&mut self, now: Instant) {
+        while self.order.front().is_some_and(|(start, _)| now.saturating_duration_since(*start) >= self.length) {
+            let (start, key) = self.order.pop_front().expect("front");
+            if self.entries.get(&key).is_some_and(|w| w.start == start && w.expired(now)) {
+                self.entries.remove(&key);
+            }
+        }
+        while self.unsaturated.front().is_some_and(|(start, _)| now.saturating_duration_since(*start) >= self.length) {
+            self.unsaturated.pop_front();
+        }
+    }
+
+    fn compact(&mut self, limit: Option<u32>) {
+        if self.order.len() > 2 * self.entries.len() + 1_024 {
+            let entries = &self.entries;
+            self.order.retain(|(start, k)| entries.get(k).is_some_and(|w| w.start == *start));
+        }
+        if let Some(limit) = limit {
+            if self.unsaturated.len() > 2 * self.entries.len() + 1_024 {
+                let entries = &self.entries;
+                self.unsaturated.retain(|(start, k)| entries.get(k).is_some_and(|w| w.start == *start && w.count < limit));
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
 
 pub struct Hub {
     config: Config,
@@ -85,7 +222,9 @@ pub struct Hub {
     conns: HashMap<ConnId, Conn>,
     by_rdv: HashMap<String, HashSet<ConnId>>,
     sockets_per_node: HashMap<String, usize>,
-    grants_per_node: HashMap<String, Window>,
+    grants_per_node: BoundedWindows<String>,
+    grants_per_group: BoundedWindows<IpAddr>,
+    grants_per_prefix: BoundedWindows<IpAddr>,
     pending: HashMap<(String, String), PendingGrant>,
     /// Pending grants in the order they expire (a refreshed one leaves a stale entry, skipped), and how many each
     /// address group holds.
@@ -130,7 +269,9 @@ impl Hub {
             conns: HashMap::new(),
             by_rdv: HashMap::new(),
             sockets_per_node: HashMap::new(),
-            grants_per_node: HashMap::new(),
+            grants_per_node: BoundedWindows::new(Duration::from_secs(3_600), MAX_GRANT_WINDOWS),
+            grants_per_group: BoundedWindows::new(Duration::from_secs(3_600), MAX_GRANT_WINDOWS),
+            grants_per_prefix: BoundedWindows::new(Duration::from_secs(3_600), MAX_GRANT_WINDOWS),
             pending: HashMap::new(),
             pending_order: VecDeque::new(),
             pending_per_group: HashMap::new(),
@@ -248,7 +389,54 @@ impl Hub {
                 self.forget_pending(&key);
             }
         }
-        self.grants_per_node.retain(|_, window| !window.expired(now));
+        self.grants_per_node.prune_expired(now);
+        self.grants_per_group.prune_expired(now);
+        self.grants_per_prefix.prune_expired(now);
+    }
+
+    /// Checks per-node and per-address-group hourly grant allowances before mutating either window.
+    fn allow_grant(&mut self, id: ConnId, sid: &str, now: Instant) -> Option<(String, Option<IpAddr>)> {
+        let (node, ip) = (self.conns[&id].node_id.clone(), self.conns[&id].ip);
+        let limit = self.config.limits.grants_per_hour;
+        if !self.grants_per_node.would_allow(&node, limit, now) {
+            let retry = self.grants_per_node.retry_after(&node, now);
+            self.counters.denied += 1;
+            self.send(id, Msg::RelayDenied { sid: sid.into(), code: "rate_limited".into(), retry_after_ms: retry });
+            return None;
+        }
+        if let Some(group) = ip {
+            let group_limit = limit.saturating_mul(GRANTS_PER_GROUP_FACTOR);
+            if !self.grants_per_group.would_allow(&group, group_limit, now) {
+                let retry = self.grants_per_group.retry_after(&group, now);
+                self.counters.denied += 1;
+                self.send(id, Msg::RelayDenied { sid: sid.into(), code: "rate_limited".into(), retry_after_ms: retry });
+                return None;
+            }
+        }
+        let prefix = ip.and_then(ipv6_prefix_48);
+        if let Some(prefix) = prefix {
+            let prefix_limit = limit.saturating_mul(GRANTS_PER_V6_PREFIX_FACTOR);
+            if !self.grants_per_prefix.would_allow(&prefix, prefix_limit, now) {
+                let retry = self.grants_per_prefix.retry_after(&prefix, now);
+                self.counters.denied += 1;
+                self.send(id, Msg::RelayDenied { sid: sid.into(), code: "rate_limited".into(), retry_after_ms: retry });
+                return None;
+            }
+        }
+        if let Err(retry) = self.grants_per_node.hit(node.clone(), limit, now) {
+            self.counters.denied += 1;
+            self.send(id, Msg::RelayDenied { sid: sid.into(), code: "rate_limited".into(), retry_after_ms: retry });
+            return None;
+        }
+        if let Some(group) = ip {
+            let group_limit = limit.saturating_mul(GRANTS_PER_GROUP_FACTOR);
+            let _ = self.grants_per_group.hit(group, group_limit, now);
+        }
+        if let Some(prefix) = prefix {
+            let prefix_limit = limit.saturating_mul(GRANTS_PER_V6_PREFIX_FACTOR);
+            let _ = self.grants_per_prefix.hit(prefix, prefix_limit, now);
+        }
+        Some((node, ip))
     }
 
     /// Remembers which relay a session got, for the other side's claim. Only a convenience (a claim without it
@@ -304,7 +492,7 @@ impl Hub {
 
     fn send(&self, id: ConnId, msg: Msg) {
         if let Some(conn) = self.conns.get(&id) {
-            // A connection that cannot keep up loses messages; its socket task closes on a full queue.
+            // Best-effort non-blocking send: drop if the connection's queue is full so one slow client never stalls the hub lock.
             let _ = conn.tx.try_send(msg.to_text());
         }
     }
@@ -419,17 +607,10 @@ impl Hub {
             self.send(id, Msg::Error { code: "bad_request".into(), retry_after_ms: None });
             return Outcome::Continue;
         }
-        let node = self.conns[&id].node_id.clone();
-        let limit = self.config.limits.grants_per_hour;
-        let window = self.grants_per_node.entry(node).or_insert_with(|| Window::new(Duration::from_secs(3_600)));
-        if !window.hit(limit, now) {
-            let retry = window.retry_after(now);
-            self.counters.denied += 1;
-            self.send(id, Msg::RelayDenied { sid, code: "rate_limited".into(), retry_after_ms: retry });
+        let Some((_, ip)) = self.allow_grant(id, &sid, now) else {
             return Outcome::Continue;
-        }
+        };
         let key = (rdv.clone(), sid.clone());
-        let ip = self.conns[&id].ip;
         // A claim reuses the same relay when it is still available.
         let pending = self.pending.get(&key).filter(|grant| grant.expires > now);
         let chosen = match (claim, pending) {
@@ -481,15 +662,12 @@ impl Hub {
     /// is tied to the node, so after a crash the node (and only it, signed in with its key) can get the
     /// credential of its earlier allocation back and end it, instead of waiting out the relay's 437.
     pub fn warm(&mut self, id: ConnId, request: WarmRequest, now: Instant) -> Outcome {
-        let Some(node) = self.conns.get(&id).map(|c| c.node_id.clone()) else { return Outcome::Close };
-        let limit = self.config.limits.grants_per_hour;
-        let window = self.grants_per_node.entry(node.clone()).or_insert_with(|| Window::new(Duration::from_secs(3_600)));
-        if !window.hit(limit, now) {
-            let retry = window.retry_after(now);
-            self.counters.denied += 1;
-            self.send(id, Msg::RelayDenied { sid: rdv::WARM_SID.into(), code: "rate_limited".into(), retry_after_ms: retry });
-            return Outcome::Continue;
+        if !self.conns.contains_key(&id) {
+            return Outcome::Close;
         }
+        let Some((node, _)) = self.allow_grant(id, rdv::WARM_SID, now) else {
+            return Outcome::Continue;
+        };
         let unix_s = unix_ms() / 1_000;
         if let Some(reclaim) = &request.reclaim {
             let found = self.config.relays.iter().find(|r| r.id == reclaim.relay && self.secrets.contains_key(&r.id)).cloned();
@@ -772,5 +950,116 @@ penalty_ms = 10
         }
         assert_eq!(hub.pending.len(), 1);
         assert!(hub.pending_order.len() <= 2 * hub.pending.len() + 1_024);
+    }
+
+    #[test]
+    fn bounded_windows_evict_oldest_and_limit_group_ephemeral_keys() {
+        let now = Instant::now();
+        let mut windows = BoundedWindows::new(Duration::from_secs(3_600), 3);
+        for k in ["a", "b", "c", "d"] {
+            assert!(windows.hit(k.to_string(), 1, now).is_ok());
+        }
+        assert_eq!(windows.len(), 3);
+        assert!(!windows.entries.contains_key("a"));
+        assert!(windows.entries.contains_key("d"));
+        let config = Config::parse(
+            "[server]\nlisten='x'\n[limits]\ngrants_per_hour=1\n[[relays]]\nid='bom'\nkind='coturn'\nurls=['turn:a:3478']\nsecret_env='A'\n",
+        )
+        .unwrap();
+        let mut hub = Hub::new(config, HashMap::from([("bom".to_string(), b"s1".to_vec())]));
+        let mut granted = 0;
+        for i in 0..(GRANTS_PER_GROUP_FACTOR + 2) {
+            let (tx, mut rx) = mpsc::channel(4);
+            let ip: IpAddr = format!("2001:db8:1:2::{i}").parse().unwrap();
+            let id = hub.join_with(format!("ephemeral-{i}"), tx, Some(ip)).unwrap();
+            hub.handle(id, Msg::RelayWarm { request: WarmRequest::default() });
+            if matches!(drain(&mut rx).pop(), Some(Msg::RelayGrantMsg { .. })) {
+                granted += 1;
+            }
+        }
+        assert_eq!(granted, GRANTS_PER_GROUP_FACTOR);
+        assert_eq!(hub.grants_per_group.len(), 1);
+    }
+
+    #[test]
+    fn denied_group_spam_does_not_insert_or_evict_grants_per_node() {
+        let config = Config::parse(
+            "[server]\nlisten='x'\n[limits]\ngrants_per_hour=1\n[[relays]]\nid='bom'\nkind='coturn'\nurls=['turn:a:3478']\nsecret_env='A'\n",
+        )
+        .unwrap();
+        let mut hub = Hub::new(config, HashMap::from([("bom".to_string(), b"s1".to_vec())]));
+        hub.grants_per_node = BoundedWindows::new(Duration::from_secs(3_600), 2);
+        let legit_ip: IpAddr = "198.51.100.1".parse().unwrap();
+        let (legit_tx, mut legit_rx) = mpsc::channel(4);
+        let legit = hub.join_with("legit".into(), legit_tx, Some(legit_ip)).unwrap();
+        hub.handle(legit, Msg::RelayWarm { request: WarmRequest::default() });
+        assert!(matches!(drain(&mut legit_rx).pop(), Some(Msg::RelayGrantMsg { .. })));
+
+        let spam_group: IpAddr = "2001:db8:cafe:1::".parse().unwrap();
+        let now = Instant::now();
+        let group_limit = hub.config.limits.grants_per_hour.saturating_mul(GRANTS_PER_GROUP_FACTOR);
+        for _ in 0..group_limit {
+            assert!(hub.grants_per_group.hit(spam_group, group_limit, now).is_ok());
+        }
+        for i in 0..10 {
+            let (tx, mut rx) = mpsc::channel(4);
+            let ip: IpAddr = format!("2001:db8:cafe:1::{i}").parse().unwrap();
+            let id = hub.join_with(format!("spam-{i}"), tx, Some(ip)).unwrap();
+            assert!(hub.allow_grant(id, SID, now).is_none());
+            assert!(matches!(drain(&mut rx).pop(), Some(Msg::RelayDenied { code, .. }) if code == "rate_limited"));
+            assert!(!hub.grants_per_node.entries.contains_key(&format!("spam-{i}")));
+        }
+        assert_eq!(hub.grants_per_node.len(), 1);
+        assert!(hub.grants_per_node.entries.contains_key("legit"));
+    }
+
+    #[test]
+    fn bounded_windows_prefers_evicting_unsaturated_and_handles_zero_limit() {
+        let now = Instant::now();
+        let mut windows = BoundedWindows::new(Duration::from_secs(3_600), 3);
+        assert!(windows.hit("zero".to_string(), 0, now).is_err());
+        assert!(windows.is_empty());
+        // "a" and "c" are saturated (count == limit); "b" is still below limit.
+        assert!(windows.hit("a".to_string(), 2, now).is_ok());
+        assert!(windows.hit("a".to_string(), 2, now).is_ok());
+        assert!(windows.hit("b".to_string(), 2, now).is_ok());
+        assert!(windows.hit("c".to_string(), 2, now).is_ok());
+        assert!(windows.hit("c".to_string(), 2, now).is_ok());
+        assert!(windows.hit("d".to_string(), 2, now).is_ok());
+        assert_eq!(windows.len(), 3);
+        assert!(windows.entries.contains_key("a"), "saturated entry must not be evicted before unsaturated");
+        assert!(!windows.entries.contains_key("b"), "oldest unsaturated entry should be evicted first");
+        assert!(windows.entries.contains_key("c"));
+        assert!(windows.entries.contains_key("d"));
+        // Expired entries are pruned before any live eviction.
+        assert!(windows.hit("e".to_string(), 2, now + Duration::from_secs(3_601)).is_ok());
+        assert_eq!(windows.len(), 1);
+        assert!(windows.entries.contains_key("e"));
+    }
+
+    #[test]
+    fn ipv6_slash_48_prefix_caps_grants_across_slash_64s() {
+        let config = Config::parse(
+            "[server]\nlisten='x'\n[limits]\ngrants_per_hour=1\n[[relays]]\nid='bom'\nkind='coturn'\nurls=['turn:a:3478']\nsecret_env='A'\n",
+        )
+        .unwrap();
+        let mut hub = Hub::new(config, HashMap::from([("bom".to_string(), b"s1".to_vec())]));
+        let mut granted = 0;
+        for i in 0..(GRANTS_PER_V6_PREFIX_FACTOR + 5) {
+            let (tx, mut rx) = mpsc::channel(4);
+            let ip: IpAddr = format!("2001:db8:aaaa:{i:x}::1").parse().unwrap();
+            let id = hub.join_with(format!("v6-{i}"), tx, Some(ip)).unwrap();
+            hub.handle(id, Msg::RelayWarm { request: WarmRequest::default() });
+            if matches!(drain(&mut rx).pop(), Some(Msg::RelayGrantMsg { .. })) {
+                granted += 1;
+            }
+        }
+        assert_eq!(granted, GRANTS_PER_V6_PREFIX_FACTOR);
+        assert_eq!(hub.grants_per_prefix.len(), 1);
+        // Once the /48 is capped, additional /64s do not insert into grants_per_node or grants_per_group.
+        assert_eq!(hub.grants_per_node.len(), GRANTS_PER_V6_PREFIX_FACTOR as usize);
+        assert_eq!(hub.grants_per_group.len(), GRANTS_PER_V6_PREFIX_FACTOR as usize);
+        // IPv4-mapped addresses are not aggregated into IPv6 /48.
+        assert_eq!(ipv6_prefix_48("::ffff:192.0.2.1".parse().unwrap()), None);
     }
 }

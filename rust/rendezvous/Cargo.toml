@@ -4,6 +4,7 @@ description = "Connect anywhere control service: node authentication, presence, 
 edition.workspace = true
 license.workspace = true
 version.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 continoid-connect-proto = { path = "../proto" }

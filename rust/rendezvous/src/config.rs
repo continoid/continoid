@@ -105,6 +105,14 @@ pub struct Relay {
     pub enabled: bool,
 }
 
+fn parse_port(p: &str) -> Option<u16> {
+    if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let port: u16 = p.parse().ok()?;
+    (port > 0).then_some(port)
+}
+
 impl Relay {
     /// `host:port` of the relay's STUN listener: `stun` if set, else the first UDP TURN URL.
     pub fn stun(&self) -> Option<String> {
@@ -117,7 +125,30 @@ impl Relay {
             if !query.is_empty() && query != "transport=udp" {
                 return None;
             }
-            Some(if hostport.rsplit_once(':').is_some_and(|(h, _)| !h.ends_with(']') || h.starts_with('[')) && !hostport.ends_with(']') { hostport.to_string() } else { format!("{hostport}:3478") })
+            if let Some(after_open) = hostport.strip_prefix('[') {
+                let (addr, tail) = after_open.split_once(']')?;
+                if addr.is_empty() || addr.parse::<std::net::Ipv6Addr>().is_err() {
+                    return None;
+                }
+                return if tail.is_empty() {
+                    Some(format!("[{addr}]:3478"))
+                } else if tail.strip_prefix(':').is_some_and(|p| parse_port(p).is_some()) {
+                    Some(hostport.to_string())
+                } else {
+                    None
+                };
+            }
+            if hostport.parse::<std::net::Ipv6Addr>().is_ok() {
+                return Some(format!("[{hostport}]:3478"));
+            }
+            if hostport.is_empty() {
+                return None;
+            }
+            match hostport.rsplit_once(':') {
+                Some((h, p)) if !h.is_empty() && !h.contains(':') && parse_port(p).is_some() => Some(hostport.to_string()),
+                Some(_) => None,
+                None => Some(format!("{hostport}:3478")),
+            }
         })
     }
 }
@@ -130,9 +161,34 @@ fn yes() -> bool {
     true
 }
 
+/// Normalizes `server.public_host` to match client `normalized_authority`: lowercase host, default `:443`/`:80` stripped.
+pub fn normalize_public_host(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    if let Some(after_open) = lower.strip_prefix('[') {
+        if let Some((addr, tail)) = after_open.split_once(']') {
+            if tail.is_empty() {
+                return format!("[{addr}]");
+            }
+            if let Some(port) = tail.strip_prefix(':').and_then(parse_port) {
+                return if matches!(port, 80 | 443) { format!("[{addr}]") } else { format!("[{addr}]:{port}") };
+            }
+        }
+        return lower;
+    }
+    match lower.rsplit_once(':') {
+        Some((host, tail)) if !host.is_empty() && !host.contains(':') => match parse_port(tail) {
+            Some(80 | 443) => host.to_string(),
+            Some(port) => format!("{host}:{port}"),
+            None => lower,
+        },
+        _ => lower,
+    }
+}
+
 impl Config {
     pub fn parse(text: &str) -> Result<Config, String> {
-        let config: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+        let mut config: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+        config.server.public_host = config.server.public_host.map(|h| normalize_public_host(&h));
         for relay in &config.relays {
             if relay.kind != "coturn" {
                 return Err(format!("relay {}: kind {} is not supported", relay.id, relay.kind));
@@ -184,7 +240,33 @@ mod tests {
         let relay = |url: &str| Relay { id: "x".into(), kind: "coturn".into(), urls: vec![url.into()], secret_env: "X".into(), stun: None, penalty_ms: 0, max_kbps: 1, spki: None, enabled: true };
         assert_eq!(relay("turn:relay-sg.example.invalid:3478?transport=udp").stun().as_deref(), Some("relay-sg.example.invalid:3478"));
         assert_eq!(relay("turn:a").stun().as_deref(), Some("a:3478"));
+        assert_eq!(relay("turn:2001:db8::1").stun().as_deref(), Some("[2001:db8::1]:3478"));
+        assert_eq!(relay("turn:[2001:db8::1]").stun().as_deref(), Some("[2001:db8::1]:3478"));
+        assert_eq!(relay("turn:[2001:db8::1]:5349").stun().as_deref(), Some("[2001:db8::1]:5349"));
+        assert_eq!(relay("turn:[2001:db8::1").stun(), None);
+        assert_eq!(relay("turn:[]:3478").stun(), None);
+        assert_eq!(relay("turn:[not-ipv6]:3478").stun(), None);
+        assert_eq!(relay("turn:a:0").stun(), None);
+        assert_eq!(relay("turn:[2001:db8::1]:0").stun(), None);
+        assert_eq!(relay("turn:a:+3478").stun(), None);
+        assert_eq!(relay("turn:[2001:db8::1]:+3478").stun(), None);
+        assert_eq!(relay("turn:a:65536").stun(), None);
+        assert_eq!(relay("turn:a:").stun(), None);
+        assert_eq!(relay("turn:a:b:3478").stun(), None);
         assert_eq!(relay("turns:a:5349?transport=tcp").stun(), None);
+    }
+
+    #[test]
+    fn normalizes_public_host() {
+        assert_eq!(normalize_public_host("CONNECT.Example.INVALID:443"), "connect.example.invalid");
+        assert_eq!(normalize_public_host("CONNECT.Example.INVALID:80"), "connect.example.invalid");
+        assert_eq!(normalize_public_host("CONNECT.Example.INVALID:8443"), "connect.example.invalid:8443");
+        assert_eq!(normalize_public_host("[2001:DB8::1]:443"), "[2001:db8::1]");
+        assert_eq!(normalize_public_host("[::1]:80"), "[::1]");
+        assert_eq!(normalize_public_host("[::1]:8080"), "[::1]:8080");
+        assert_eq!(normalize_public_host("  connect.example  "), "connect.example");
+        let config = Config::parse("[server]\nlisten='127.0.0.1:0'\npublic_host='CONNECT.Example:443'\n").unwrap();
+        assert_eq!(config.server.public_host.as_deref(), Some("connect.example"));
     }
 
     #[test]

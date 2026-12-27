@@ -26,9 +26,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+struct IpLimits {
+    total: usize,
+    per_ip: HashMap<IpAddr, usize>,
+}
+
 struct App {
     hub: Mutex<Hub>,
-    per_ip: Mutex<HashMap<IpAddr, usize>>,
+    ip_limits: Mutex<IpLimits>,
     trust_proxy: bool,
     limits: config::Limits,
     environment: String,
@@ -45,22 +50,38 @@ struct SeenHellos {
     swept_at: u64,
 }
 
-/// A connection's place in the per-address count, given back however the connection ends (a failed upgrade too).
+/// A connection's place in the per-address-group and total counts, given back however the connection ends (a failed upgrade too).
 struct IpSlot {
     app: Arc<App>,
-    ip: IpAddr,
+    group: IpAddr,
 }
 
 impl Drop for IpSlot {
     fn drop(&mut self) {
-        let mut per_ip = self.app.per_ip.lock().unwrap();
-        if let Some(count) = per_ip.get_mut(&self.ip) {
+        let mut limits = self.app.ip_limits.lock().unwrap();
+        limits.total = limits.total.saturating_sub(1);
+        if let Some(count) = limits.per_ip.get_mut(&self.group) {
             *count -= 1;
             if *count == 0 {
-                per_ip.remove(&self.ip);
+                limits.per_ip.remove(&self.group);
             }
         }
     }
+}
+
+fn try_acquire_slot(app: &Arc<App>, ip: IpAddr) -> Result<IpSlot, StatusCode> {
+    let group = hub::ip_group(ip);
+    let mut limits = app.ip_limits.lock().unwrap();
+    if limits.total >= app.limits.max_connections {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    let count = limits.per_ip.get(&group).copied().unwrap_or(0);
+    if count >= app.limits.connections_per_ip {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    limits.total += 1;
+    limits.per_ip.insert(group, count + 1);
+    Ok(IpSlot { app: app.clone(), group })
 }
 
 /// At most this many single-flight sign-ins are remembered; past it, they fall back to the challenge.
@@ -130,7 +151,7 @@ async fn main() {
         public_host: config.server.public_host.clone(),
         seen_hellos: Mutex::new(SeenHellos::default()),
         hub: Mutex::new(Hub::new(config, secrets)),
-        per_ip: Mutex::new(HashMap::new()),
+        ip_limits: Mutex::new(IpLimits { total: 0, per_ip: HashMap::new() }),
     });
     let router = Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -207,15 +228,11 @@ fn from_proxy(peer: IpAddr) -> bool {
 
 async fn upgrade(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
     let ip = client_ip(app.trust_proxy, peer.ip(), &headers);
-    {
-        let mut per_ip = app.per_ip.lock().unwrap();
-        let count = per_ip.entry(ip).or_insert(0);
-        if *count >= app.limits.connections_per_ip {
-            return (StatusCode::TOO_MANY_REQUESTS, "too many connections").into_response();
-        }
-        *count += 1;
-    }
-    let slot = IpSlot { app: app.clone(), ip };
+    let slot = match try_acquire_slot(&app, ip) {
+        Ok(slot) => slot,
+        Err(StatusCode::SERVICE_UNAVAILABLE) => return (StatusCode::SERVICE_UNAVAILABLE, "server busy").into_response(),
+        Err(_) => return (StatusCode::TOO_MANY_REQUESTS, "too many connections").into_response(),
+    };
     // The single-flight sign-in: a valid hello in the upgrade request skips the hello, challenge and auth frames.
     // Anything wrong with it (an old clock, a reused nonce) only means the client signs in the usual way.
     let fast = headers.get(rdv::HELLO_HEADER).and_then(|v| v.to_str().ok()).and_then(|v| fast_sign_in(&app, &headers, v));
@@ -266,7 +283,7 @@ fn fast_sign_in(app: &App, _headers: &HeaderMap, value: &str) -> Option<FastSign
             return None;
         }
         // Remembered until the timestamp can no longer pass the window check.
-        if seen.entries.insert((node_id.clone(), hello.cnonce.clone()), hello.ts + rdv::FAST_HELLO_WINDOW_MS + 1_000).is_some() {
+        if seen.entries.insert((node_id.clone(), hello.cnonce.clone()), hello.ts.saturating_add(rdv::FAST_HELLO_WINDOW_MS + 1_000)).is_some() {
             return None;
         }
     }
@@ -280,8 +297,9 @@ async fn send(socket: &mut WebSocket, msg: Msg) -> bool {
 
 /// Reads the next text frame, answering nothing else; `None` on close, error or timeout.
 async fn next_text(socket: &mut WebSocket, timeout: Duration) -> Option<String> {
+    let deadline = tokio::time::Instant::now() + timeout;
     loop {
-        match tokio::time::timeout(timeout, socket.next()).await {
+        match tokio::time::timeout_at(deadline, socket.next()).await {
             Ok(Some(Ok(Message::Text(text)))) => return Some(text.to_string()),
             Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => continue,
             _ => return None,
@@ -398,7 +416,7 @@ mod tests {
     use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
 
     fn app() -> App {
-        let config = Config::parse("[server]\nlisten = \"127.0.0.1:0\"\npublic_host = \"connect.example\"\n").unwrap();
+        let config = Config::parse("[server]\nlisten = \"127.0.0.1:0\"\npublic_host = \"CONNECT.Example:443\"\n").unwrap();
         App {
             trust_proxy: false,
             limits: config.limits.clone(),
@@ -406,7 +424,7 @@ mod tests {
             public_host: config.server.public_host.clone(),
             seen_hellos: Mutex::new(SeenHellos::default()),
             hub: Mutex::new(Hub::new(config, HashMap::new())),
-            per_ip: Mutex::new(HashMap::new()),
+            ip_limits: Mutex::new(IpLimits { total: 0, per_ip: HashMap::new() }),
         }
     }
 
@@ -470,5 +488,49 @@ mod tests {
         // A fresh nonce within the window works.
         assert!(fast_sign_in(&app, &headers, &hello(&key, "connect.example", now, [5; 16])).is_some());
         assert_eq!(app.hub.lock().unwrap().counters.fast_hellos, 2);
+    }
+
+    #[test]
+    fn fast_sign_in_accepts_normalized_public_host_with_default_port() {
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng).unwrap();
+        let config = Config::parse("[server]\nlisten = \"127.0.0.1:0\"\npublic_host = \"CONNECT.Example:80\"\n").unwrap();
+        let app = App {
+            trust_proxy: false,
+            limits: config.limits.clone(),
+            environment: "test".into(),
+            public_host: config.server.public_host.clone(),
+            seen_hellos: Mutex::new(SeenHellos::default()),
+            hub: Mutex::new(Hub::new(config, HashMap::new())),
+            ip_limits: Mutex::new(IpLimits { total: 0, per_ip: HashMap::new() }),
+        };
+        assert_eq!(app.public_host.as_deref(), Some("connect.example"));
+        assert!(fast_sign_in(&app, &HeaderMap::new(), &hello(&key, "connect.example", hub::unix_ms(), [9; 16])).is_some());
+    }
+
+    #[test]
+    fn ip_slots_group_ipv6_slash_64_and_cap_total() {
+        let mut config = Config::parse("[server]\nlisten = \"127.0.0.1:0\"\n").unwrap();
+        config.limits.connections_per_ip = 2;
+        config.limits.max_connections = 3;
+        let app = Arc::new(App {
+            trust_proxy: false,
+            limits: config.limits.clone(),
+            environment: "test".into(),
+            public_host: None,
+            seen_hellos: Mutex::new(SeenHellos::default()),
+            hub: Mutex::new(Hub::new(config, HashMap::new())),
+            ip_limits: Mutex::new(IpLimits { total: 0, per_ip: HashMap::new() }),
+        });
+        let s1 = try_acquire_slot(&app, "2001:db8:1:2::1".parse().unwrap()).expect("first v6");
+        let s2 = try_acquire_slot(&app, "2001:db8:1:2:ffff::9".parse().unwrap()).expect("second v6 in /64");
+        assert_eq!(try_acquire_slot(&app, "2001:db8:1:2::3".parse().unwrap()).err(), Some(StatusCode::TOO_MANY_REQUESTS));
+        let s3 = try_acquire_slot(&app, "::ffff:192.0.2.1".parse().unwrap()).expect("third total");
+        assert_eq!(try_acquire_slot(&app, "192.0.2.2".parse().unwrap()).err(), Some(StatusCode::SERVICE_UNAVAILABLE));
+        drop((s1, s2, s3));
+        let limits = app.ip_limits.lock().unwrap();
+        assert_eq!(limits.total, 0);
+        assert!(limits.per_ip.is_empty());
     }
 }
