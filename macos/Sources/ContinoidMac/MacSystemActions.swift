@@ -135,38 +135,122 @@ enum ShortcutsCLI {
         return output.status == 0 ? .done : .failed
     }
 
-    private static func runProcess(arguments: [String], timeout: TimeInterval, captureLimit: Int) -> (status: Int32, text: String, timedOut: Bool)? {
-        guard FileManager.default.isExecutableFile(atPath: path) else { return nil }
+    static func runProcess(
+        executablePath: String = path,
+        arguments: [String],
+        timeout: TimeInterval,
+        captureLimit: Int
+    ) -> (status: Int32, text: String, timedOut: Bool)? {
+        guard FileManager.default.isExecutableFile(atPath: executablePath) else { return nil }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
+        process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        let pipe = Pipe()
-        process.standardOutput = captureLimit > 0 ? pipe : FileHandle.nullDevice
-        let timedOut = ProcessTimeoutFlag()
-        let deadline = DispatchWorkItem { if process.isRunning { timedOut.set(); process.terminate() } }
-        do { try process.run() } catch { return nil }
+        let outputPipe = captureLimit > 0 ? Pipe() : nil
+        process.standardOutput = outputPipe ?? FileHandle.nullDevice
+        let controller = ProcessRunController(process: process, outputPipe: outputPipe)
+        process.terminationHandler = { _ in controller.markExited() }
+        let deadline = DispatchWorkItem { controller.terminate(isTimeout: true) }
+        do {
+            try process.run()
+        } catch {
+            controller.closeReadHandle()
+            try? outputPipe?.fileHandleForWriting.close()
+            controller.markExited()
+            return nil
+        }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
         var data = Data()
-        if captureLimit > 0 {
-            while let chunk = try? pipe.fileHandleForReading.read(upToCount: 65536), !chunk.isEmpty {
-                guard data.count + chunk.count <= captureLimit else { process.terminate(); break }
+        if let readHandle = outputPipe?.fileHandleForReading {
+            while true {
+                let want = min(65536, captureLimit - data.count + 1)
+                guard let chunk = try? readHandle.read(upToCount: want), !chunk.isEmpty else { break }
+                guard chunk.count <= captureLimit - data.count else {
+                    controller.terminate(isTimeout: false)
+                    break
+                }
                 data.append(chunk)
             }
+            controller.closeReadHandle()
         }
         process.waitUntilExit()
+        controller.markExited()
         deadline.cancel()
-        return (process.terminationStatus, String(data: data, encoding: .utf8) ?? "", timedOut.value)
+        return (process.terminationStatus, String(data: data, encoding: .utf8) ?? "", controller.didTimeOut)
     }
 }
 
-/// Set by the deadline when it stopped a process.
-private final class ProcessTimeoutFlag: @unchecked Sendable {
+/// Synchronizes timeout/capture-limit termination, pipe closure, and process exit under one lock.
+private final class ProcessRunController: @unchecked Sendable {
     private let lock = NSLock()
-    private var flag = false
-    var value: Bool { lock.lock(); defer { lock.unlock() }; return flag }
-    func set() { lock.lock(); flag = true; lock.unlock() }
+    private let process: Process
+    private let readHandle: FileHandle?
+    private var timedOut = false
+    private var terminating = false
+    private var exited = false
+    private var readHandleClosed = false
+    private var killWork: DispatchWorkItem?
+
+    init(process: Process, outputPipe: Pipe?) {
+        self.process = process
+        self.readHandle = outputPipe?.fileHandleForReading
+    }
+
+    var didTimeOut: Bool { lock.withLock { timedOut } }
+
+    func markExited() {
+        let pending: DispatchWorkItem? = lock.withLock {
+            exited = true
+            let work = killWork
+            killWork = nil
+            return work
+        }
+        pending?.cancel()
+    }
+
+    func closeReadHandle() {
+        let handle: FileHandle? = lock.withLock {
+            guard !readHandleClosed, let readHandle else { return nil }
+            readHandleClosed = true
+            return readHandle
+        }
+        try? handle?.close()
+    }
+
+    func terminate(isTimeout: Bool) {
+        let escalate = DispatchWorkItem { [weak self] in self?.killIfRunning() }
+        let (shouldSchedule, handleToClose): (Bool, FileHandle?) = lock.withLock {
+            guard !exited, process.isRunning else { return (false, nil) }
+            if !terminating {
+                terminating = true
+                if isTimeout { timedOut = true }
+            }
+            let shouldSchedule = killWork == nil
+            if shouldSchedule { killWork = escalate }
+            let handle: FileHandle?
+            if !readHandleClosed, let readHandle {
+                readHandleClosed = true
+                handle = readHandle
+            } else {
+                handle = nil
+            }
+            process.terminate()
+            return (shouldSchedule, handle)
+        }
+        try? handleToClose?.close()
+        if shouldSchedule {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2, execute: escalate)
+        }
+    }
+
+    private func killIfRunning() {
+        lock.withLock {
+            guard !exited, process.isRunning else { return }
+            let pid = process.processIdentifier
+            if pid > 0 { _ = Darwin.kill(pid, SIGKILL) }
+        }
+    }
 }
 
 /// The default output device's volume and mute through CoreAudio.

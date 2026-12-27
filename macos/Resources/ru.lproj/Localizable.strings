@@ -447,6 +447,9 @@
 "settings.history.empty" = "Пересланных уведомлений пока нет.";
 "settings.history.toggle" = "Хранить локальную историю";
 "settings.launchAtLogin" = "Запускать при входе";
+"settings.launchAtLogin.approval" = "Разрешите Continoid в «Системных настройках» > «Основные» > «Элементы входа», чтобы приложение запускалось при входе.";
+"settings.launchAtLogin.approval.title" = "Ожидает разрешения";
+"settings.launchAtLogin.openLoginItems" = "Открыть элементы входа";
 "settings.macNotifications" = "Уведомления Mac";
 "settings.macNotifications.off" = "Не разрешены; уведомления Android не появятся";
 "settings.macNotifications.on" = "Разрешены, уведомления Android появляются здесь";

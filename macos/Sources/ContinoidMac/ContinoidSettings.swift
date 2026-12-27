@@ -83,6 +83,28 @@ final class ReceiveDirectoryAccess {
     }
 }
 
+/// What macOS reports for the app's login item, with the switch shown on while approval is pending.
+enum LaunchAtLoginState: Equatable {
+    case off
+    case on
+    case requiresApproval
+    case unavailable
+
+    init(_ status: SMAppService.Status) {
+        switch status {
+        case .enabled: self = .on
+        case .requiresApproval: self = .requiresApproval
+        case .notRegistered: self = .off
+        case .notFound: self = .unavailable
+        @unknown default: self = .off
+        }
+    }
+
+    /// Registered, including while macOS waits for approval in Login Items.
+    var isRegistered: Bool { self == .on || self == .requiresApproval }
+    var needsApproval: Bool { self == .requiresApproval }
+}
+
 @MainActor
 final class ContinoidSettings: ObservableObject {
     @Published private(set) var deviceName: String
@@ -91,6 +113,7 @@ final class ContinoidSettings: ObservableObject {
     @Published private(set) var receiveFolderPath: String
     @Published private(set) var launchAtLogin = false
     @Published private(set) var loginItemMessage: String?
+    @Published private(set) var loginItemNeedsApproval = false
     @Published private(set) var hasCompletedOnboarding: Bool
     @Published private(set) var shareActivityStatus: Bool
     @Published private(set) var notificationHistoryEnabled: Bool
@@ -190,28 +213,30 @@ final class ContinoidSettings: ObservableObject {
     private(set) var agentDevices: Set<String>
     nonisolated static let agentDevicesKey = "agents.directDevices"
 
-    func isAgent(_ deviceID: String?) -> Bool { deviceID.map(agentDevices.contains) ?? false }
+    func isAgent(_ deviceID: String?) -> Bool { deviceID.map { agentDevices.contains($0.lowercased()) } ?? false }
 
     /// A device became restricted or stopped being restricted: whatever depends on it re-checks at once (a stream of
     /// this Mac's screen to a device just marked as a server ends).
     var onAgentsChange: (_ deviceID: String) -> Void = { _ in }
 
     func markAgent(_ deviceID: String) {
-        guard !agentDevices.contains(deviceID) else { return }
-        agentDevices.insert(deviceID)
+        let id = deviceID.lowercased()
+        guard !agentDevices.contains(id) else { return }
+        agentDevices.insert(id)
         defaults.set(Array(agentDevices).sorted(), forKey: Self.agentDevicesKey)
-        onAgentsChange(deviceID)
+        onAgentsChange(id)
     }
 
     func unmarkAgent(_ deviceID: String) {
-        guard agentDevices.remove(deviceID) != nil else { return }
+        let id = deviceID.lowercased()
+        guard agentDevices.remove(id) != nil else { return }
         defaults.set(Array(agentDevices).sorted(), forKey: Self.agentDevicesKey)
-        onAgentsChange(deviceID)
+        onAgentsChange(id)
     }
 
     init(defaults storedDefaults: UserDefaults = .standard) {
         defaults = storedDefaults
-        agentDevices = Set(storedDefaults.stringArray(forKey: Self.agentDevicesKey) ?? [])
+        agentDevices = Set((storedDefaults.stringArray(forKey: Self.agentDevicesKey) ?? []).map { $0.lowercased() })
         let systemName = Host.current().localizedName ?? "Mac"
         deviceName = storedDefaults.string(forKey: "settings.deviceName") ?? systemName
         hasCompletedOnboarding = storedDefaults.bool(forKey: "settings.onboarding.completed")
@@ -233,8 +258,10 @@ final class ContinoidSettings: ObservableObject {
         autoClipboardEnabled = storedDefaults.object(forKey: "settings.autoClipboard.enabled") as? Bool ?? true
         var autoDevices: [String: Bool] = [:]
         for (key, value) in storedDefaults.dictionaryRepresentation() where key.hasPrefix(Self.autoClipboardDevicePrefix) {
-            let id = String(key.dropFirst(Self.autoClipboardDevicePrefix.count))
-            if !id.isEmpty, let enabled = value as? Bool { autoDevices[id] = enabled }
+            let id = String(key.dropFirst(Self.autoClipboardDevicePrefix.count)).lowercased()
+            if !id.isEmpty, let enabled = value as? Bool {
+                autoDevices[id] = (autoDevices[id] ?? true) && enabled
+            }
         }
         autoClipboardDevices = autoDevices
         clipboardFilesEnabled = storedDefaults.object(forKey: "settings.clipboardFiles.enabled") as? Bool ?? true
@@ -271,13 +298,17 @@ final class ContinoidSettings: ObservableObject {
         // A switch never set takes this install's defaults (off until chosen on fresh installs).
         globalFeatures = DefaultsGeneration.globalFeatures(storedDefaults)
         var perDevice: [String: [ContinoidFeature: Bool]] = [:]
-        for (key, value) in storedDefaults.dictionaryRepresentation() where key.hasPrefix("settings.device.") {
+        let devicePrefix = "settings.device."
+        for (key, value) in storedDefaults.dictionaryRepresentation() where key.hasPrefix(devicePrefix) {
             guard let enabled = value as? Bool else { continue }
             for feature in ContinoidFeature.allCases where feature != .dialer && key.hasSuffix(".\(feature.rawValue)") {
-                let id = key
-                    .replacingOccurrences(of: "settings.device.", with: "")
-                    .replacingOccurrences(of: ".\(feature.rawValue)", with: "")
-                if !id.isEmpty { perDevice[id, default: [:]][feature] = enabled }
+                let suffix = ".\(feature.rawValue)"
+                guard key.count > devicePrefix.count + suffix.count else { continue }
+                let id = String(key.dropFirst(devicePrefix.count).dropLast(suffix.count)).lowercased()
+                if !id.isEmpty {
+                    let existing = perDevice[id]?[feature]
+                    perDevice[id, default: [:]][feature] = existing.map { $0 && enabled } ?? enabled
+                }
             }
         }
         deviceFeatures = perDevice
@@ -482,15 +513,17 @@ final class ContinoidSettings: ObservableObject {
     }
 
     func setAutoClipboard(_ enabled: Bool, for deviceID: String) {
-        defaults.set(enabled, forKey: Self.autoClipboardDevicePrefix + deviceID)
-        autoClipboardDevices[deviceID] = enabled
+        let id = deviceID.lowercased()
+        removeNonCanonicalAutoClipboardKeys(for: id)
+        defaults.set(enabled, forKey: Self.autoClipboardDevicePrefix + id)
+        autoClipboardDevices[id] = enabled
     }
 
     /// The global switch and the device's own switch; the device follows the global one until changed.
     func isAutoClipboardEnabled(for deviceID: String?) -> Bool {
         effectiveFeatureEnabled(
             globalEnabled: autoClipboardEnabled,
-            deviceEnabled: deviceID.flatMap { autoClipboardDevices[$0] }
+            deviceEnabled: deviceID.flatMap { autoClipboardDevices[$0.lowercased()] }
         )
     }
 
@@ -548,36 +581,73 @@ final class ContinoidSettings: ObservableObject {
     }
 
     func setForDevice(_ deviceID: String, feature: ContinoidFeature, enabled: Bool) {
+        let id = deviceID.lowercased()
         guard feature != .dialer else { return }
-        if enabled, feature.needsDeviceGrant, deviceFeatures[deviceID]?[feature] != true, raisingBlocked() { return }
-        defaults.set(enabled, forKey: "settings.device.\(deviceID).\(feature.rawValue)")
-        deviceFeatures[deviceID, default: [:]][feature] = enabled
+        if enabled, feature.needsDeviceGrant, deviceFeatures[id]?[feature] != true, raisingBlocked() { return }
+        removeNonCanonicalDeviceFeatureKeys(for: id, feature: feature)
+        defaults.set(enabled, forKey: "settings.device.\(id).\(feature.rawValue)")
+        deviceFeatures[id, default: [:]][feature] = enabled
+    }
+
+    private func removeNonCanonicalAutoClipboardKeys(for id: String) {
+        let canonical = Self.autoClipboardDevicePrefix + id
+        for key in Array(defaults.dictionaryRepresentation().keys) where key.hasPrefix(Self.autoClipboardDevicePrefix) && key != canonical {
+            if String(key.dropFirst(Self.autoClipboardDevicePrefix.count)).lowercased() == id {
+                defaults.removeObject(forKey: key)
+            }
+        }
+    }
+
+    private func removeNonCanonicalDeviceFeatureKeys(for id: String, feature: ContinoidFeature) {
+        let prefix = "settings.device."
+        let suffix = ".\(feature.rawValue)"
+        let canonical = "\(prefix)\(id)\(suffix)"
+        for key in Array(defaults.dictionaryRepresentation().keys)
+            where key.hasPrefix(prefix) && key.hasSuffix(suffix) && key != canonical && key.count > prefix.count + suffix.count {
+            if String(key.dropFirst(prefix.count).dropLast(suffix.count)).lowercased() == id {
+                defaults.removeObject(forKey: key)
+            }
+        }
     }
 
     func isEnabled(_ feature: ContinoidFeature, for deviceID: String?) -> Bool {
+        let id = deviceID?.lowercased()
         // A server paired with this Mac gets nothing (an agent device: everything off).
-        if isAgent(deviceID) { return false }
+        if isAgent(id) { return false }
         if feature == .dialer { return true }
         if feature.needsDeviceGrant {
             return effectiveGrantEnabled(
                 globalEnabled: globalFeatures[feature] == true,
-                deviceGranted: deviceID.flatMap { deviceFeatures[$0]?[feature] }
+                deviceGranted: id.flatMap { deviceFeatures[$0]?[feature] }
             )
         }
         return effectiveFeatureEnabled(
             globalEnabled: globalFeatures[feature] != false,
-            deviceEnabled: deviceID.flatMap { deviceFeatures[$0]?[feature] }
+            deviceEnabled: id.flatMap { deviceFeatures[$0]?[feature] }
         )
     }
 
     func removeDevice(_ deviceID: String) {
-        for feature in ContinoidFeature.allCases {
-            defaults.removeObject(forKey: "settings.device.\(deviceID).\(feature.rawValue)")
+        let id = deviceID.lowercased()
+        let stored = Array(defaults.dictionaryRepresentation().keys)
+        for key in stored {
+            if key.hasPrefix("settings.device.") {
+                for feature in ContinoidFeature.allCases {
+                    let suffix = ".\(feature.rawValue)"
+                    if key.hasSuffix(suffix),
+                       String(key.dropFirst("settings.device.".count).dropLast(suffix.count)).lowercased() == id {
+                        defaults.removeObject(forKey: key)
+                    }
+                }
+            } else if key.hasPrefix(Self.autoClipboardDevicePrefix),
+                      String(key.dropFirst(Self.autoClipboardDevicePrefix.count)).lowercased() == id {
+                defaults.removeObject(forKey: key)
+            }
         }
-        deviceFeatures.removeValue(forKey: deviceID)
-        if agentDevices.remove(deviceID) != nil { defaults.set(Array(agentDevices).sorted(), forKey: Self.agentDevicesKey) }
-        defaults.removeObject(forKey: Self.autoClipboardDevicePrefix + deviceID)
-        autoClipboardDevices.removeValue(forKey: deviceID)
+        deviceFeatures.removeValue(forKey: id)
+        if agentDevices.remove(id) != nil { defaults.set(Array(agentDevices).sorted(), forKey: Self.agentDevicesKey) }
+        defaults.removeObject(forKey: Self.autoClipboardDevicePrefix + id)
+        autoClipboardDevices.removeValue(forKey: id)
     }
 
     func chooseReceiveFolder() {
@@ -615,10 +685,21 @@ final class ContinoidSettings: ObservableObject {
         return ReceiveDirectoryAccess(url: URL(fileURLWithPath: receiveFolderPath, isDirectory: true), scoped: false)
     }
 
+    static var loginItemApprovalMessage: String {
+        L10n.text("settings.launchAtLogin.approval",
+                  fallback: "Allow Continoid in System Settings > General > Login Items so it starts when you log in.")
+    }
+
     func setLaunchAtLogin(_ enabled: Bool) {
+        let service = SMAppService.mainApp
+        let state = LaunchAtLoginState(service.status)
+        if enabled == state.isRegistered {
+            refreshLoginItemStatus(state)
+            return
+        }
         do {
-            if enabled { try SMAppService.mainApp.register() }
-            else { try SMAppService.mainApp.unregister() }
+            if enabled { try service.register() }
+            else { try service.unregister() }
             loginItemMessage = nil
         } catch {
             loginItemMessage = error.localizedDescription
@@ -627,7 +708,24 @@ final class ContinoidSettings: ObservableObject {
     }
 
     func refreshLoginItemStatus() {
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        refreshLoginItemStatus(LaunchAtLoginState(SMAppService.mainApp.status))
+    }
+
+    func refreshLoginItemStatus(_ state: LaunchAtLoginState) {
+        launchAtLogin = state.isRegistered
+        loginItemNeedsApproval = state.needsApproval
+        if state.needsApproval {
+            if loginItemMessage == nil {
+                loginItemMessage = Self.loginItemApprovalMessage
+            }
+        } else if loginItemMessage == Self.loginItemApprovalMessage {
+            loginItemMessage = nil
+        }
+    }
+
+    /// Opens System Settings > General > Login Items, where macOS asks the person to approve the app.
+    func openLoginItemSettings() {
+        SMAppService.openSystemSettingsLoginItems()
     }
 }
 

@@ -1,3 +1,4 @@
+import ServiceManagement
 import XCTest
 @testable import ContinoidMac
 
@@ -165,5 +166,31 @@ final class ContinoidSettingsTests: XCTestCase {
             UserDefaults.standard.set(stored, forKey: otherAppsKey)
             XCTAssertEqual(ContinoidSettings().otherAppCallPolicy, .ask, "\(stored)")
         }
+    }
+
+    func testLaunchAtLoginStateReadsServiceStatus() {
+        XCTAssertEqual(LaunchAtLoginState(.enabled), .on)
+        XCTAssertTrue(LaunchAtLoginState(.enabled).isRegistered)
+        XCTAssertFalse(LaunchAtLoginState(.enabled).needsApproval)
+        XCTAssertEqual(LaunchAtLoginState(.notRegistered), .off)
+        XCTAssertFalse(LaunchAtLoginState(.notRegistered).isRegistered)
+        XCTAssertEqual(LaunchAtLoginState(.requiresApproval), .requiresApproval)
+        XCTAssertTrue(LaunchAtLoginState(.requiresApproval).isRegistered)
+        XCTAssertTrue(LaunchAtLoginState(.requiresApproval).needsApproval)
+        XCTAssertEqual(LaunchAtLoginState(.notFound), .unavailable)
+        XCTAssertFalse(LaunchAtLoginState(.notFound).isRegistered)
+    }
+
+    @MainActor
+    func testLaunchAtLoginApprovalKeepsTheSwitchOnAndClearsWhenEnabled() {
+        let settings = ContinoidSettings()
+        settings.refreshLoginItemStatus(.requiresApproval)
+        XCTAssertTrue(settings.launchAtLogin)
+        XCTAssertTrue(settings.loginItemNeedsApproval)
+        XCTAssertEqual(settings.loginItemMessage, ContinoidSettings.loginItemApprovalMessage)
+        settings.refreshLoginItemStatus(.on)
+        XCTAssertTrue(settings.launchAtLogin)
+        XCTAssertFalse(settings.loginItemNeedsApproval)
+        XCTAssertNil(settings.loginItemMessage)
     }
 }

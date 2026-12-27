@@ -117,7 +117,7 @@ final class MacScreenGrants {
     /// The device's own choice for this identity key; nil when it has none (it follows Unattended access). An entry for
     /// any key (one that did not decode) is Off whatever the key.
     func explicitMode(for deviceID: String, identityKey: String?) -> MacScreenGrantMode? {
-        guard let grant = grants[deviceID] else { return nil }
+        guard let grant = grants[deviceID.lowercased()] else { return nil }
         if !Self.validDigest(grant.key) { return .off }
         guard let identityKey, grant.key == Self.hex(screenIdentityDigest(identityKey)) else { return nil }
         return grant.mode
@@ -132,11 +132,12 @@ final class MacScreenGrants {
     /// Sets a device's choice for its current identity key. Nil removes it: the device follows Unattended access again.
     @discardableResult
     func set(_ mode: MacScreenGrantMode?, for deviceID: String, identityKey: String) -> Bool {
+        let id = deviceID.lowercased()
         var next = grants
         if let mode {
-            next[deviceID] = Grant(mode: mode, key: Self.hex(screenIdentityDigest(identityKey)))
+            next[id] = Grant(mode: mode, key: Self.hex(screenIdentityDigest(identityKey)))
         } else {
-            next.removeValue(forKey: deviceID)
+            next.removeValue(forKey: id)
         }
         return save(next, unattended: unattended)
     }
@@ -150,15 +151,17 @@ final class MacScreenGrants {
     /// Forget: the choice goes with the device.
     @discardableResult
     func remove(_ deviceID: String) -> Bool {
-        guard grants[deviceID] != nil else { return true }
+        let id = deviceID.lowercased()
+        guard grants[id] != nil else { return true }
         var next = grants
-        next.removeValue(forKey: deviceID)
+        next.removeValue(forKey: id)
         return save(next, unattended: unattended)
     }
 
     /// Choices for devices no longer trusted go.
     func prune(keeping trusted: Set<String>) {
-        let next = grants.filter { trusted.contains($0.key) }
+        let normalized = Set(trusted.map { $0.lowercased() })
+        let next = grants.filter { normalized.contains($0.key) }
         if next != grants { save(next, unattended: unattended) }
     }
 
@@ -172,7 +175,17 @@ final class MacScreenGrants {
             raw = data
             let file = try JSONDecoder().decode(StoredFile.self, from: data)
             guard file.version == 1 else { return failClosed("version \(file.version)", raw: data) }
-            grants = file.grants.mapValues(\.grant)
+            var normalized: [String: Grant] = [:]
+            for (key, stored) in file.grants {
+                let id = key.lowercased()
+                if let existing = normalized[id], existing != stored.grant {
+                    // Conflicting case-variants fail closed to Off for any key.
+                    normalized[id] = .off
+                } else {
+                    normalized[id] = stored.grant
+                }
+            }
+            grants = normalized
             unattended = file.unattended
         } catch {
             failClosed(String(describing: error), raw: raw)
@@ -183,7 +196,7 @@ final class MacScreenGrants {
     /// it Off for any key, so turning the switch back on does not let them in. The next save writes them.
     private func failClosed(_ why: String, raw: Data?) {
         NSLog("SCREEN_GRANTS unreadable: %@", why)
-        grants = Dictionary(Self.salvagedDeviceIDs(raw).map { ($0, Grant.off) }, uniquingKeysWith: { first, _ in first })
+        grants = Dictionary(Self.salvagedDeviceIDs(raw).map { ($0.lowercased(), Grant.off) }, uniquingKeysWith: { first, _ in first })
         unattended = false
     }
 

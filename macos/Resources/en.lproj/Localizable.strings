@@ -447,6 +447,9 @@
 "settings.history.empty" = "No forwarded notifications yet.";
 "settings.history.toggle" = "Keep a private local history";
 "settings.launchAtLogin" = "Launch at login";
+"settings.launchAtLogin.approval" = "Allow Continoid in System Settings > General > Login Items so it starts when you log in.";
+"settings.launchAtLogin.approval.title" = "Waiting for approval";
+"settings.launchAtLogin.openLoginItems" = "Open Login Items";
 "settings.macNotifications" = "Mac notifications";
 "settings.macNotifications.off" = "Not allowed yet; Android alerts can’t appear";
 "settings.macNotifications.on" = "Allowed, so Android alerts appear here";

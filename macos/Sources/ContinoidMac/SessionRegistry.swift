@@ -233,16 +233,13 @@ final class SessionRegistry<S: AnyObject> {
                      remembersLanFirst: remembersLanFirst) else {
             return .rejected
         }
-        entry.state = existing.state
-        entry.state.smsProviderConfirmed = false
-        entry.state.smsFeaturesReceived = false
-        entry.state.smsPlatform = nil
-        entry.state.remoteCallControls = false
-        entry.state.remotePhoneQuiet = .waiting
-        entry.state.remoteFocusSync = false
-        entry.state.sharedDndActive = false
-        entry.state.remoteDeviceName = false
-        entry.state.quietState = nil
+        var resetState = PhoneLinkState()
+        // Carry only non-capability UI/status state across a replacement session.
+        resetState.updateStatus = existing.state.updateStatus
+        resetState.codeAccess = existing.state.codeAccess
+        resetState.battery = existing.state.battery
+        resetState.ringing = existing.state.ringing
+        entry.state = resetState
         active.remove(at: index)
         active.append(entry)
         return .accepted(replaced: existing.session)
