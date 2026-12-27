@@ -10,6 +10,7 @@
 use continoid_connect_proto::rdv::{self, FastHello, Msg, RelayInfo, WarmRequest};
 use continoid_connect_proto::{b64, derive};
 use futures_util::{FutureExt, SinkExt, StreamExt};
+use std::collections::VecDeque;
 use std::future::Future;
 use std::net::IpAddr;
 use std::pin::Pin;
@@ -26,9 +27,10 @@ pub type Signer = Arc<dyn Fn(Vec<u8>) -> Pin<Box<dyn Future<Output = Option<Vec<
 pub enum RdvEvent {
     /// A step of the connection finished (dns, tcp, tls, upgrade, challenge, signed), for the waterfall.
     Timing(&'static str),
-    /// Signed in. `inline_ids`: the registration that went with the sign-in (the service answers `registered`
-    /// next). `warm_inline`: the warm relay request went too. `relays`: the pool, when the service lists it.
-    Connected { inline_ids: Option<Vec<String>>, warm_inline: bool, relays: Vec<RelayInfo> },
+    /// Signed in. `generation`: monotonic id of this connection. `inline_ids`: the registration that went with the
+    /// sign-in (the service answers `registered` next). `warm_inline`: the exact warm relay request that went too.
+    /// `relays`: the pool, when the service lists it.
+    Connected { generation: u64, inline_ids: Option<Vec<String>>, warm_inline: Option<WarmRequest>, relays: Vec<RelayInfo> },
     Disconnected(String),
     Msg(Msg),
 }
@@ -41,16 +43,58 @@ pub struct Shared {
     last_heard: Mutex<Option<Instant>>,
 }
 
+/// An outbound frame tagged with an optional connection generation.
+/// `Some(gen)` frames are dropped once a newer connection generation (`> gen`) starts;
+/// `None` frames are not replayed by the node and are carried across reconnects.
+#[derive(Debug)]
+struct Outbound {
+    generation: Option<u64>,
+    msg: Msg,
+}
+
+const MAX_CARRY: usize = 256;
+
+fn push_carry(carry: &mut VecDeque<Msg>, msg: Msg) {
+    if carry.len() >= MAX_CARRY {
+        carry.pop_front();
+    }
+    carry.push_back(msg);
+}
+
+fn drain_for_generation(out_rx: &mut mpsc::UnboundedReceiver<Outbound>, conn_gen: u64, carry: &mut VecDeque<Msg>) {
+    while let Ok(outbound) = out_rx.try_recv() {
+        if outbound.generation.is_none_or(|g| g >= conn_gen) {
+            push_carry(carry, outbound.msg);
+        }
+    }
+}
+
+async fn flush_carry(ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>, carry: &mut VecDeque<Msg>) -> bool {
+    while let Some(msg) = carry.pop_front() {
+        if ws.send(WsMessage::Text(msg.to_text().into())).await.is_err() {
+            carry.push_front(msg);
+            return false;
+        }
+    }
+    true
+}
+
 pub struct RdvClient {
-    out: mpsc::UnboundedSender<Msg>,
+    out: mpsc::UnboundedSender<Outbound>,
     stop: tokio::sync::watch::Sender<bool>,
     kick: Arc<Notify>,
     pub shared: Arc<Shared>,
 }
 
 impl RdvClient {
+    /// Queues a frame that must survive reconnects (not replayed by the node).
     pub fn send(&self, msg: Msg) {
-        let _ = self.out.send(msg);
+        let _ = self.out.send(Outbound { generation: None, msg });
+    }
+
+    /// Queues a frame scoped to `generation`; dropped if a newer connection generation replaces it before send.
+    pub fn send_for(&self, generation: u64, msg: Msg) {
+        let _ = self.out.send(Outbound { generation: Some(generation), msg });
     }
 
     pub fn stop(&self) {
@@ -101,6 +145,20 @@ fn allowed_uri(uri: &Uri) -> bool {
     }
 }
 
+fn normalized_authority(uri: &Uri) -> String {
+    let Some(host) = uri.host() else { return String::new() };
+    let host = host.to_ascii_lowercase();
+    let default_port = match uri.scheme_str() {
+        Some("wss") => Some(443),
+        Some("ws") => Some(80),
+        _ => None,
+    };
+    match uri.port_u16() {
+        Some(port) if Some(port) != default_port => format!("{host}:{port}"),
+        _ => host,
+    }
+}
+
 fn allowed_cleartext_ip(ip: IpAddr) -> bool {
     crate::addrs::route_of(ip) != crate::addrs::Route::Direct || ip.is_loopback()
 }
@@ -118,18 +176,20 @@ fn now_ms() -> u64 {
 }
 
 pub fn start(url: String, node_public_key: Vec<u8>, app: String, signer: Signer, shared: Arc<Shared>, events: mpsc::UnboundedSender<RdvEvent>) -> RdvClient {
-    let (out, mut out_rx) = mpsc::unbounded_channel::<Msg>();
+    let (out, mut out_rx) = mpsc::unbounded_channel::<Outbound>();
     let (stop, mut stop_rx) = tokio::sync::watch::channel(false);
     let kick = Arc::new(Notify::new());
     let client = RdvClient { out, stop, kick: kick.clone(), shared: shared.clone() };
     tokio::spawn(async move {
         let mut attempt = 0u32;
         let mut keepalive = 60u64;
+        let mut generation = 0u64;
+        let mut carry = VecDeque::new();
         loop {
             if *stop_rx.borrow() {
                 break;
             }
-            let outcome = session(&url, &node_public_key, &app, &signer, &shared, &events, &mut out_rx, &mut stop_rx, &kick, &mut keepalive).await;
+            let outcome = session(&url, &node_public_key, &app, &signer, &shared, &events, &mut out_rx, &mut stop_rx, &kick, &mut keepalive, &mut generation, &mut carry).await;
             if *stop_rx.borrow() {
                 break;
             }
@@ -169,17 +229,19 @@ async fn session(
     signer: &Signer,
     shared: &Shared,
     events: &mpsc::UnboundedSender<RdvEvent>,
-    out_rx: &mut mpsc::UnboundedReceiver<Msg>,
+    out_rx: &mut mpsc::UnboundedReceiver<Outbound>,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     kick: &Notify,
     keepalive: &mut u64,
+    generation: &mut u64,
+    carry: &mut VecDeque<Msg>,
 ) -> String {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     let Ok(mut request) = url.into_client_request() else { return "insecure_url".into() };
     if !allowed_uri(request.uri()) {
         return "insecure_url".into();
     }
-    let authority = request.uri().authority().map(|a| a.as_str().to_string()).unwrap_or_default();
+    let authority = normalized_authority(request.uri());
     // The single flight: sign while DNS, TCP and TLS run (the keystore can take tens of milliseconds).
     let ts = now_ms();
     let mut cnonce = [0u8; 16];
@@ -187,23 +249,42 @@ async fn session(
     let signing = signer(derive::auth_message_v2(&authority, ts, &cnonce, node));
     // A refresh (foreground, network change) abandons an attempt still under way: it may be stuck on a network
     // that is gone, waiting out TCP retransmits, while a fresh one would be up in a few round trips.
-    let (transport, signature) = tokio::select! {
-        joined = async {
-            tokio::join!(
-                tokio::time::timeout(Duration::from_secs(10), transport(&request, events)),
-                tokio::time::timeout(Duration::from_secs(10), signing.map(|sig| {
-                    let _ = events.send(RdvEvent::Timing("signed"));
-                    sig
-                })),
-            )
-        } => joined,
-        _ = kick.notified() => return "refresh".into(),
+    // If transport() fails immediately, return without waiting out the signer timeout.
+    let (stream, signature) = {
+        let mut transport_fut = std::pin::pin!(tokio::time::timeout(Duration::from_secs(10), transport(&request, events)));
+        let mut sign_fut = std::pin::pin!(tokio::time::timeout(
+            Duration::from_secs(10),
+            signing.map(|sig| {
+                let _ = events.send(RdvEvent::Timing("signed"));
+                sig
+            }),
+        ));
+        let mut signed = None;
+        let stream = loop {
+            tokio::select! {
+                _ = kick.notified() => return "refresh".into(),
+                res = &mut transport_fut => match res {
+                    Ok(Some(stream)) => break stream,
+                    _ => return "connect_failed".into(),
+                },
+                res = &mut sign_fut, if signed.is_none() => {
+                    signed = Some(res.ok().flatten());
+                }
+            }
+        };
+        let signature = match signed {
+            Some(sig) => sig,
+            None => tokio::select! {
+                _ = kick.notified() => return "refresh".into(),
+                res = &mut sign_fut => res.ok().flatten(),
+            },
+        };
+        (stream, signature)
     };
-    let Ok(Some(stream)) = transport else { return "connect_failed".into() };
     let ids = shared.ids.lock().unwrap().clone();
     let warm = shared.warm.lock().unwrap().clone();
     let mut fast_sent = None;
-    if let Ok(Some(sig)) = signature {
+    if let Some(sig) = signature {
         let hello = FastHello {
             v: rdv::PROTOCOL_VERSION,
             node: b64::url_encode(node),
@@ -239,7 +320,7 @@ async fn session(
     };
     let fast = fast_sent.filter(|_| response.headers().contains_key(rdv::WELCOME_HEADER));
     let fast_ids = fast.as_ref().and_then(|h| h.ids.clone());
-    let warm_inline = fast.as_ref().is_some_and(|h| h.warm.is_some());
+    let warm_inline = fast.as_ref().and_then(|h| h.warm.clone());
     if fast.is_none() {
         // The challenge flow: an older service, or one that did not take the single flight.
         let hello = Msg::Hello { v: rdv::PROTOCOL_VERSION, node: b64::url_encode(node), app: app.to_string(), keepalive: *keepalive as u32 };
@@ -253,7 +334,16 @@ async fn session(
         let message = derive::auth_message(&nonce, node);
         let Some(signature) = signer(message).await else { return "sign_failed".into() };
         let _ = events.send(RdvEvent::Timing("signed"));
-        let solution = (pow > 0 && pow <= 24).then(|| b64::url_encode(&derive::pow_solve(&nonce, node, pow)));
+        let solution = if pow > 0 && pow <= 24 {
+            let nonce_owned = nonce.clone();
+            let node_owned = node.to_vec();
+            let Ok(solved) = tokio::task::spawn_blocking(move || derive::pow_solve(&nonce_owned, &node_owned, pow)).await else {
+                return "pow_failed".into();
+            };
+            Some(b64::url_encode(&solved))
+        } else {
+            None
+        };
         let auth = Msg::Auth { sig: b64::url_encode(&signature), pow: solution };
         if ws.send(WsMessage::Text(auth.to_text().into())).await.is_err() {
             return "send_failed".into();
@@ -269,11 +359,21 @@ async fn session(
         Some(Msg::Error { code, .. }) => return format!("refused_{code}"),
         _ => return "no_welcome".into(),
     };
+    *generation = generation.saturating_add(1);
+    let conn_gen = *generation;
+    // Drop stale generation-scoped frames from older connections; carry non-replayed frames forward.
+    drain_for_generation(out_rx, conn_gen, carry);
+    let current_ids = shared.ids.lock().unwrap().clone();
+    let mut registered = fast_ids.as_ref() == Some(&current_ids);
     *shared.last_heard.lock().unwrap() = Some(Instant::now());
-    let _ = events.send(RdvEvent::Connected { inline_ids: fast_ids, warm_inline, relays });
+    let _ = events.send(RdvEvent::Connected { generation: conn_gen, inline_ids: fast_ids, warm_inline, relays });
+    if registered && !flush_carry(&mut ws, carry).await {
+        return "send_failed".into();
+    }
 
+    let interval_s = *keepalive;
     let mut clean_intervals = 0u32;
-    let mut ping = tokio::time::interval(Duration::from_secs(*keepalive));
+    let mut ping = tokio::time::interval(Duration::from_secs(interval_s));
     ping.tick().await;
     let mut last_heard = tokio::time::Instant::now();
     loop {
@@ -287,13 +387,32 @@ async fn session(
                 return "refresh".into();
             }
             msg = out_rx.recv() => {
-                let Some(msg) = msg else { return "stopped".into() };
+                let Some(outbound) = msg else { return "stopped".into() };
+                if outbound.generation.is_some_and(|g| g < conn_gen) {
+                    continue;
+                }
+                let is_register = matches!(outbound.msg, Msg::Register { .. });
+                let persist = outbound.generation.is_none();
+                if persist && !registered {
+                    push_carry(carry, outbound.msg);
+                    continue;
+                }
+                let msg = outbound.msg;
                 if ws.send(WsMessage::Text(msg.to_text().into())).await.is_err() {
+                    if persist {
+                        push_carry(carry, msg);
+                    }
                     return "send_failed".into();
+                }
+                if is_register && !registered {
+                    registered = true;
+                    if !flush_carry(&mut ws, carry).await {
+                        return "send_failed".into();
+                    }
                 }
             }
             _ = ping.tick() => {
-                if last_heard.elapsed() > Duration::from_secs(*keepalive * 2 + 10) {
+                if last_heard.elapsed() > Duration::from_secs(interval_s * 2 + 10) {
                     return "keepalive_timeout".into();
                 }
                 if ws.send(WsMessage::Ping(Vec::new().into())).await.is_err() {
@@ -373,6 +492,23 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
 }
 
 #[cfg(test)]
+pub(crate) struct TestRdvRx(mpsc::UnboundedReceiver<Outbound>);
+
+#[cfg(test)]
+impl TestRdvRx {
+    pub(crate) fn try_recv(&mut self) -> Option<Msg> {
+        self.0.try_recv().ok().map(|item| item.msg)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_client(shared: Arc<Shared>) -> (RdvClient, TestRdvRx) {
+    let (out, out_rx) = mpsc::unbounded_channel::<Outbound>();
+    let (stop, _) = tokio::sync::watch::channel(false);
+    (RdvClient { out, stop, kick: Arc::new(Notify::new()), shared }, TestRdvRx(out_rx))
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -398,5 +534,45 @@ mod tests {
         assert!(!allowed_url("wss://name:password@public.example.invalid/v1/ws"));
         assert!(!allowed_url("wss:///v1/ws"));
         assert!(!allowed_url("http://x"));
+    }
+
+    #[test]
+    fn normalizes_authority_for_signing() {
+        let norm = |s: &str| normalized_authority(&s.parse::<Uri>().unwrap());
+        assert_eq!(norm("wss://CONNECT.Example.INVALID:443/v1/ws"), "connect.example.invalid");
+        assert_eq!(norm("wss://connect.example.invalid:8443/v1/ws"), "connect.example.invalid:8443");
+        assert_eq!(norm("ws://LOCALHOST:80/v1/ws"), "localhost");
+        assert_eq!(norm("ws://[::1]:80/v1/ws"), "[::1]");
+        assert_eq!(norm("ws://[::1]:8080/v1/ws"), "[::1]:8080");
+    }
+
+    #[test]
+    fn drain_for_generation_keeps_persistent_and_current_drops_stale() {
+        let (tx, mut rx) = mpsc::unbounded_channel::<Outbound>();
+        let old_reg = Msg::Register { ids: vec!["old".into()] };
+        let keep_claim = Msg::RelayClaim { rdv: "r".into(), sid: "s1".into(), side: 1 };
+        let keep_cand = Msg::Signal { rdv: "r".into(), side: 0, sid: "s2".into(), body: "cand".into() };
+        let old_warm = Msg::RelayWarm { request: WarmRequest::default() };
+        let cur_reg = Msg::Register { ids: vec!["new".into()] };
+        tx.send(Outbound { generation: Some(1), msg: old_reg }).unwrap();
+        tx.send(Outbound { generation: None, msg: keep_claim.clone() }).unwrap();
+        tx.send(Outbound { generation: Some(1), msg: old_warm }).unwrap();
+        tx.send(Outbound { generation: None, msg: keep_cand.clone() }).unwrap();
+        tx.send(Outbound { generation: Some(2), msg: cur_reg.clone() }).unwrap();
+
+        let mut carry = VecDeque::new();
+        drain_for_generation(&mut rx, 2, &mut carry);
+        assert_eq!(carry.into_iter().collect::<Vec<_>>(), vec![keep_claim, keep_cand, cur_reg]);
+    }
+
+    #[test]
+    fn carry_queue_is_bounded_dropping_oldest() {
+        let mut carry = VecDeque::new();
+        for i in 0..(MAX_CARRY + 3) {
+            push_carry(&mut carry, Msg::RelayRelease { sid: format!("s{i}") });
+        }
+        assert_eq!(carry.len(), MAX_CARRY);
+        assert_eq!(carry.front(), Some(&Msg::RelayRelease { sid: "s3".into() }));
+        assert_eq!(carry.back(), Some(&Msg::RelayRelease { sid: format!("s{}", MAX_CARRY + 2) }));
     }
 }

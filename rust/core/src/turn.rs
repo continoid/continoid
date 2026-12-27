@@ -7,6 +7,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::watch;
 
 pub struct Allocation {
     mux: Arc<Mux>,
@@ -21,6 +22,7 @@ pub struct Allocation {
     /// A refresh failed (credentials revoked or expired, or the relay gone): the relay lets it lapse, so nothing new
     /// may use it.
     dead: AtomicBool,
+    stop: watch::Sender<bool>,
 }
 
 #[derive(Clone, Default)]
@@ -45,6 +47,14 @@ pub struct Realm {
     pub nonce: String,
 }
 
+fn parse_port(p: &str) -> Option<u16> {
+    if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let port: u16 = p.parse().ok()?;
+    (port > 0).then_some(port)
+}
+
 /// `turn:host:port?transport=udp` to (host, port); other schemes and transports are skipped in phase 1.
 pub fn parse_udp_url(url: &str) -> Option<(String, u16)> {
     let rest = url.strip_prefix("turn:")?;
@@ -54,13 +64,13 @@ pub fn parse_udp_url(url: &str) -> Option<(String, u16)> {
     }
     let (host, port) = if let Some(after_open) = hostport.strip_prefix('[') {
         let (addr, tail) = after_open.split_once(']')?;
-        if addr.is_empty() {
+        if addr.is_empty() || addr.parse::<std::net::Ipv6Addr>().is_err() {
             return None;
         }
         let port = if tail.is_empty() {
             3478
         } else {
-            tail.strip_prefix(':')?.parse().ok()?
+            parse_port(tail.strip_prefix(':')?)?
         };
         (addr, port)
     } else if hostport.parse::<std::net::Ipv6Addr>().is_ok() {
@@ -68,7 +78,7 @@ pub fn parse_udp_url(url: &str) -> Option<(String, u16)> {
         (hostport, 3478)
     } else {
         match hostport.rsplit_once(':') {
-            Some((h, p)) if !h.is_empty() => (h, p.parse().ok()?),
+            Some((h, p)) if !h.is_empty() && !h.contains(':') => (h, parse_port(p)?),
             Some(_) => return None,
             None => (hostport, 3478),
         }
@@ -100,6 +110,7 @@ pub async fn release_left_behind(mux: Arc<Mux>, server: SocketAddr, username: &s
         None => challenge_any(&mux, server).await?,
     };
     let key = stun::long_term_key(username, &realm.realm, password);
+    let (stop, _) = watch::channel(false);
     let probe = Allocation {
         mux: mux.clone(),
         server,
@@ -111,6 +122,7 @@ pub async fn release_left_behind(mux: Arc<Mux>, server: SocketAddr, username: &s
         mapped: server,
         lifetime: Duration::ZERO,
         dead: AtomicBool::new(false),
+        stop,
     };
     match probe.refresh(0).await {
         Ok(()) => Ok(true),
@@ -144,6 +156,7 @@ impl Allocation {
             None => challenge(&mux, server).await?,
         };
         let key = stun::long_term_key(username, &realm, password);
+        let (stop, mut stop_rx) = watch::channel(false);
         let partial = Allocation {
             mux: mux.clone(),
             server,
@@ -155,6 +168,7 @@ impl Allocation {
             mapped: server,
             lifetime: Duration::from_secs(600),
             dead: AtomicBool::new(false),
+            stop,
         };
         let reply = partial
             .authed(|| {
@@ -181,16 +195,32 @@ impl Allocation {
             // Refresh before the server-granted lifetime lapses, and at least every 4 minutes so
             // channels (10 minutes) and permissions (5) stay bound.
             loop {
-                tokio::time::sleep(refresh_interval).await;
+                if *stop_rx.borrow() {
+                    break;
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(refresh_interval) => {}
+                    changed = stop_rx.changed() => {
+                        if changed.is_err() || *stop_rx.borrow() {
+                            break;
+                        }
+                    }
+                }
                 let Some(allocation) = keeper.upgrade() else { break };
+                if allocation.is_dead() {
+                    break;
+                }
                 match allocation.refresh_lifetime(600).await {
                     Ok(granted) if !granted.is_zero() => {
                         refresh_interval = Duration::from_secs((granted.as_secs() / 2).clamp(1, 240));
                     }
                     _ => {
-                        allocation.dead.store(true, Ordering::Relaxed);
+                        allocation.mark_dead();
                         break;
                     }
+                }
+                if allocation.is_dead() {
+                    break;
                 }
                 let permitted = allocation.mux.permitted(allocation.server);
                 let _ = allocation.permit(&permitted).await;
@@ -266,13 +296,45 @@ impl Allocation {
         if self.refresh(lifetime).await.is_ok() {
             return true;
         }
-        self.dead.store(true, Ordering::Relaxed);
+        self.mark_dead();
         false
+    }
+
+    /// Marks the allocation dead and stops its background refresh task.
+    pub fn mark_dead(&self) {
+        self.dead.store(true, Ordering::Release);
+        self.stop.send_replace(true);
+    }
+
+    /// Marks the allocation dead and stops its background refresh task, returning `true` only on the
+    /// transition from live to dead.
+    pub fn claim_dead(&self) -> bool {
+        let was_dead = self.dead.swap(true, Ordering::AcqRel);
+        self.stop.send_replace(true);
+        !was_dead
     }
 
     /// A refresh failed: it lapses on the relay and must not be used again.
     pub fn is_dead(&self) -> bool {
-        self.dead.load(Ordering::Relaxed)
+        self.dead.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test(mux: Arc<Mux>, server: SocketAddr, relay_id: &str) -> Arc<Allocation> {
+        let (stop, _) = watch::channel(false);
+        Arc::new(Allocation {
+            mux,
+            server: canonical(server),
+            relay_id: relay_id.to_string(),
+            username: "test".into(),
+            password: "secret".into(),
+            auth: Mutex::new(Auth::default()),
+            relayed: canonical(server),
+            mapped: canonical(server),
+            lifetime: Duration::from_secs(600),
+            dead: AtomicBool::new(false),
+            stop,
+        })
     }
 
     async fn refresh_lifetime(&self, lifetime: u32) -> Result<Duration, String> {
@@ -293,7 +355,24 @@ impl Allocation {
     /// Binds a channel to `peer` (which also installs the permission). Idempotent.
     pub async fn bind(&self, peer: SocketAddr) -> Result<(), String> {
         let peer = canonical(peer);
-        let number = self.mux.channel_for(self.server, peer);
+        let Some(number) = self.mux.try_channel_for(self.server, peer) else {
+            return Err("no free turn channel".into());
+        };
+        struct ReserveGuard<'a> {
+            mux: &'a Mux,
+            server: SocketAddr,
+            peer: SocketAddr,
+            number: u16,
+            armed: bool,
+        }
+        impl Drop for ReserveGuard<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    self.mux.unreserve_channel(self.server, self.peer, self.number);
+                }
+            }
+        }
+        let mut guard = ReserveGuard { mux: &self.mux, server: self.server, peer, number, armed: true };
         let txid_peer = peer;
         self.authed(|| {
             let mut m = Message::request(stun::CHANNEL_BIND);
@@ -305,12 +384,14 @@ impl Allocation {
             m
         })
         .await?;
+        guard.armed = false;
         self.mux.bound(self.server, peer, number);
         Ok(())
     }
 
     /// Ends the allocation (Refresh with lifetime 0) and stops routing through it.
     pub async fn release(&self) {
+        self.mark_dead();
         let _ = self.refresh(0).await;
         self.mux.remove_turn(self.server);
     }
@@ -384,6 +465,14 @@ mod tests {
         assert_eq!(parse_udp_url("turn:[2001:db8::1]"), Some(("2001:db8::1".into(), 3478)));
         assert_eq!(parse_udp_url("turn:2001:db8::1"), Some(("2001:db8::1".into(), 3478)));
         assert_eq!(parse_udp_url("turn:[2001:db8::1"), None);
+        assert_eq!(parse_udp_url("turn:[]:3478"), None);
+        assert_eq!(parse_udp_url("turn:[not-ipv6]:3478"), None);
+        assert_eq!(parse_udp_url("turn:a:0"), None);
+        assert_eq!(parse_udp_url("turn:[2001:db8::1]:0"), None);
+        assert_eq!(parse_udp_url("turn:a:+3478"), None);
+        assert_eq!(parse_udp_url("turn:[2001:db8::1]:+3478"), None);
+        assert_eq!(parse_udp_url("turn:a:65536"), None);
+        assert_eq!(parse_udp_url("turn:a:"), None);
         assert_eq!(parse_udp_url("turn:relay.example.com:3478:extra"), None);
         assert_eq!(parse_udp_url("turn:foo:bar:baz"), None);
         assert_eq!(parse_udp_url("turn:a:3478?transport=tcp"), None);

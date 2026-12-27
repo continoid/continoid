@@ -245,19 +245,27 @@ impl IceAgent {
         st.pairs.sort_by_key(|p| std::cmp::Reverse(p.pri));
         if frozen {
             if let Via::Turn(server) = local.via {
-                let agent = self.clone();
+                let agent = Arc::downgrade(self);
                 let peer = remote.addr;
-                tokio::spawn(async move { agent.unfreeze_after_bind(server, peer).await });
+                tokio::spawn(async move { IceAgent::unfreeze_after_bind(agent, server, peer).await });
             }
         }
     }
 
     /// The owner installs the permission or binds the channel (it holds the allocation); pairs on it are
     /// checked afterwards.
-    async fn unfreeze_after_bind(self: Arc<Self>, server: SocketAddr, peer: SocketAddr) {
-        for _ in 0..200 {
-            if self.mux.can_send(server, peer) {
-                let mut st = self.state.lock().unwrap();
+    async fn unfreeze_after_bind(agent: std::sync::Weak<Self>, server: SocketAddr, peer: SocketAddr) {
+        let mut ticks = 0u32;
+        loop {
+            let Some(this) = agent.upgrade() else { return };
+            if this.state.lock().unwrap().closed {
+                return;
+            }
+            if this.mux.can_send(server, peer) {
+                let mut st = this.state.lock().unwrap();
+                if st.closed {
+                    return;
+                }
                 let indices: Vec<usize> = (0..st.pairs.len())
                     .filter(|&i| {
                         let p = &st.pairs[i];
@@ -269,7 +277,10 @@ impl IceAgent {
                 }
                 return;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            drop(this);
+            ticks = ticks.saturating_add(1);
+            let wait = if ticks < 200 { Duration::from_millis(20) } else { Duration::from_millis(100) };
+            tokio::time::sleep(wait).await;
         }
     }
 
@@ -367,6 +378,9 @@ impl IceAgent {
         let ok = matches!(&answer, Some((reply, _)) if reply.class == stun::SUCCESS && reply.verify(pwd.as_bytes()));
         let rtt = started.elapsed();
         let mut st = self.state.lock().unwrap();
+        if st.closed {
+            return ok;
+        }
         let Some(i) = st.pairs.iter().position(|p| Self::path(&st, p) == path) else { return ok };
         let _ = index;
         if ok {
@@ -504,6 +518,7 @@ impl IceAgent {
             return;
         }
         let mut since_upgrade_scan = Duration::ZERO;
+        let mut next_better = 0usize;
         // Right after the first selection (often the relay, which answers first when a direct pair is slow to open)
         // better pairs are tried at 1, 2, 4 and 8 s, so QUIC moves to a direct path within seconds.
         let mut early = [1u64, 1, 2, 4].into_iter();
@@ -524,9 +539,13 @@ impl IceAgent {
                 (selected, better)
             };
             let alive = self.clone().check(0, selected_path, false).await;
+            let last_keepalive = Instant::now();
             if !alive {
                 let replacement = {
                     let st = self.state.lock().unwrap();
+                    if st.closed {
+                        return;
+                    }
                     let selected = st.selected;
                     let missed = st.pairs.iter().find(|p| Some(Self::path(&st, p)) == selected).map(|p| p.misses).unwrap_or(3);
                     if missed < 3 {
@@ -550,23 +569,48 @@ impl IceAgent {
                 }
                 continue;
             }
-            // Better pairs: for the first 10 s every tick, then every 60 s; three passes in a row to move.
+            // Better pairs: for the first 35 s every tick, then every 60 s; three passes in a row to move.
+            // Cap each scan pass so unreachable better pairs never starve keep-alives on the selected path.
             let scan = self.started.elapsed() < Duration::from_secs(35) || since_upgrade_scan >= Duration::from_secs(60);
             if scan && !better.is_empty() {
-                since_upgrade_scan = Duration::ZERO;
-                for (i, path) in better {
+                let len = better.len();
+                let start = next_better % len;
+                let mut scanned = 0usize;
+                let mut capped = false;
+                for offset in 0..len {
+                    if self.state.lock().unwrap().closed {
+                        return;
+                    }
+                    if last_keepalive.elapsed() >= Duration::from_secs(15) {
+                        capped = true;
+                        break;
+                    }
+                    let idx = (start + offset) % len;
+                    let (i, path) = better[idx];
+                    scanned += 1;
                     let mut passes = 0;
-                    for _ in 0..3 {
+                    for attempt in 0..3 {
+                        if self.state.lock().unwrap().closed {
+                            return;
+                        }
                         if self.clone().check(i, path, false).await {
                             passes += 1;
+                        } else {
+                            break;
                         }
-                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        if attempt < 2 {
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                        }
                     }
                     if passes == 3 {
                         let _ = self.clone().check(i, path, true).await;
                         break;
                     }
                 }
+                if !capped {
+                    since_upgrade_scan = Duration::ZERO;
+                }
+                next_better = (start + scanned) % len;
             }
         }
     }

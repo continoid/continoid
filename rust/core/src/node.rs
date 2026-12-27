@@ -18,7 +18,7 @@ use continoid_connect_proto::signal::{Candidate, Description, Signal};
 use continoid_connect_proto::{b64, derive, seal};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -178,8 +178,45 @@ const ICE_STALE_SELECTED: Duration = Duration::from_secs(10);
 const ICE_STALE: Duration = Duration::from_secs(25);
 /// Offers that cross within this long are glare (signals through the control service take one of its round trips).
 const GLARE_WINDOW: Duration = Duration::from_secs(1);
+/// Ended session IDs are remembered slightly past the 5-minute signal replay window.
+const ENDED_SID_TTL: Duration = Duration::from_secs(360);
+const MAX_ENDED_SIDS: usize = 4_096;
 /// Copy buffer of the loopback bridge, each way.
 const BRIDGE_BUFFER: usize = 256 * 1024;
+
+#[derive(Default)]
+struct EndedSids {
+    entries: HashMap<String, Instant>,
+    order: VecDeque<(Instant, String)>,
+}
+
+impl EndedSids {
+    fn prune(&mut self, now: Instant) {
+        while self.order.front().is_some_and(|(at, _)| now.saturating_duration_since(*at) >= ENDED_SID_TTL) {
+            let (at, sid) = self.order.pop_front().expect("front");
+            if self.entries.get(&sid).is_some_and(|t| *t == at) {
+                self.entries.remove(&sid);
+            }
+        }
+    }
+
+    fn record(&mut self, sid: String, now: Instant) {
+        self.prune(now);
+        while self.entries.len() >= MAX_ENDED_SIDS && !self.entries.contains_key(&sid) {
+            let Some((at, oldest)) = self.order.pop_front() else { break };
+            if self.entries.get(&oldest).is_some_and(|t| *t == at) {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.entries.insert(sid.clone(), now);
+        self.order.push_back((now, sid));
+    }
+
+    fn contains(&mut self, sid: &str, now: Instant) -> bool {
+        self.prune(now);
+        self.entries.contains_key(sid)
+    }
+}
 
 impl IceSession {
     fn pending(&self) -> bool {
@@ -208,6 +245,7 @@ pub struct Node {
     rdv_ids: Mutex<HashMap<String, String>>,
     tunnels: Mutex<HashMap<String, Arc<Tunnel>>>,
     ice: Mutex<HashMap<String, Arc<IceSession>>>,
+    ended_sids: Mutex<EndedSids>,
     racing: Mutex<HashSet<String>>,
     sign_waiters: Mutex<HashMap<u64, oneshot::Sender<Vec<u8>>>>,
     allocations: Mutex<HashMap<SocketAddr, Arc<Allocation>>>,
@@ -304,6 +342,7 @@ impl Node {
             rdv_ids: Mutex::new(HashMap::new()),
             tunnels: Mutex::new(HashMap::new()),
             ice: Mutex::new(HashMap::new()),
+            ended_sids: Mutex::new(EndedSids::default()),
             racing: Mutex::new(HashSet::new()),
             sign_waiters: Mutex::new(HashMap::new()),
             allocations: Mutex::new(HashMap::new()),
@@ -423,29 +462,49 @@ impl Node {
         }
     }
 
+    fn rdv_send_for(&self, generation: u64, msg: Msg) {
+        if let Some(client) = self.rdv.lock().unwrap().as_ref() {
+            client.send_for(generation, msg);
+        }
+    }
+
+    fn rdv_send_gen(&self, msg: Msg) {
+        let generation = self.rdv_generation.load(Ordering::Acquire);
+        self.rdv_send_for(generation, msg);
+    }
+
     fn register(&self) {
-        let ids = {
+        let dates = derive::rdv_dates(now_ms());
+        let (mut ids, mut ranked): (HashMap<String, String>, Vec<(u8, String)>) = {
             let peers = self.peers.lock().unwrap();
             let mut map = HashMap::new();
+            let mut ranked = Vec::new();
             for peer in peers.values() {
                 if peer.cfg.invite {
-                    map.insert(derive::invite_rdv_id(&peer.secret), peer.cfg.id.clone());
+                    let id = derive::invite_rdv_id(&peer.secret);
+                    map.insert(id.clone(), peer.cfg.id.clone());
+                    ranked.push((0, id));
                     continue;
                 }
-                for date in derive::rdv_dates(now_ms()) {
-                    map.insert(derive::rdv_id(&peer.secret, &date), peer.cfg.id.clone());
+                for (idx, date) in dates.iter().enumerate() {
+                    let id = derive::rdv_id(&peer.secret, date);
+                    map.insert(id.clone(), peer.cfg.id.clone());
+                    ranked.push((idx as u8, id));
                 }
             }
-            map
+            (map, ranked)
         };
-        let mut list: Vec<String> = ids.keys().cloned().collect();
-        list.sort();
-        list.truncate(64);
+        // Keep invites and today's IDs before yesterday's/tomorrow's when truncated to 64.
+        ranked.sort();
+        let mut seen = HashSet::new();
+        let list: Vec<String> = ranked.into_iter().map(|(_, id)| id).filter(|id| seen.insert(id.clone())).take(64).collect();
+        let kept: HashSet<&String> = list.iter().collect();
+        ids.retain(|k, _| kept.contains(k));
         *self.rdv_ids.lock().unwrap() = ids;
         // The next sign-in registers these in the same flight.
         *self.rdv_shared.ids.lock().unwrap() = list.clone();
         if self.rdv_connected.load(Ordering::Relaxed) {
-            self.rdv_send(Msg::Register { ids: list });
+            self.rdv_send_gen(Msg::Register { ids: list });
         }
     }
 
@@ -473,9 +532,9 @@ impl Node {
     fn on_rdv(self: &Arc<Self>, event: RdvEvent) {
         match event {
             RdvEvent::Timing(step) => self.mark(&format!("rdv.{step}"), None, None),
-            RdvEvent::Connected { inline_ids, warm_inline, relays } => {
-                self.mark("rdv.welcome", None, Some(if inline_ids.is_some() || warm_inline { "fast" } else { "challenge" }));
-                let generation = self.rdv_generation.fetch_add(1, Ordering::Relaxed) + 1;
+            RdvEvent::Connected { generation, inline_ids, warm_inline, relays } => {
+                self.mark("rdv.welcome", None, Some(if inline_ids.is_some() || warm_inline.is_some() { "fast" } else { "challenge" }));
+                self.rdv_generation.store(generation, Ordering::Release);
                 self.rdv_connected.store(true, Ordering::Relaxed);
                 self.rdv_failures.store(0, Ordering::Relaxed);
                 *self.rdv_since.lock().unwrap() = Some(Instant::now());
@@ -484,14 +543,21 @@ impl Node {
                 if inline_ids.as_ref() != Some(&current) {
                     self.register();
                 }
-                if !warm_inline {
-                    if let Some(request) = self.rdv_shared.warm.lock().unwrap().clone() {
-                        self.rdv_send(Msg::RelayWarm { request });
+                let warm_to_send = {
+                    let mut shared_warm = self.rdv_shared.warm.lock().unwrap();
+                    let current = shared_warm.clone();
+                    let matches_inline = warm_inline.is_some() && warm_inline.as_ref() == current.as_ref();
+                    let send = (!matches_inline).then_some(current).flatten();
+                    // A reclaim is asked once; the next sign-in asks only for credentials.
+                    if warm_inline.as_ref().is_some_and(|w| w.reclaim.is_some()) || send.as_ref().is_some_and(|w| w.reclaim.is_some()) {
+                        if let Some(request) = shared_warm.as_mut() {
+                            request.reclaim = None;
+                        }
                     }
-                }
-                // A reclaim is asked once; the next sign-in asks only for credentials.
-                if let Some(request) = self.rdv_shared.warm.lock().unwrap().as_mut() {
-                    request.reclaim = None;
+                    send
+                };
+                if let Some(request) = warm_to_send {
+                    self.rdv_send_for(generation, Msg::RelayWarm { request });
                 }
                 if !relays.is_empty() {
                     let node = self.clone();
@@ -841,8 +907,16 @@ impl Node {
             None => return,
         };
         let plaintext = serde_json::to_vec(&signal).expect("signal");
-        let body = seal::seal(&key, &session.rdv, session.side, signal.sid(), &plaintext);
-        self.rdv_send(Msg::Signal { rdv: session.rdv.clone(), side: session.side, sid: signal.sid().to_string(), body });
+        let Some(body) = seal::try_seal(&key, &session.rdv, session.side, signal.sid(), &plaintext) else {
+            self.log("signal exceeds MAX_PLAINTEXT; dropped");
+            return;
+        };
+        let msg = Msg::Signal { rdv: session.rdv.clone(), side: session.side, sid: signal.sid().to_string(), body };
+        if matches!(signal, Signal::Offer(_)) {
+            self.rdv_send_gen(msg);
+        } else {
+            self.rdv_send(msg);
+        }
     }
 
     fn description(&self, session: &IceSession) -> Description {
@@ -962,7 +1036,7 @@ impl Node {
         self.mark("ice.offer.sent", Some(&peer), None);
         if !self.relay_for_session(&session) {
             let rtts = Some(self.warm.lock().unwrap().rtts.clone()).filter(|r| !r.is_empty());
-            self.rdv_send(Msg::RelayRequest { rdv, sid: sid.clone(), side: session.side, rtts, need: Some("udp".into()), est_bytes: None, exclude: None });
+            self.rdv_send_gen(Msg::RelayRequest { rdv, sid: sid.clone(), side: session.side, rtts, need: Some("udp".into()), est_bytes: None, exclude: None });
         }
         self.wait_for_tunnel(&session).await;
     }
@@ -999,6 +1073,9 @@ impl Node {
         if signal.sid() != sid || !signal.valid(now_ms()) {
             return;
         }
+        if self.ended_sids.lock().unwrap().contains(&sid, Instant::now()) {
+            return;
+        }
         let existing = self.ice.lock().unwrap().get(&sid).cloned();
         if let Some(session) = &existing {
             let mut last = session.last_remote_seq.lock().unwrap();
@@ -1009,7 +1086,12 @@ impl Node {
         }
         match signal {
             Signal::Offer(desc) => {
-                if existing.is_some() {
+                if let Some(session) = existing {
+                    if session.side == 1 && session.tunnel.lock().unwrap().is_none() {
+                        self.apply_description(&session, &desc);
+                        self.send_signal(&session, Signal::Answer(self.description(&session)));
+                        self.mark("ice.answer.resent", Some(&peer), None);
+                    }
                     return;
                 }
                 // Glare: both offered, and the lower device ID's offer wins. The lower side keeps its unanswered offer and,
@@ -1029,9 +1111,8 @@ impl Node {
                 for s in mine {
                     self.end_ice(&s.agent.sid, "glare");
                 }
-                if self.has_tunnel(&peer, Route::Relay) {
-                    // Already connected: this is the other side's stale view; let it time out.
-                }
+                // Proceed even when we still hold a tunnel: it may be half-open after the peer restarted;
+                // duplicate-session resolution handles the case where both tunnels stay live.
                 self.mark("ice.offer.received", Some(&peer), None);
                 let Some(session) = self.new_session(&peer, sid.clone(), rdv.clone()) else { return };
                 *session.last_remote_seq.lock().unwrap() = desc.seq;
@@ -1274,23 +1355,47 @@ impl Node {
 
     fn end_ice(&self, sid: &str, reason: &str) {
         let Some(session) = self.ice.lock().unwrap().remove(sid) else { return };
+        self.ended_sids.lock().unwrap().record(sid.to_string(), Instant::now());
         session.agent.close();
         if reason != "bye" && reason != "undeliverable" {
             let seq = session.seq.fetch_add(1, Ordering::Relaxed) + 1;
             self.send_signal(&session, Signal::Bye { sid: sid.to_string(), reason: reason.chars().take(32).collect(), ts: now_ms(), seq });
         }
-        self.rdv_send(Msg::RelayRelease { sid: sid.to_string() });
+        self.rdv_send_gen(Msg::RelayRelease { sid: sid.to_string() });
         let allocation = session.allocation.lock().unwrap().take();
         if let Some(allocation) = allocation {
-            let still_used = self.ice.lock().unwrap().values().any(|s| s.allocation.lock().unwrap().as_ref().map(|a| a.server) == Some(allocation.server));
-            // The warm allocation outlives sessions; it is kept for the next one.
-            let warm = self.warm.lock().unwrap().allocation.as_ref().is_some_and(|w| Arc::ptr_eq(w, &allocation));
-            if !still_used && !warm {
-                self.allocations.lock().unwrap().remove(&allocation.server);
+            let still_used = self.ice.lock().unwrap().values().any(|s| s.allocation.lock().unwrap().as_ref().is_some_and(|a| Arc::ptr_eq(a, &allocation)));
+            // The warm allocation outlives sessions; if another allocation replaced this one on the same server,
+            // leave the server entry and mux mapping alone so we do not tear down the replacement.
+            let warm = self.warm.lock().unwrap().allocation.as_ref().is_some_and(|w| w.server == allocation.server);
+            if !still_used && !warm && self.take_allocation_for_release(&allocation, true) {
                 let server = allocation.server;
                 let release = tokio::spawn(async move { allocation.release().await });
                 self.releasing.lock().unwrap().insert(server, release);
             }
+        }
+    }
+
+    /// Removes `allocation` from `self.allocations` only if it is still the active entry for its server.
+    /// When `mark_dead` is true, returns whether the caller should tear it down (`false` if replaced or
+    /// already marked dead by another teardown).
+    fn take_allocation_for_release(&self, allocation: &Arc<Allocation>, mark_dead: bool) -> bool {
+        let mut allocations = self.allocations.lock().unwrap();
+        match allocations.get(&allocation.server) {
+            Some(current) if Arc::ptr_eq(current, allocation) => {
+                allocations.remove(&allocation.server);
+                if mark_dead {
+                    allocation.mark_dead();
+                }
+                true
+            }
+            Some(_) => {
+                if mark_dead {
+                    allocation.mark_dead();
+                }
+                false
+            }
+            None => mark_dead && allocation.claim_dead(),
         }
     }
 
@@ -1352,7 +1457,10 @@ impl Node {
         for relay in relays {
             let addr = match relay.stun.parse::<SocketAddr>() {
                 Ok(a) => Some(a),
-                Err(_) => tokio::net::lookup_host(relay.stun.as_str()).await.ok().and_then(|mut it| it.find(|a| a.is_ipv4())),
+                Err(_) => tokio::net::lookup_host(relay.stun.as_str()).await.ok().and_then(|it| {
+                    let addrs: Vec<SocketAddr> = it.collect();
+                    addrs.iter().copied().find(|a| a.is_ipv4()).or_else(|| addrs.first().copied())
+                }),
             };
             if let Some(addr) = addr {
                 resolved.push((relay.id, addrs::canonical(addr)));
@@ -1443,7 +1551,7 @@ impl Node {
             // Credentials only ever go to the relay the grant names, resolved now from its URL (never from the pool a
             // state file supplied).
             let resolved = match grant.urls.iter().find_map(|u| turn::parse_udp_url(u)) {
-                Some((host, port)) => tokio::net::lookup_host((host.as_str(), port)).await.ok().is_some_and(|mut it| it.any(|a| a.is_ipv4() && addrs::canonical(a) == left.server)),
+                Some((host, port)) => tokio::net::lookup_host((host.as_str(), port)).await.ok().is_some_and(|mut it| it.any(|a| addrs::canonical(a) == left.server)),
                 None => false,
             };
             if !resolved {
@@ -1535,10 +1643,13 @@ impl Node {
                 }
                 self.log(&format!("warm relay {} failed: {e}", grant.id));
                 if let Some(request) = retry {
-                    if self.rdv_connected.load(Ordering::Relaxed) {
-                        self.rdv_send(Msg::RelayWarm { request });
-                    } else {
-                        *self.rdv_shared.warm.lock().unwrap() = Some(request);
+                    let stale = self.warm.lock().unwrap().grant.as_ref().is_some_and(|(g, _)| g.username != grant.username);
+                    if !stale {
+                        // Persist so a reconnect reconciles against `warm_inline` and still asks without the refusing relay.
+                        *self.rdv_shared.warm.lock().unwrap() = Some(request.clone());
+                        if self.rdv_connected.load(Ordering::Relaxed) {
+                            self.rdv_send_gen(Msg::RelayWarm { request });
+                        }
                     }
                 }
             }
@@ -1573,8 +1684,9 @@ impl Node {
         let old = self.warm.lock().unwrap().allocation.take();
         if let Some(old) = old {
             let used = self.ice.lock().unwrap().values().any(|s| s.allocation.lock().unwrap().as_ref().is_some_and(|a| Arc::ptr_eq(a, &old)));
-            if !used {
-                self.allocations.lock().unwrap().remove(&old.server);
+            let warm_replaced = self.warm.lock().unwrap().allocation.as_ref().is_some_and(|w| w.server == old.server && !Arc::ptr_eq(w, &old));
+            let should_release = self.take_allocation_for_release(&old, !used);
+            if !used && should_release && !warm_replaced {
                 let server = old.server;
                 if release {
                     let task = tokio::spawn(async move { old.release().await });
@@ -1624,7 +1736,13 @@ impl Node {
                 if left < 3_600_000 && self.rdv_connected.load(Ordering::Relaxed) {
                     let rtts = Some(self.warm.lock().unwrap().rtts.clone()).filter(|r| !r.is_empty());
                     let request = WarmRequest { rtts, ..Default::default() };
-                    self.rdv_send(Msg::RelayWarm { request });
+                    {
+                        let mut shared_warm = self.rdv_shared.warm.lock().unwrap();
+                        if shared_warm.is_none() {
+                            *shared_warm = Some(request.clone());
+                        }
+                    }
+                    self.rdv_send_gen(Msg::RelayWarm { request });
                 }
             }
             self.drop_dead_allocations();
@@ -1814,12 +1932,13 @@ impl Node {
         let invite = peer.as_ref().is_some_and(|p| self.peers.lock().unwrap().get(p).is_some_and(|p| p.cfg.invite));
         let authenticate_within = Duration::from_secs(if invite { 135 } else { 15 });
         tokio::spawn(async move {
+            let started = tokio::time::Instant::now();
             let unclaimed = async {
-                tokio::time::sleep(Duration::from_secs(15)).await;
+                tokio::time::sleep_until(started + Duration::from_secs(15)).await;
                 if !tunnel.claimed.load(Ordering::Relaxed) {
                     tunnel.conn.close(0u32.into(), b"unclaimed");
                 }
-                tokio::time::sleep(authenticate_within).await;
+                tokio::time::sleep_until(started + authenticate_within).await;
                 if !tunnel.authenticated.load(Ordering::Relaxed) {
                     tunnel.conn.close(0u32.into(), b"unauthenticated");
                 }
@@ -1904,20 +2023,25 @@ impl Node {
         };
         self.mark("bridge.stream", tunnel.peer.as_deref(), None);
         let (mut app_read, mut app_write) = socket.into_split();
-        let upstream = async {
+        let mut upstream = std::pin::pin!(async {
             // Large buffers both ways: tokio's default 8 KiB copy turns a file transfer into many small stream writes.
             let mut app_read = tokio::io::BufReader::with_capacity(BRIDGE_BUFFER, &mut app_read);
             let _ = tokio::io::copy_buf(&mut app_read, &mut send).await;
             let _ = send.finish();
-        };
-        let downstream = async {
+            let _ = tokio::time::timeout(Duration::from_secs(1), send.stopped()).await;
+        });
+        let mut downstream = std::pin::pin!(async {
             let mut recv = tokio::io::BufReader::with_capacity(BRIDGE_BUFFER, &mut recv);
             let _ = tokio::io::copy_buf(&mut recv, &mut app_write).await;
             let _ = app_write.shutdown().await;
-        };
+        });
         tokio::select! {
-            _ = upstream => {}
-            _ = downstream => {}
+            _ = &mut upstream => {
+                let _ = tokio::time::timeout(Duration::from_secs(1), &mut downstream).await;
+            }
+            _ = &mut downstream => {
+                let _ = tokio::time::timeout(Duration::from_secs(1), &mut upstream).await;
+            }
         }
         tunnel.conn.close(0u32.into(), b"session_ended");
     }
@@ -2132,11 +2256,22 @@ impl Node {
 
     /// Stops the node and releases its relay allocations (each holds relay capacity until it lapses).
     pub async fn shutdown(&self) {
-        let allocations: Vec<Arc<Allocation>> = self.allocations.lock().unwrap().values().cloned().collect();
         self.stop();
+        let allocations: Vec<Arc<Allocation>> = self.allocations.lock().unwrap().drain().map(|(_, a)| a).collect();
+        let releasing: Vec<tokio::task::JoinHandle<()>> = self.releasing.lock().unwrap().drain().map(|(_, h)| h).collect();
+        let mut tasks = tokio::task::JoinSet::new();
         for allocation in allocations {
-            let _ = tokio::time::timeout(Duration::from_millis(800), allocation.release()).await;
+            tasks.spawn(async move { allocation.release().await });
         }
+        for handle in releasing {
+            tasks.spawn(async move {
+                let _ = handle.await;
+            });
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(800), async {
+            while tasks.join_next().await.is_some() {}
+        })
+        .await;
     }
 
     pub fn stop(&self) {
@@ -2196,5 +2331,140 @@ mod tests {
         let (n, _) = tokio::time::timeout(Duration::from_secs(2), relay.recv_from(&mut packet)).await.unwrap().unwrap();
         assert!(crate::stun::is_stun(&packet[..n]));
         current.stop();
+    }
+
+    #[test]
+    fn ended_sids_expire_and_stay_bounded() {
+        let mut ended = EndedSids::default();
+        let now = Instant::now();
+        ended.record("old".into(), now);
+        assert!(ended.contains("old", now + Duration::from_secs(300)));
+        assert!(!ended.contains("old", now + ENDED_SID_TTL));
+        for i in 0..(MAX_ENDED_SIDS + 5) {
+            ended.record(format!("s{i}"), now);
+        }
+        assert_eq!(ended.entries.len(), MAX_ENDED_SIDS);
+        assert!(!ended.contains("s0", now));
+        assert!(ended.contains(&format!("s{}", MAX_ENDED_SIDS + 4), now));
+    }
+
+    #[tokio::test]
+    async fn connected_resends_warm_when_fast_hello_carried_stale_request() {
+        let mut key = [0u8; 65];
+        key[0] = 4;
+        let config = StartConfig { port: 0, control_url: None, app: "test".into(), node_key: b64::url_encode(&key), relay_only: false, state: None, relay_keepalive_s: 0 };
+        let node = Node::start(config, Arc::new(|_| {})).await.unwrap();
+        let (client, mut rx) = rdv_client::test_client(node.rdv_shared.clone());
+        *node.rdv.lock().unwrap() = Some(client);
+
+        let old_req = WarmRequest {
+            rtts: None,
+            exclude: Some(vec!["a".into()]),
+            reclaim: Some(Reclaim { relay: "a".into(), username: "1:w.x".into() }),
+        };
+        let new_req = WarmRequest {
+            rtts: None,
+            exclude: Some(vec!["a".into(), "b".into()]),
+            reclaim: None,
+        };
+        *node.rdv_shared.warm.lock().unwrap() = Some(new_req.clone());
+        node.on_rdv(RdvEvent::Connected { generation: 2, inline_ids: Some(vec![]), warm_inline: Some(old_req), relays: vec![] });
+        let sent = rx.try_recv().expect("re-sent warm request");
+        assert_eq!(sent, Msg::RelayWarm { request: new_req.clone() });
+        assert_eq!(node.rdv_generation.load(Ordering::Acquire), 2);
+
+        // Matching inline warm request is not re-sent, and its one-shot reclaim is cleared.
+        let with_reclaim = WarmRequest { reclaim: Some(Reclaim { relay: "b".into(), username: "2:w.y".into() }), ..new_req };
+        *node.rdv_shared.warm.lock().unwrap() = Some(with_reclaim.clone());
+        node.on_rdv(RdvEvent::Connected { generation: 3, inline_ids: Some(vec![]), warm_inline: Some(with_reclaim), relays: vec![] });
+        assert!(rx.try_recv().is_none());
+        assert!(node.rdv_shared.warm.lock().unwrap().as_ref().unwrap().reclaim.is_none());
+        node.stop();
+    }
+
+    #[tokio::test]
+    async fn end_ice_and_drop_warm_preserve_replacement_allocation() {
+        let mut key = [0u8; 65];
+        key[0] = 4;
+        let config = StartConfig { port: 0, control_url: None, app: "test".into(), node_key: b64::url_encode(&key), relay_only: false, state: None, relay_keepalive_s: 0 };
+        let node = Node::start(config, Arc::new(|_| {})).await.unwrap();
+        let server: SocketAddr = "127.0.0.1:3478".parse().unwrap();
+        let old = Allocation::new_for_test(node.mux.clone(), server, "old");
+        let replacement = Allocation::new_for_test(node.mux.clone(), server, "new");
+        node.mux.add_turn(server);
+        node.allocations.lock().unwrap().insert(server, replacement.clone());
+
+        let (agent, _events) = IceAgent::new(node.mux.clone(), "sid1".into(), true);
+        let session = Arc::new(IceSession {
+            agent,
+            peer: "peer".into(),
+            rdv: "rdv".into(),
+            side: 0,
+            seq: AtomicU64::new(0),
+            last_remote_seq: Mutex::new(0),
+            remote_cert: Mutex::new(None),
+            route: Mutex::new((Route::Relay, None)),
+            allocation: Mutex::new(Some(old.clone())),
+            tunnel: Mutex::new(None),
+            relay_retried: AtomicBool::new(false),
+            generation: 1,
+            described: AtomicBool::new(false),
+            created: Instant::now(),
+            selected_at: Mutex::new(None),
+        });
+        node.ice.lock().unwrap().insert("sid1".into(), session);
+        node.end_ice("sid1", "bye");
+        assert!(Arc::ptr_eq(node.allocations.lock().unwrap().get(&server).unwrap(), &replacement));
+        assert!(!node.releasing.lock().unwrap().contains_key(&server));
+        assert!(old.is_dead());
+        assert!(!replacement.is_dead());
+
+        // drop_warm_allocation also leaves a replacement allocation and mux turn untouched.
+        let old2 = Allocation::new_for_test(node.mux.clone(), server, "old2");
+        node.warm.lock().unwrap().allocation = Some(old2.clone());
+        node.drop_warm_allocation(false);
+        assert!(Arc::ptr_eq(node.allocations.lock().unwrap().get(&server).unwrap(), &replacement));
+        assert!(old2.is_dead());
+        assert!(!replacement.is_dead());
+
+        // Matching entry is removed and released.
+        node.mux.permit(server, &["203.0.113.1".parse().unwrap()]);
+        node.warm.lock().unwrap().allocation = Some(replacement.clone());
+        node.drop_warm_allocation(false);
+        assert!(!node.allocations.lock().unwrap().contains_key(&server));
+        assert!(!node.mux.has_permission(server, "203.0.113.1".parse().unwrap()));
+        assert!(replacement.is_dead());
+
+        // Matching entry in end_ice is removed and queued for release.
+        let server2: SocketAddr = "127.0.0.1:3479".parse().unwrap();
+        let alloc2 = Allocation::new_for_test(node.mux.clone(), server2, "a2");
+        node.allocations.lock().unwrap().insert(server2, alloc2.clone());
+        let (agent2, _events2) = IceAgent::new(node.mux.clone(), "sid2".into(), true);
+        let session2 = Arc::new(IceSession {
+            agent: agent2,
+            peer: "peer".into(),
+            rdv: "rdv".into(),
+            side: 0,
+            seq: AtomicU64::new(0),
+            last_remote_seq: Mutex::new(0),
+            remote_cert: Mutex::new(None),
+            route: Mutex::new((Route::Relay, None)),
+            allocation: Mutex::new(Some(alloc2.clone())),
+            tunnel: Mutex::new(None),
+            relay_retried: AtomicBool::new(false),
+            generation: 1,
+            described: AtomicBool::new(false),
+            created: Instant::now(),
+            selected_at: Mutex::new(None),
+        });
+        node.ice.lock().unwrap().insert("sid2".into(), session2);
+        node.end_ice("sid2", "bye");
+        assert!(!node.allocations.lock().unwrap().contains_key(&server2));
+        assert!(node.releasing.lock().unwrap().contains_key(&server2));
+        assert!(alloc2.is_dead());
+        if let Some(handle) = node.releasing.lock().unwrap().remove(&server2) {
+            handle.abort();
+        }
+        node.stop();
     }
 }

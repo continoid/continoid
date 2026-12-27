@@ -56,13 +56,71 @@ struct Datagram {
     src: SocketAddr,
 }
 
+const CHANNEL_MIN: u16 = 0x4000;
+const CHANNEL_COUNT: u16 = 0x1000; // 0x4000..=0x4FFF (RFC 9443 / stun::is_channel_data)
+
+impl Channels {
+    fn seed(&mut self, seed: u16) {
+        if self.by_peer.is_empty() && self.reserved.is_empty() {
+            self.next = seed % CHANNEL_COUNT;
+        }
+    }
+
+    fn try_allocate(&mut self, peer: SocketAddr) -> Option<u16> {
+        if let Some(entry) = self.reserved.get_mut(&peer) {
+            entry.count += 1;
+            return Some(entry.number);
+        }
+        if let Some(&n) = self.by_peer.get(&peer) {
+            self.reserved.insert(peer, Reservation { number: n, count: 1, retired_at: None });
+            return Some(n);
+        }
+        if let Some((n, retired_at)) = self.retired.remove(&peer) {
+            self.reserved.insert(peer, Reservation { number: n, count: 1, retired_at: Some(retired_at) });
+            return Some(n);
+        }
+        for _ in 0..CHANNEL_COUNT {
+            let n = CHANNEL_MIN + (self.next % CHANNEL_COUNT);
+            self.next = self.next.wrapping_add(1) % CHANNEL_COUNT;
+            if !self.by_number.contains_key(&n) && !self.reserved.values().any(|r| r.number == n) {
+                self.reserved.insert(peer, Reservation { number: n, count: 1, retired_at: None });
+                return Some(n);
+            }
+        }
+        None
+    }
+
+    fn unreserve(&mut self, peer: SocketAddr, number: u16) {
+        let Some(entry) = self.reserved.get_mut(&peer) else { return };
+        if entry.number != number {
+            return;
+        }
+        if entry.count > 1 {
+            entry.count -= 1;
+            return;
+        }
+        let entry = self.reserved.remove(&peer).expect("reserved entry");
+        if self.by_number.get(&number) == Some(&peer) && !self.by_peer.contains_key(&peer) {
+            self.retired.insert(peer, (number, entry.retired_at.unwrap_or_else(std::time::Instant::now)));
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Reservation {
+    number: u16,
+    count: usize,
+    /// Preserves the original retirement timestamp while a retired channel is reserved for re-binding.
+    retired_at: Option<std::time::Instant>,
+}
+
 /// Channel numbers of one TURN allocation, both ways.
 #[derive(Default)]
 pub struct Channels {
     by_peer: HashMap<SocketAddr, u16>,
     by_number: HashMap<u16, SocketAddr>,
-    /// Numbers handed out for binds in flight, so two binds never share one.
-    reserved: HashMap<SocketAddr, u16>,
+    /// Numbers handed out for binds in flight, refcounted so concurrent binds share one reservation.
+    reserved: HashMap<SocketAddr, Reservation>,
     next: u16,
     /// Peer addresses with a permission (CreatePermission): datagrams to them go as Send indications
     /// until a channel is bound, so a relay path works one round trip earlier.
@@ -228,6 +286,9 @@ impl Mux {
             }
             return;
         }
+        if is_virtual(src) {
+            return;
+        }
         self.counters.direct_in.fetch_add(data.len() as u64, Ordering::Relaxed);
         if self.relay_only() && !stun::is_stun(data) {
             return;
@@ -275,7 +336,7 @@ impl Mux {
 
     /// Where QUIC datagrams from `src` can stay in quinn's buffer as they are: a direct sender, not a relay we use.
     fn direct_source(&self, src: SocketAddr) -> Option<SocketAddr> {
-        if self.relay_only() {
+        if self.relay_only() || is_virtual(src) {
             return None;
         }
         let state = self.state.lock().unwrap();
@@ -406,8 +467,23 @@ impl Mux {
     /// [Mux::transact] with the first retransmit after `rto` (ICE checks use 100 ms: a lost first check on a
     /// relay path that was not open yet costs a tenth of a second, not a quarter).
     pub async fn transact_rto(&self, path: Path, bytes: &[u8], txid: [u8; 12], tries: u32, to_server: bool, rto: Duration) -> Option<(Message, Path)> {
+        struct WaiterGuard<'a> {
+            mux: &'a Mux,
+            txid: [u8; 12],
+            armed: bool,
+        }
+        impl Drop for WaiterGuard<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    if let Ok(mut state) = self.mux.state.lock() {
+                        state.waiters.remove(&self.txid);
+                    }
+                }
+            }
+        }
         let (tx, mut rx) = oneshot::channel();
         self.state.lock().unwrap().waiters.insert(txid, tx);
+        let mut guard = WaiterGuard { mux: self, txid, armed: true };
         let mut rto = rto;
         for _ in 0..tries {
             // A socket whose writability the reactor has not seen yet (just bound) refuses try_send with WouldBlock;
@@ -415,12 +491,14 @@ impl Mux {
             let _ = tokio::time::timeout(Duration::from_millis(50), self.sock.writable()).await;
             let _ = if to_server { self.send_server(path.remote, bytes) } else { self.send_path(path, bytes) };
             tokio::select! {
-                answer = &mut rx => return answer.ok(),
+                answer = &mut rx => {
+                    guard.armed = false;
+                    return answer.ok();
+                }
                 _ = tokio::time::sleep(rto) => {}
             }
             rto = (rto * 2).min(Duration::from_secs(2));
         }
-        self.state.lock().unwrap().waiters.remove(&txid);
         None
     }
 
@@ -472,10 +550,28 @@ impl Mux {
             for (peer, number) in gone {
                 channels.by_peer.remove(&peer);
                 channels.retired.insert(peer, (number, now));
+                if let Some(r) = channels.reserved.get_mut(&peer) {
+                    if r.number == number {
+                        r.retired_at.get_or_insert(now);
+                    }
+                }
             }
-            channels.reserved.retain(|peer, _| keep.contains(&peer.ip()));
+            // Keep in-flight reservations until bound()/unreserve() completes so a late bound() cannot
+            // clobber another peer's channel number.
             channels.retired.retain(|_, (_, at)| now.duration_since(*at) < Duration::from_secs(660));
-            let live: HashSet<u16> = channels.by_peer.values().chain(channels.retired.values().map(|(n, _)| n)).copied().collect();
+            let live: HashSet<u16> = channels
+                .by_peer
+                .values()
+                .chain(channels.retired.values().map(|(n, _)| n))
+                .chain(
+                    channels
+                        .reserved
+                        .values()
+                        .filter(|r| r.retired_at.is_some_and(|at| now.duration_since(at) < Duration::from_secs(660)))
+                        .map(|r| &r.number),
+                )
+                .copied()
+                .collect();
             channels.by_number.retain(|number, _| live.contains(number));
         }
     }
@@ -488,28 +584,25 @@ impl Mux {
     /// Channel numbers start at a random point for each allocation: a channel a killed process bound is never
     /// reused by mistake if the relay still remembers it.
     pub fn seed_channels(&self, server: SocketAddr, seed: u16) {
-        let mut state = self.state.lock().unwrap();
-        let channels = state.turns.entry(server).or_default();
-        if channels.by_peer.is_empty() && channels.reserved.is_empty() {
-            channels.next = seed % 0x0FFF;
-        }
+        self.state.lock().unwrap().turns.entry(server).or_default().seed(seed);
     }
 
     /// The channel number to bind for `peer`: its existing or reserved one, or the next free one.
+    pub fn try_channel_for(&self, server: SocketAddr, peer: SocketAddr) -> Option<u16> {
+        self.state.lock().unwrap().turns.entry(server).or_default().try_allocate(peer)
+    }
+
+    /// The channel number to bind for `peer`: its existing or reserved one, or the next free one.
+    #[cfg(test)]
     pub fn channel_for(&self, server: SocketAddr, peer: SocketAddr) -> u16 {
-        let mut state = self.state.lock().unwrap();
-        let channels = state.turns.entry(server).or_default();
-        if let Some(n) = channels.by_peer.get(&peer).or(channels.reserved.get(&peer)) {
-            return *n;
+        self.try_channel_for(server, peer).expect("free turn channel")
+    }
+
+    /// Releases a channel reservation after a failed or cancelled bind (restoring retired mappings if still live).
+    pub fn unreserve_channel(&self, server: SocketAddr, peer: SocketAddr, number: u16) {
+        if let Some(channels) = self.state.lock().unwrap().turns.get_mut(&server) {
+            channels.unreserve(peer, number);
         }
-        if let Some((n, _)) = channels.retired.remove(&peer) {
-            channels.reserved.insert(peer, n);
-            return n;
-        }
-        let n = 0x4000 + (channels.next % 0x0FFF);
-        channels.next += 1;
-        channels.reserved.insert(peer, n);
-        n
     }
 
     pub fn bound(&self, server: SocketAddr, peer: SocketAddr, number: u16) {
@@ -994,5 +1087,102 @@ mod tests {
         assert!(mux.channel_peers(server).is_empty());
         assert_eq!(mux.state.lock().unwrap().turns[&server].by_number.get(&0x4001), Some(&peer));
         assert_eq!(mux.channel_for(server, peer), 0x4001);
+    }
+
+    #[test]
+    fn channel_allocation_skips_active_wraps_and_unreserves() {
+        let mut channels = Channels::default();
+        channels.seed(CHANNEL_COUNT - 1);
+        let p1: SocketAddr = "192.0.2.1:1000".parse().unwrap();
+        let p2: SocketAddr = "192.0.2.2:1000".parse().unwrap();
+        let p3: SocketAddr = "192.0.2.3:1000".parse().unwrap();
+        let n1 = channels.try_allocate(p1).unwrap();
+        assert_eq!(n1, 0x4FFF);
+        // Occupy 0x4000 directly so the next allocation must skip it.
+        channels.by_number.insert(0x4000, "192.0.2.9:1000".parse().unwrap());
+        let n2 = channels.try_allocate(p2).unwrap();
+        assert_eq!(n2, 0x4001);
+        // Concurrent reservations share one number and drop only when the last waiter unreserves.
+        assert_eq!(channels.try_allocate(p2), Some(n2));
+        channels.unreserve(p2, n2);
+        assert!(channels.reserved.contains_key(&p2));
+        let n3 = channels.try_allocate(p3).unwrap();
+        assert_ne!(n3, 0x4FFF);
+        assert_ne!(n3, 0x4000);
+        assert_ne!(n3, n2);
+        channels.unreserve(p3, n3);
+        channels.unreserve(p2, n2);
+        assert!(!channels.reserved.contains_key(&p2));
+        // Retired peer mapping and its original timestamp are restored on unreserve.
+        let original_at = std::time::Instant::now() - Duration::from_secs(300);
+        channels.by_number.insert(0x4050, p2);
+        channels.retired.insert(p2, (0x4050, original_at));
+        assert_eq!(channels.try_allocate(p2), Some(0x4050));
+        assert_eq!(channels.try_allocate(p2), Some(0x4050));
+        channels.unreserve(p2, 0x4050);
+        assert!(channels.reserved.contains_key(&p2));
+        assert!(!channels.retired.contains_key(&p2));
+        channels.unreserve(p2, 0x4050);
+        assert_eq!(channels.retired.get(&p2), Some(&(0x4050, original_at)));
+    }
+
+    #[tokio::test]
+    async fn retain_permitted_preserves_reserved_retired_and_inflight_channels() {
+        let mux = Mux::bind(0).unwrap();
+        let server: SocketAddr = "192.0.2.10:3478".parse().unwrap();
+        let retired_peer: SocketAddr = "203.0.113.1:4000".parse().unwrap();
+        let fresh_peer: SocketAddr = "203.0.113.2:4000".parse().unwrap();
+        let other_peer: SocketAddr = "203.0.113.3:4000".parse().unwrap();
+        let expired_peer: SocketAddr = "203.0.113.4:4000".parse().unwrap();
+        mux.add_turn(server);
+        let original_at = std::time::Instant::now() - Duration::from_secs(300);
+        let expired_at = std::time::Instant::now() - Duration::from_secs(700);
+        {
+            let mut state = mux.state.lock().unwrap();
+            let c = state.turns.get_mut(&server).unwrap();
+            c.by_number.insert(0x4050, retired_peer);
+            c.retired.insert(retired_peer, (0x4050, original_at));
+            c.by_number.insert(0x4051, expired_peer);
+            c.retired.insert(expired_peer, (0x4051, expired_at));
+        }
+        assert_eq!(mux.try_channel_for(server, retired_peer), Some(0x4050));
+        assert_eq!(mux.try_channel_for(server, expired_peer), Some(0x4051));
+        let fresh_num = mux.try_channel_for(server, fresh_peer).unwrap();
+
+        // Keep only retired_peer; fresh_peer is still in flight and expired_peer's retired mapping is past 660s.
+        let keep: HashSet<IpAddr> = [retired_peer.ip()].into_iter().collect();
+        mux.retain_permitted(server, &keep);
+
+        {
+            let state = mux.state.lock().unwrap();
+            let c = &state.turns[&server];
+            assert_eq!(c.by_number.get(&0x4050), Some(&retired_peer), "unexpired retired reservation stays live");
+            assert!(!c.by_number.contains_key(&0x4051), "expired retired reservation drops from by_number");
+            assert!(c.reserved.contains_key(&fresh_peer), "in-flight fresh reservation stays reserved");
+        }
+        // Another peer cannot be handed fresh_peer's in-flight channel number.
+        let other_num = mux.try_channel_for(server, other_peer).unwrap();
+        assert_ne!(other_num, fresh_num);
+        // If retired_peer's re-bind fails, unreserve restores its retired mapping with original timestamp.
+        mux.unreserve_channel(server, retired_peer, 0x4050);
+        {
+            let state = mux.state.lock().unwrap();
+            let c = &state.turns[&server];
+            assert_eq!(c.retired.get(&retired_peer), Some(&(0x4050, original_at)));
+        }
+        // Late bound() for fresh_peer does not collide with other_peer.
+        mux.bound(server, fresh_peer, fresh_num);
+        mux.bound(server, other_peer, other_num);
+        let state = mux.state.lock().unwrap();
+        let c = &state.turns[&server];
+        assert_eq!(c.by_number.get(&fresh_num), Some(&fresh_peer));
+        assert_eq!(c.by_number.get(&other_num), Some(&other_peer));
+    }
+
+    #[test]
+    fn virtual_prefix_is_detected() {
+        assert!(is_virtual("[fdb7:1d9e:c0ec::1]:42458".parse().unwrap()));
+        assert!(!is_virtual("[2001:db8::1]:42458".parse().unwrap()));
+        assert!(!is_virtual("192.0.2.1:42458".parse().unwrap()));
     }
 }

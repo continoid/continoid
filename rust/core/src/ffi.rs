@@ -5,14 +5,80 @@
 
 use crate::node::{Node, PeerConfig, StartConfig};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const EVENT_QUEUE_CAP: usize = 1_024;
+
+#[derive(Default)]
+struct EventState {
+    items: VecDeque<String>,
+    closed: bool,
+}
+
+struct EventQueue {
+    state: Mutex<EventState>,
+    ready: Condvar,
+}
+
+impl EventQueue {
+    fn new() -> Self {
+        EventQueue { state: Mutex::new(EventState::default()), ready: Condvar::new() }
+    }
+
+    fn is_droppable(event: &str) -> bool {
+        event.contains(r#""e":"log""#) || event.contains(r#""e":"timing""#)
+    }
+
+    /// Never blocks: if the host falls behind, shed log/timing events before older control events.
+    fn push(&self, event: String) {
+        let Ok(mut state) = self.state.lock() else { return };
+        if state.closed {
+            return;
+        }
+        if state.items.len() >= EVENT_QUEUE_CAP {
+            if Self::is_droppable(&event) {
+                return;
+            }
+            if let Some(pos) = state.items.iter().position(|e| Self::is_droppable(e)) {
+                state.items.remove(pos);
+            } else {
+                state.items.pop_front();
+            }
+        }
+        state.items.push_back(event);
+        self.ready.notify_one();
+    }
+
+    fn recv_timeout(&self, timeout: Duration) -> Option<String> {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.state.lock().ok()?;
+        loop {
+            if let Some(item) = state.items.pop_front() {
+                return Some(item);
+            }
+            if state.closed {
+                return None;
+            }
+            let remaining = deadline.checked_duration_since(Instant::now())?;
+            let (next, _) = self.ready.wait_timeout(state, remaining).ok()?;
+            state = next;
+        }
+    }
+
+    fn close(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.closed = true;
+            self.ready.notify_all();
+        }
+    }
+}
 
 struct Handle {
     node: Arc<Node>,
-    events: Mutex<mpsc::Receiver<String>>,
+    events: Arc<EventQueue>,
 }
 
 fn runtime() -> &'static tokio::runtime::Runtime {
@@ -42,16 +108,16 @@ pub fn start(config: &str) -> String {
             Ok(cfg) => cfg,
             Err(e) => return error(format!("config: {e}")),
         };
-        let (tx, rx) = mpsc::channel::<String>();
-        let tx = Mutex::new(tx);
+        let events = Arc::new(EventQueue::new());
+        let queue = events.clone();
         let sink = Arc::new(move |event: String| {
-            let _ = tx.lock().unwrap().send(event);
+            queue.push(event);
         });
         match runtime().block_on(Node::start(cfg, sink)) {
             Ok(node) => {
                 let id = NEXT.fetch_add(1, Ordering::Relaxed);
                 let port = node.udp_port();
-                handles().lock().unwrap().insert(id, Arc::new(Handle { node, events: Mutex::new(rx) }));
+                handles().lock().unwrap().insert(id, Arc::new(Handle { node, events }));
                 json!({"ok": true, "handle": id, "udpPort": port}).to_string()
             }
             Err(e) => error(e),
@@ -122,14 +188,36 @@ pub fn command(id: u64, json_text: &str) -> String {
 /// The next event, or `None` after `timeout_ms` without one.
 pub fn next_event(id: u64, timeout_ms: u32) -> Option<String> {
     let h = handle(id)?;
-    let events = h.events.lock().ok()?;
-    events.recv_timeout(Duration::from_millis(u64::from(timeout_ms))).ok()
+    h.events.recv_timeout(Duration::from_millis(u64::from(timeout_ms)))
 }
 
 pub fn stop(id: u64) {
     let handle = handles().lock().unwrap().remove(&id);
     if let Some(h) = handle {
         runtime().block_on(h.node.shutdown());
+        h.events.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_queue_is_bounded_and_prefers_control_events() {
+        let queue = EventQueue::new();
+        for i in 0..EVENT_QUEUE_CAP {
+            queue.push(json!({"e": "log", "msg": i}).to_string());
+        }
+        queue.push(json!({"e": "log", "msg": "overflow"}).to_string());
+        queue.push(json!({"e": "tunnel", "tunnel": "t1"}).to_string());
+        let mut seen = Vec::new();
+        while let Some(ev) = queue.recv_timeout(Duration::ZERO) {
+            seen.push(ev);
+        }
+        assert_eq!(seen.len(), EVENT_QUEUE_CAP);
+        assert!(seen.last().unwrap().contains(r#""e":"tunnel""#));
+        assert!(!seen.iter().any(|e| e.contains("overflow")));
     }
 }
 

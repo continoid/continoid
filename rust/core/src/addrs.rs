@@ -173,6 +173,10 @@ fn rank(kind: Kind) -> u8 {
 /// An address peers send in `connect.addresses`; unusable values are refused.
 pub fn parse_learned(a: &str, port: u16) -> Option<SocketAddr> {
     let ip: IpAddr = a.parse().ok()?;
+    let ip = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(v6)),
+        v4 => v4,
+    };
     if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || port == 0 {
         return None;
     }
@@ -257,6 +261,11 @@ mod tests {
         assert!(Route::Lan < Route::Relay);
         assert_eq!(canonical("[::ffff:10.0.0.1]:5".parse().unwrap()), "10.0.0.1:5".parse().unwrap());
         assert!(parse_learned("127.0.0.1", 42458).is_none());
+        assert!(parse_learned("::ffff:127.0.0.1", 42458).is_none());
+        assert!(parse_learned("::ffff:0.0.0.0", 42458).is_none());
+        assert!(parse_learned("::ffff:224.0.0.1", 42458).is_none());
+        assert!(parse_learned("::ffff:255.255.255.255", 42458).is_none());
+        assert_eq!(parse_learned("::ffff:192.168.1.2", 42458), Some("192.168.1.2:42458".parse().unwrap()));
         assert!(parse_learned("192.168.1.2", 42458).is_some());
     }
 }

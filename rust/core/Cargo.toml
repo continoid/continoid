@@ -4,6 +4,7 @@ description = "Connect anywhere core: routes, ICE, TURN, QUIC tunnel, rendezvous
 edition.workspace = true
 license.workspace = true
 version.workspace = true
+rust-version.workspace = true
 
 [lib]
 name = "continoid_connect"

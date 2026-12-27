@@ -141,7 +141,7 @@ impl Message {
         }
         let kind = u16::from_be_bytes([packet[0], packet[1]]);
         let length = u16::from_be_bytes([packet[2], packet[3]]) as usize;
-        if !length.is_multiple_of(4) || 20 + length != packet.len() {
+        if length % 4 != 0 || 20 + length != packet.len() {
             return None;
         }
         let class = kind & 0x0110;
@@ -159,9 +159,11 @@ impl Message {
                 return None;
             }
             if attr == ATTR_MESSAGE_INTEGRITY {
-                integrity_at = Some(at);
-            }
-            if integrity_at.is_none() || attr == ATTR_MESSAGE_INTEGRITY || attr == ATTR_FINGERPRINT {
+                if integrity_at.is_none() {
+                    integrity_at = Some(at);
+                    attrs.push((attr, packet[at + 4..end].to_vec()));
+                }
+            } else if integrity_at.is_none() || attr == ATTR_FINGERPRINT {
                 attrs.push((attr, packet[at + 4..end].to_vec()));
             }
             at = end + (4 - len % 4) % 4;
@@ -319,5 +321,19 @@ mod tests {
         let packet = channel_data(0x4001, b"hello");
         assert!(is_channel_data(&packet));
         assert_eq!(parse_channel_data(&packet), Some((0x4001, &b"hello"[..])));
+    }
+
+    #[test]
+    fn duplicate_message_integrity_keeps_first() {
+        let mut m = Message::request(BINDING);
+        m.add(ATTR_USERNAME, b"abcd:efgh".to_vec());
+        let mut bytes = m.encode(Some(b"secret"), false);
+        let first_at = 20 + 16; // header (20) + USERNAME attr (4 + 9 + 3 pad)
+        push_attr(&mut bytes, ATTR_MESSAGE_INTEGRITY, &[0xAA; 20]);
+        let total_len = (bytes.len() - 20) as u16;
+        bytes[2..4].copy_from_slice(&total_len.to_be_bytes());
+        let decoded = Message::decode(&bytes).unwrap();
+        assert_eq!(decoded.integrity_at, Some(first_at));
+        assert!(decoded.verify(b"secret"));
     }
 }
