@@ -2193,6 +2193,7 @@
 "revealAuth.reason.calls" = "Show your device’s calls";
 "revealAuth.reason.files" = "Show your device’s photos and files";
 "revealAuth.reason.screen" = "Show your device’s screen";
+"revealAuth.reason.clipboardHistory" = "Show clipboard history";
 
 /* Mute phone notifications for a while. */
 "quiet.title" = "Mute device notifications";
@@ -2228,6 +2229,7 @@
 "clipboardHistory.putBack.to" = "Put back on both (to %@)";
 "clipboardHistory.putBack.help" = "Copies it here and sends it to the selected device.";
 "clipboardHistory.clear" = "Clear history";
+"clipboardHistory.clear.title" = "Clear clipboard history on this Mac?";
 "clipboardHistory.fromMac" = "%@, from this Mac";
 "clipboardHistory.fromPhone" = "%1$@, from %2$@";
 "clipboardHistory.open" = "Clipboard history";

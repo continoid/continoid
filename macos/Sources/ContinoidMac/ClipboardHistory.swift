@@ -78,6 +78,7 @@ enum ClipboardHistoryRules {
 @MainActor
 final class ClipboardHistory: ObservableObject {
     static let defaultsKey = "settings.clipboard.history"
+    nonisolated static let fileName = "clipboard-history.json"
     static let shared = ClipboardHistory()
 
     @Published private(set) var items: [ClipboardHistoryItem] = []
@@ -145,8 +146,8 @@ final class ClipboardHistory: ObservableObject {
     }
 
     /// A clip that arrived from the phone, recorded once before it is written to the pasteboard.
+    /// Callers must call `noteOwnWrite(changeCount:)` immediately after writing to the pasteboard.
     func recordPhone(text: String, source: String, at date: Date = Date()) {
-        ownChangeCount = pasteboard.changeCount
         record(text: text, source: source, at: date)
     }
 
@@ -199,7 +200,7 @@ final class ClipboardHistory: ObservableObject {
 
     private static func defaultFileURL() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent(Edition.supportFolderName).appendingPathComponent("clipboard-history.json")
+        return base.appendingPathComponent(Edition.supportFolderName).appendingPathComponent(fileName)
     }
 
     private func load() {
@@ -232,23 +233,24 @@ enum ClipboardHistoryWindowController {
     private static var controller: NSWindowController?
 
     static func show(pairing: PairingCoordinator) {
-        if controller == nil {
-            let view = ClipboardHistoryWindowView(pairing: pairing)
-            let hosting = NSHostingController(rootView: BrandRoot(reduceMotion: UserDefaults.standard.bool(forKey: "settings.reduceMotion")) { view })
-            let window = NSWindow(contentViewController: hosting)
-            window.title = L10n.text("clipboardHistory.title", fallback: "Clipboard history")
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            window.minSize = NSSize(width: 360, height: 380)
-            window.setFrameAutosaveName("ContinoidClipboardHistoryWindow")
-            window.isReleasedWhenClosed = false
-            window.setContentSize(NSSize(width: 560, height: 520))
-            window.minSize = NSSize(width: 420, height: 320)
-            if !window.setFrameUsingName("ContinoidClipboardHistoryWindow") { window.center() }
-            window.setFrameAutosaveName("ContinoidClipboardHistoryWindow")
-            controller = NSWindowController(window: window)
+        RevealAuth.shared.require(L10n.text("revealAuth.reason.clipboardHistory", fallback: "Show clipboard history")) { [weak pairing] in
+            guard let pairing else { return }
+            if controller == nil {
+                let view = ClipboardHistoryWindowView(pairing: pairing)
+                let hosting = NSHostingController(rootView: BrandRoot(reduceMotion: UserDefaults.standard.bool(forKey: "settings.reduceMotion")) { view })
+                let window = NSWindow(contentViewController: hosting)
+                window.title = L10n.text("clipboardHistory.title", fallback: "Clipboard history")
+                window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+                window.isReleasedWhenClosed = false
+                window.setContentSize(NSSize(width: 560, height: 520))
+                window.contentMinSize = NSSize(width: 420, height: 320)
+                if !window.setFrameUsingName("ContinoidClipboardHistoryWindow") { window.center() }
+                window.setFrameAutosaveName("ContinoidClipboardHistoryWindow")
+                controller = NSWindowController(window: window)
+            }
+            controller?.showWindow(nil)
+            if let window = controller?.window { ContinoidWindows.activateAndShow(window) }
         }
-        controller?.showWindow(nil)
-        if let window = controller?.window { ContinoidWindows.activateAndShow(window) }
     }
 }
 
@@ -256,6 +258,8 @@ private struct ClipboardHistoryWindowView: View {
     @ObservedObject var pairing: PairingCoordinator
     @ObservedObject private var history = ClipboardHistory.shared
     @State private var query = ""
+    @State private var searching = false
+    @State private var confirmClear = false
     @State private var selection: UUID?
     @Environment(\.brand) private var c
 
@@ -264,7 +268,7 @@ private struct ClipboardHistoryWindowView: View {
     }
 
     private var selected: ClipboardHistoryItem? {
-        selection.flatMap { id in history.items.first { $0.id == id } }
+        selection.flatMap { id in shown.first { $0.id == id } }
     }
 
     private var targetName: String? {
@@ -287,70 +291,53 @@ private struct ClipboardHistoryWindowView: View {
             Divider().overlay(c.ol)
             footer
         }
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
+        .alert(L10n.text("clipboardHistory.clear.title", fallback: "Clear clipboard history on this Mac?"), isPresented: $confirmClear) {
+            Button(L10n.text("clipboardHistory.clear", fallback: "Clear history"), role: .destructive) {
+                history.clear()
+                selection = nil
+            }
+            Button(L10n.text("action.cancel", fallback: "Cancel"), role: .cancel) {}
+        }
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-            TextField(L10n.text("clipboardHistory.search", fallback: "Search clips"), text: $query)
-                .textFieldStyle(.plain)
-                .font(BrandFont.body(13))
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.text("settings.search.clear", fallback: "Clear search"))
+        MacSearchField(prompt: L10n.text("clipboardHistory.search", fallback: "Search clips"),
+                       text: $query, focused: $searching)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background {
+                Button("") { searching = true }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .opacity(0)
+                    .accessibilityHidden(true)
             }
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 28)
-        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
     }
 
     private var list: some View {
-        ScrollView {
-            LazyVStack(spacing: 2) {
-                ForEach(shown) { item in
-                    Button {
-                        selection = item.id
-                    } label: {
-                        row(item)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+        List(shown, selection: $selection) { item in
+            row(item).macSelectableRow().tag(item.id)
         }
+        .listStyle(.inset)
     }
 
     private func row(_ item: ClipboardHistoryItem) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "doc.on.clipboard")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(c.on2)
+                .foregroundStyle(.secondary)
                 .frame(width: 18, height: 18)
             VStack(alignment: .leading, spacing: 3) {
                 Text(ClipboardHistoryRules.preview(item.text))
                     .font(BrandFont.body(13))
-                    .foregroundStyle(c.on)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(detail(item))
                     .font(BrandFont.body(11))
-                    .foregroundStyle(c.on2)
+                    .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 8)
-            .fill(selection == item.id ? c.s2 : .clear))
+        .padding(.vertical, 4)
         .contentShape(Rectangle())
     }
 
@@ -419,15 +406,14 @@ private struct ClipboardHistoryWindowView: View {
             }
             Spacer()
             if history.enabled {
-                Button(L10n.text("clipboardHistory.clear", fallback: "Clear history")) {
-                    history.clear()
-                    selection = nil
+                Button(L10n.text("clipboardHistory.clear", fallback: "Clear history") + "…") {
+                    confirmClear = true
                 }
                 .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
                 .disabled(history.items.isEmpty)
             }
             Toggle(ClipboardHistoryText.row, isOn: Binding(get: { history.enabled }, set: { history.requestEnabled($0) }))
-                .toggleStyle(.switch)
+                .toggleStyle(.switch).macClickPointer()
                 .controlSize(.small)
                 .font(BrandFont.body(11))
                 .foregroundStyle(c.on2)

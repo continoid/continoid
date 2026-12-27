@@ -2193,6 +2193,7 @@
 "revealAuth.reason.calls" = "Показать звонки устройства";
 "revealAuth.reason.files" = "Показать фото и файлы устройства";
 "revealAuth.reason.screen" = "Показать экран устройства";
+"revealAuth.reason.clipboardHistory" = "Показать историю буфера обмена";
 
 /* Mute phone notifications for a while. */
 "quiet.title" = "Без звука для уведомлений устройства";
@@ -2228,6 +2229,7 @@
 "clipboardHistory.putBack.to" = "Вернуть на оба (%@)";
 "clipboardHistory.putBack.help" = "Копирует сюда и отправляет на выбранное устройство.";
 "clipboardHistory.clear" = "Очистить историю";
+"clipboardHistory.clear.title" = "Очистить историю буфера обмена на этом Mac?";
 "clipboardHistory.fromMac" = "%@, с этого Mac";
 "clipboardHistory.fromPhone" = "%1$@, с %2$@";
 "clipboardHistory.open" = "История буфера обмена";

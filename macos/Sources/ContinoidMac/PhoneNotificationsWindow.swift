@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 final class PhoneNotificationsWindowController: NSObject, NSWindowDelegate {
     private static let shared = PhoneNotificationsWindowController()
+    private var openGeneration = 0
     private var controller: NSWindowController?
     private weak var pairing: PairingCoordinator?
 
@@ -19,8 +20,23 @@ final class PhoneNotificationsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    static func refreshIfOpen(pairing: PairingCoordinator, deviceID: String) {
+        let generation = shared.openGeneration
+        guard shared.controller?.window != nil, pairing.phoneNotificationsAvailable(for: deviceID) else { return }
+        RevealAuth.shared.require(
+            L10n.text("phoneNotifications.unlock", fallback: "Show your device’s notifications")
+        ) { [weak pairing] in
+            guard let pairing,
+                  shared.openGeneration == generation,
+                  shared.controller?.window != nil,
+                  pairing.phoneNotificationsAvailable(for: deviceID) else { return }
+            pairing.requestPhoneNotifications(deviceID: deviceID)
+        }
+    }
+
     private func showWindow(pairing: PairingCoordinator, deviceID: String, name: String?) {
         self.pairing = pairing
+        openGeneration += 1
         let view = PhoneNotificationsWindowView(pairing: pairing, deviceID: deviceID, name: name)
         let hosting = NSHostingController(rootView: BrandRoot(reduceMotion: UserDefaults.standard.bool(forKey: "settings.reduceMotion")) { view })
         if let window = controller?.window {
@@ -44,6 +60,7 @@ final class PhoneNotificationsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        openGeneration += 1
         pairing?.clearPhoneNotifications()
         controller = nil
     }
@@ -87,7 +104,7 @@ private struct PhoneNotificationsWindowView: View {
                 empty(L10n.text("phoneNotifications.timeout", fallback: "The device didn’t respond. Try Refresh."))
             }
         }
-        .macWindowBackdrop(.underWindowBackground)
+        .macWindowBackdrop()
         .toolbar {
             ToolbarItemGroup(placement: .automatic) {
                 if pairing.screenAvailable(for: deviceID) {
@@ -96,14 +113,14 @@ private struct PhoneNotificationsWindowView: View {
                     } label: {
                         Label(L10n.text("phoneNotifications.screen", fallback: "Show screen…"), systemImage: "iphone.and.arrow.forward")
                     }
+                    .macClickPointer()
                 }
                 Button {
-                    RevealAuth.shared.require(
-                        L10n.text("phoneNotifications.unlock", fallback: "Show your device’s notifications")
-                    ) { pairing.requestPhoneNotifications(deviceID: deviceID) }
+                    PhoneNotificationsWindowController.refreshIfOpen(pairing: pairing, deviceID: deviceID)
                 } label: {
                     Label(L10n.text("phoneNotifications.refresh", fallback: "Refresh"), systemImage: "arrow.clockwise")
                 }
+                .macClickPointer()
                 .disabled(!pairing.phoneNotificationsAvailable(for: deviceID) || pairing.phoneNotificationsState == .waiting)
             }
         }

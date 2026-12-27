@@ -82,6 +82,7 @@ struct RevealAuthCard: View {
                     ForEach(RevealAuthPolicy.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
+                .macClickPointer()
                 .accessibilityLabel(RevealAuthText.row)
                 .frame(maxWidth: 270)
             }
@@ -93,6 +94,7 @@ struct RevealAuthCard: View {
 final class RevealAuth {
     static let grace = revealAuthGrace
     static let defaultsKey = "settings.revealAuth"
+    private static let maxPending = 64
 
     static let shared = RevealAuth()
 
@@ -105,16 +107,17 @@ final class RevealAuth {
     /// The Mac was locked or woke: the next reveal asks (with the afterWake policy).
     private(set) var needsAuth = false
     private var lastSuccess: Date?
-    /// One prompt at a time; every window that asked runs when it succeeds.
-    private var pending: [() -> Void] = []
+    /// One prompt at a time; every window that asked runs when it succeeds (or its `deny` callback runs when declined/cancelled).
+    private var pending: [(allow: () -> Void, deny: (() -> Void)?)] = []
     private var prompting = false
+    private var promptGeneration: UInt64 = 0
     /// The prompt in flight, invalidated as soon as it answers.
     private var activeContext: LAContext?
     /// Set when the Mac has neither a password nor biometrics: log once per launch.
     private var reportedUnavailable = false
 
     init(defaults: UserDefaults = .standard, workspace: NSWorkspace = .shared,
-         distributed: NotificationCenter = .default) {
+         distributed: NotificationCenter = DistributedNotificationCenter.default()) {
         self.defaults = defaults
         self.workspace = workspace
         self.distributed = distributed
@@ -147,17 +150,29 @@ final class RevealAuth {
     private func noteUnattended(_ reason: String) {
         needsAuth = true
         lastSuccess = nil
+        promptGeneration &+= 1
+        prompting = false
+        let waiting = pending
+        pending = []
+        activeContext?.invalidate()
+        activeContext = nil
         ContinoidLog.windows.notice("reveal auth: the Mac was unattended reason=\(reason, privacy: .public)")
+        for item in waiting { item.deny?() }
     }
 
-    /// Runs `then` now, after a successful authentication, or not at all if the person declines.
-    func require(_ reason: String, then: @escaping () -> Void) {
+    /// Runs `then` now, after a successful authentication, or calls `onDeny` if the person declines or the prompt is cancelled.
+    func require(_ reason: String, then: @escaping () -> Void, onDeny: (() -> Void)? = nil) {
         let current = policy
         guard revealAuthRequired(current, needsAuth: needsAuth, lastSuccess: lastSuccess, now: Date()) else {
             then()
             return
         }
-        pending.append(then)
+        guard pending.count < Self.maxPending else {
+            ContinoidLog.windows.notice("reveal auth: too many pending requests; declining")
+            onDeny?()
+            return
+        }
+        pending.append((allow: then, deny: onDeny))
         prompt(reason: reason)
     }
 
@@ -170,6 +185,8 @@ final class RevealAuth {
     private func prompt(reason: String) {
         guard !prompting else { return }
         prompting = true
+        promptGeneration &+= 1
+        let generation = promptGeneration
         let context = LAContext()
         context.localizedReason = reason
         activeContext = context
@@ -180,15 +197,16 @@ final class RevealAuth {
                 reportedUnavailable = true
                 ContinoidLog.windows.notice("reveal auth: no password or biometrics on this Mac; opening without asking")
             }
-            finish(allowed: true)
+            finish(allowed: true, generation: generation)
             return
         }
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { [weak self] allowed, _ in
-            Task { @MainActor [weak self] in self?.finish(allowed: allowed) }
+            Task { @MainActor [weak self] in self?.finish(allowed: allowed, generation: generation) }
         }
     }
 
-    private func finish(allowed: Bool) {
+    private func finish(allowed: Bool, generation: UInt64) {
+        guard generation == promptGeneration else { return }
         prompting = false
         let waiting = pending
         pending = []
@@ -200,8 +218,9 @@ final class RevealAuth {
         }
         guard allowed else {
             ContinoidLog.windows.notice("reveal auth: declined; nothing opened")
+            for item in waiting { item.deny?() }
             return
         }
-        for action in waiting { action() }
+        for item in waiting { item.allow() }
     }
 }

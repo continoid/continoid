@@ -23,7 +23,7 @@ enum ResetChoice: String, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
-        case .activity: L10n.setup("reset.activity.summary", fallback: "Activity, notification history, text messages kept here, diagnostics and the remote control and Mac actions logs. Keeps settings and pairings.")
+        case .activity: L10n.setup("reset.activity.summary", fallback: "Activity, notification and clipboard history, text messages kept here, diagnostics and the remote control and Mac actions logs. Keeps settings and pairings.")
         case .caches: L10n.setup("reset.caches.summary", fallback: "The code model, clipboard cache and folder transfer journals. Keeps settings, pairings and history.")
         case .settings: L10n.setup("reset.settings.summary", fallback: "Every setting back to its default; setup runs again. Keeps pairings, history and caches.")
         case .everything: L10n.setup("reset.everything.summary", fallback: "All of the above, plus trusted devices and this Mac’s identity. Devices need pairing again.")
@@ -84,7 +84,7 @@ enum ResetItem: String, CaseIterable {
     var title: String {
         switch self {
         case .activityStream: L10n.setup("reset.item.activity", fallback: "Activity stream")
-        case .notificationHistory: L10n.setup("reset.item.history", fallback: "Notification history")
+        case .notificationHistory: L10n.setup("reset.item.history", fallback: "Notification and clipboard history")
         case .diagnostics: L10n.setup("reset.item.diagnostics", fallback: "Diagnostics events, connection health and the log on this Mac")
         case .remoteAudit: L10n.setup("reset.item.remoteAudit", fallback: "Remote control audit log")
         case .transferHistory: L10n.setup("reset.item.transfers", fallback: "Transfer history")
@@ -144,7 +144,8 @@ struct LocalDataLocations {
         case .activityStream: [support.appendingPathComponent(ActivityStore.fileName),
                                support.appendingPathComponent(AgentCodesReadStore.fileName),
                                support.appendingPathComponent(AgentsMirrorStateStore.fileName)]
-        case .notificationHistory: [support.appendingPathComponent("notification-history.json")]
+        case .notificationHistory: [support.appendingPathComponent("notification-history.json"),
+                                    support.appendingPathComponent(ClipboardHistory.fileName)]
         case .diagnostics: [support.appendingPathComponent("diagnostics.json")]
         case .remoteAudit: [support.appendingPathComponent(RemoteControlAuditStore.fileName)]
         // The History window's file (Files 2.0); the live reset also clears the rows in memory.
@@ -229,7 +230,7 @@ struct LocalDataReset {
     static let identityKeys = ["deviceID", "settings.codes.installId"]
     /// Upstream's pre-file trust records, imported once by MacTrustRegistry.
     /// Settings sync's first-connect answers go with the trusted devices (Reset > Settings keeps them).
-    static let trustKeys = ["trustedDeviceIDs", "sync.answers"]
+    static let trustKeys = ["trustedDeviceIDs", "sync.answers", ContinoidSettings.agentDevicesKey]
     static let trustPrefixes = ["trusted.", "protocolPin.", LanFirstMemory.prefix]
     static let addressPrefixes = ["reconnect."]
     /// Update all keeps its last run and the version that did not apply (UpdateAllProtocol.swift) as records,

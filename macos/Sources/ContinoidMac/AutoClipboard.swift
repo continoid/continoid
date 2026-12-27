@@ -316,7 +316,8 @@ enum ClipboardContentReader {
         for candidate in imageTypes where item.types.contains(candidate.type) {
             guard let data = item.data(forType: candidate.type), !data.isEmpty else { continue }
             if candidate.type == .tiff {
-                guard let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else { return nil }
+                guard imageDataFitsPixelLimit(data),
+                      let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else { return nil }
                 return ClipboardImageClip(data: png, mime: "image/png")
             }
             return ClipboardImageClip(data: data, mime: candidate.mime)
