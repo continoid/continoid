@@ -267,8 +267,7 @@ internal class CallAudioController(
             synchronized(this) {
                 if (pendingSpeaker === request) {
                     pendingSpeaker = null
-                    val previous = speakerPrevious
-                    if (previous == null) platform.restoreSpeaker(request.before) else platform.setSpeakerOn(!previous)
+                    platform.restoreSpeaker(request.before)
                 }
             }
         }

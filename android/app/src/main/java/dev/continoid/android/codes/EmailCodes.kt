@@ -105,10 +105,12 @@ fun emailPreview(content: EmailNotificationContent, redacted: Boolean): String? 
     return capped.takeIf(::looksLikeCodeText)
 }
 
-/** The notification's text (or big text) is Android's "Sensitive notification content hidden". */
+/** The notification's text (or big text, lines, or messages) is Android's "Sensitive notification content hidden". */
 fun isRedactedEmailNotification(content: EmailNotificationContent, systemPlaceholder: String?): Boolean =
     isRedactedNotificationText(content.text.orEmpty(), systemPlaceholder) ||
-        isRedactedNotificationText(content.bigText.orEmpty(), systemPlaceholder)
+        isRedactedNotificationText(content.bigText.orEmpty(), systemPlaceholder) ||
+        content.textLines.orEmpty().any { isRedactedNotificationText(it, systemPlaceholder) } ||
+        content.messages.orEmpty().any { isRedactedNotificationText(it.text.orEmpty(), systemPlaceholder) }
 
 /**
  * The email fields of one Mac's notifications.post, in wire order. Empty unless the notification is mail, the Mac's

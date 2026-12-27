@@ -78,12 +78,17 @@ class DialerControlsService : AccessibilityService() {
     private fun buttons(scope: DialerCallScope): Map<DialerButton, AccessibilityNodeInfo> {
         if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false) return emptyMap()
         val root = rootInActiveWindow ?: return emptyMap()
-        if (root.packageName?.toString() !in scope.packages) return emptyMap()
+        if (root.packageName?.toString() !in scope.packages) {
+            if (android.os.Build.VERSION.SDK_INT < 33) @Suppress("DEPRECATION") root.recycle()
+            return emptyMap()
+        }
         val matches = linkedMapOf<DialerButton, AccessibilityNodeInfo>()
         val ambiguous = hashSetOf<DialerButton>()
+        val toRecycle = if (android.os.Build.VERSION.SDK_INT < 33) mutableListOf<AccessibilityNodeInfo>() else null
         var visited = 0
         var hasInCallResource = false
         fun visit(node: AccessibilityNodeInfo, parentButton: AccessibilityNodeInfo? = null, buttonDepth: Int = 0, depth: Int = 0) {
+            toRecycle?.add(node)
             if (++visited > 320 || depth > 24 || !node.isVisibleToUser || node.packageName?.toString() !in scope.packages) return
             val resource = node.viewIdResourceName
             val name = resource?.substringAfterLast('/').orEmpty()
@@ -101,11 +106,22 @@ class DialerControlsService : AccessibilityService() {
                 node.getChild(i)?.let { visit(it, target, if (clickable) depth else buttonDepth, depth + 1) }
             }
         }
-        visit(root)
-        matches.keys.removeAll(ambiguous)
-        val anchors = matches.keys.count { it in inCallAnchors }
-        val audioPicker = DialerButton.HANDSET in matches && DialerButton.SPEAKER in matches
-        return if (anchors >= 2 || (anchors > 0 && hasInCallResource) || audioPicker) matches else emptyMap()
+        var result: Map<DialerButton, AccessibilityNodeInfo> = emptyMap()
+        try {
+            visit(root)
+            matches.keys.removeAll(ambiguous)
+            val anchors = matches.keys.count { it in inCallAnchors }
+            val audioPicker = DialerButton.HANDSET in matches && DialerButton.SPEAKER in matches
+            val valid = anchors >= 2 || (anchors > 0 && hasInCallResource) || audioPicker
+            result = if (valid) matches else emptyMap()
+        } finally {
+            if (toRecycle != null) {
+                val kept = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+                kept.addAll(result.values)
+                toRecycle.forEach { node -> if (node !in kept) @Suppress("DEPRECATION") node.recycle() }
+            }
+        }
+        return result
     }
 
     private suspend fun perform(id: String, desiredSpeaker: Boolean?, allowed: () -> Boolean, openCallScreen: () -> Boolean, readSpeaker: () -> Boolean): Boolean =

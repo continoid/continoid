@@ -7,7 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.telephony.SmsManager
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /*
@@ -31,7 +31,10 @@ class SmsSender(private val context: Context) {
         }
         val parts = runCatching { manager.divideMessage(body) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: arrayListOf(body)
         val token = "${System.nanoTime()}-${counter.incrementAndGet()}"
-        pending[token] = Pending(parts.size, listener)
+        synchronized(pending) {
+            pending[token] = Pending(parts.size, listener)
+            while (pending.size > 64) pending.entries.iterator().let { it.next(); it.remove() }
+        }
         val sent = ArrayList<PendingIntent>(parts.size)
         val delivered = ArrayList<PendingIntent>(parts.size)
         parts.indices.forEach { index ->
@@ -46,7 +49,7 @@ class SmsSender(private val context: Context) {
             }
             true
         }.getOrElse {
-            pending.remove(token)
+            synchronized(pending) { pending.remove(token) }
             listener.update(SendState.FAILED, SendReason.FAILED)
             false
         }
@@ -83,37 +86,59 @@ class SmsSender(private val context: Context) {
 
         private val counter = AtomicInteger()
         private val requestCodes = AtomicInteger(40_000)
-        private val pending = ConcurrentHashMap<String, Pending>()
+        private val pending = LinkedHashMap<String, Pending>()
+        private val callbackExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "continoid-sms-result").apply { isDaemon = true }
+        }
 
         /** From [SmsResultReceiver]: one part was sent, or failed, or was delivered. */
         internal fun result(action: String?, token: String?, resultCode: Int, deliveryStatus: Int?) {
-            val entry = pending[token ?: return] ?: return
+            val key = token ?: return
+            val entry = synchronized(pending) { pending[key] } ?: return
+            var notify: Pair<SendState, SendReason?>? = null
             synchronized(entry) {
                 when (action) {
                     ACTION_SENT -> {
                         if (entry.failed) return
                         if (resultCode != Activity.RESULT_OK) {
                             entry.failed = true
-                            pending.remove(token)
-                            entry.listener.update(SendState.FAILED, sentFailure(resultCode))
-                            return
+                            synchronized(pending) { pending.remove(key) }
+                            notify = SendState.FAILED to sentFailure(resultCode)
+                        } else {
+                            entry.sent++
+                            if (entry.sent == entry.parts) notify = SendState.SENT to null
                         }
-                        entry.sent++
-                        if (entry.sent == entry.parts) entry.listener.update(SendState.SENT, null)
                     }
                     ACTION_DELIVERED -> {
-                        // TP-Status 0 to 31: delivered; 32 to 63: the network is still trying; 64 and up: failed.
-                        if (entry.failed || (deliveryStatus != null && deliveryStatus >= 32)) return
-                        entry.delivered++
-                        if (entry.delivered == entry.parts) {
-                            pending.remove(token)
-                            entry.listener.update(SendState.DELIVERED, null)
+                        if (entry.failed) return
+                        // TP-Status 0 to 31: delivered; 32 to 63: the network is still trying; 64 and up: permanent failure.
+                        if (deliveryStatus != null && deliveryStatus >= 64) {
+                            entry.failed = true
+                            synchronized(pending) { pending.remove(key) }
+                            notify = SendState.FAILED to SendReason.FAILED
+                        } else if (deliveryStatus != null && deliveryStatus >= 32) {
+                            return
+                        } else {
+                            entry.delivered++
+                            if (entry.delivered == entry.parts) {
+                                synchronized(pending) { pending.remove(key) }
+                                notify = SendState.DELIVERED to null
+                            }
                         }
                     }
                 }
+                notify?.let { (state, reason) ->
+                    callbackExecutor.execute { entry.listener.update(state, reason) }
+                }
             }
-            // Delivery reports may never come; keep the table small.
-            while (pending.size > 64) pending.keys.firstOrNull()?.let(pending::remove)
+            // Delivery reports may never come; evict oldest entries first.
+            synchronized(pending) {
+                while (pending.size > 64) {
+                    val iterator = pending.entries.iterator()
+                    iterator.next()
+                    iterator.remove()
+                }
+            }
         }
 
         internal fun sentFailure(resultCode: Int): SendReason = when (resultCode) {

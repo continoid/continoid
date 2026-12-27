@@ -46,12 +46,16 @@ fun codeAccessStatus(sdkInt: Int, linked: Boolean, appOpAllowed: Boolean, lastSm
 /** Android's English placeholder, used when the system string cannot be read. */
 const val DEFAULT_REDACTED_TEXT = "Sensitive notification content hidden"
 
+/** Normalizes whitespace, case and trailing sentence punctuation so minor placeholder variants still match. */
+private fun normalizeRedactedText(value: String): String =
+    value.trim().replace(Regex("\\s+"), " ").trimEnd('.', '!', '?', '。', '…').lowercase()
+
 /** The notification text is Android's placeholder rather than the message. */
 fun isRedactedNotificationText(text: String, systemPlaceholder: String?): Boolean {
-    val trimmed = text.trim()
-    if (trimmed.isEmpty()) return false
-    val placeholder = systemPlaceholder?.trim()?.takeIf { it.isNotEmpty() }
-    return trimmed == placeholder || trimmed == DEFAULT_REDACTED_TEXT
+    val normalized = normalizeRedactedText(text)
+    if (normalized.isEmpty()) return false
+    val placeholder = systemPlaceholder?.let(::normalizeRedactedText)?.takeIf { it.isNotEmpty() }
+    return normalized == placeholder || normalized == normalizeRedactedText(DEFAULT_REDACTED_TEXT)
 }
 
 /** The one-time ADB fallback when the companion link does not work on a phone. */

@@ -79,7 +79,7 @@ class SmsServer(
     private val performAppReply: (notificationId: String, token: String, text: String) -> Boolean,
     /** Runs the app's own Mark as read on the notification; true when Android took it. */
     private val performMarkRead: (notificationId: String, token: String) -> Boolean = { _, _ -> false },
-    /** Looks at the SMS notifications showing now again (any missed while Continoid started). */
+    /** Looks at the SMS notifications showing now again (any missed while Continoid started); waits briefly off the main thread. */
     private val refreshNotificationTargets: () -> Unit = {},
     /** Opens Android's Blocked numbers screen, or a notification that opens it. */
     private val openBlockedNumbers: (address: String?) -> BlockedNumbersResult = { BlockedNumbersResult.UNAVAILABLE },

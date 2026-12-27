@@ -30,6 +30,7 @@ import dev.continoid.android.codes.EmailNotificationContent
 import dev.continoid.android.codes.StyleMessage
 import dev.continoid.android.codes.emailPreview
 import dev.continoid.android.codes.isEmailAppNotification
+import dev.continoid.android.codes.isMailAppPackage
 import dev.continoid.android.codes.isRedactedEmailNotification
 import dev.continoid.android.codes.isRedactedNotificationText
 import dev.continoid.android.dialer.DialerCallScope
@@ -46,8 +47,14 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
     private val audioPlatform by lazy { AndroidCallAudioPlatform(this) }
     private val applicationIcons = linkedMapOf<String, String>()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val smsLookupExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "continoid-sms-lookup").apply { isDaemon = true }
+    }
+    private val notificationStateLock = Any()
     private val pendingCallPosts = mutableMapOf<String, Runnable>()
     private val forwardedNotificationIds = mutableSetOf<String>()
+    private val smsLookupGenerations = mutableMapOf<String, Long>()
+    private var nextSmsLookupGeneration = 0L
     private val phoneCallStateObserver = PhoneCallStateObserver(this, ::onPhoneCallStateChanged)
     private val callLifecycle = CallLifecycle(
         scheduler = { delayMs, task ->
@@ -73,16 +80,88 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
         activeCallMetaById.clear()
         activeCallControlsById.clear()
         callLifecycle.clear()
-        pendingCallPosts.values.forEach(mainHandler::removeCallbacks)
-        pendingCallPosts.clear()
+        val pending = synchronized(notificationStateLock) {
+            smsLookupGenerations.clear()
+            pendingCallPosts.values.toList().also { pendingCallPosts.clear() }
+        }
+        pending.forEach(mainHandler::removeCallbacks)
         if (activeService?.get() === this) activeService = null
+        smsLookupExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun submitSmsLookup(task: () -> Unit): java.util.concurrent.Future<*>? {
+        if (smsLookupExecutor.isShutdown) return null
+        return try {
+            smsLookupExecutor.submit(task)
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // Listener is tearing down.
+            null
+        }
+    }
+
+    private fun beginSmsLookup(notificationId: String): Long = synchronized(notificationStateLock) {
+        val generation = ++nextSmsLookupGeneration
+        smsLookupGenerations[notificationId] = generation
+        generation
+    }
+
+    private fun isCurrentSmsLookup(notificationId: String, generation: Long): Boolean = synchronized(notificationStateLock) {
+        smsLookupGenerations[notificationId] == generation
+    }
+
+    private fun invalidateSmsLookup(notificationId: String) {
+        synchronized(notificationStateLock) {
+            smsLookupGenerations.remove(notificationId)
+        }
+    }
+
+    private fun putPendingCallPost(notificationId: String, runnable: Runnable) {
+        val replaced = synchronized(notificationStateLock) {
+            pendingCallPosts.put(notificationId, runnable)
+        }
+        replaced?.let(mainHandler::removeCallbacks)
+    }
+
+    private fun cancelPendingCallPost(notificationId: String) {
+        val removed = synchronized(notificationStateLock) {
+            pendingCallPosts.remove(notificationId)
+        }
+        removed?.let(mainHandler::removeCallbacks)
+    }
+
+    private fun clearPendingCallPost(notificationId: String) {
+        synchronized(notificationStateLock) {
+            pendingCallPosts.remove(notificationId)
+        }
+    }
+
+    private fun recordForwardedNotificationId(notificationId: String): Boolean = synchronized(notificationStateLock) {
+        forwardedNotificationIds.add(notificationId)
+    }
+
+    private fun removeForwardedNotificationId(notificationId: String): Boolean = synchronized(notificationStateLock) {
+        forwardedNotificationIds.remove(notificationId)
+    }
+
+    private fun evictForwardedNotifications() {
+        while (true) {
+            val snapshot = synchronized(notificationStateLock) {
+                if (forwardedNotificationIds.size <= MAX_TRACKED_FORWARDED_NOTIFICATIONS) return
+                forwardedNotificationIds.toList()
+            }
+            val oldest = snapshot.firstOrNull { !callLifecycle.isTrackedId(it) } ?: return
+            synchronized(notificationStateLock) {
+                if (forwardedNotificationIds.size <= MAX_TRACKED_FORWARDED_NOTIFICATIONS) return
+                forwardedNotificationIds.remove(oldest)
+            }
+        }
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         activeService = java.lang.ref.WeakReference(this)
-        val active = activeNotifications.orEmpty().filterNot { it.packageName == packageName }
+        val active = runCatching { activeNotifications }.getOrNull().orEmpty().filterNot { it.packageName == packageName }
         val continoid = application as ContinoidApplication
         if (continoid.isPrimaryUser && continoid.isContinoidEnabled && continoid.settings.state.value.globalFeatures[ContinoidFeature.CALL_QUIET] == true) {
             continoid.pairing.callQuietNotificationsConnected(active.map {
@@ -94,7 +173,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
             .forEach { forwardedNotifications.record(notificationToken(it.key), it.key, it.packageName) }
         // Removals are not delivered while unbound, so retract anything that disappeared meanwhile.
         retractStaleForwardedNotifications(active.mapTo(mutableSetOf()) { notificationToken(it.key) })
-        restoreSmsTargets(active)
+        submitSmsLookup { runCatching { restoreSmsTargets(active) } }
         updateTelephonyCallback()
         refreshActiveCallNotifications()
         // Media sessions are readable now: pick up what is already playing.
@@ -113,6 +192,8 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         runCatching { (application as ContinoidApplication).pairing.callQuietNotificationsDisconnected() }
         unregisterTelephonyCallback()
+        restoreAllCallAudio()
+        audioPlatform.stopObserving()
         if (activeService?.get() === this) activeService = null
         super.onListenerDisconnected()
         // The system can unbind a listener (process trim, OEM battery policy) without rebinding it.
@@ -205,7 +286,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
         val detectSmsCodeCandidate = smsDefaultApp && !groupSummary && redacted != true
         val alertEventId = notificationMessageEventId(notificationId, sbn.packageName, notification, title, text,
             smsDefaultApp, emailApp)
-        pendingCallPosts.remove(notificationId)?.let(mainHandler::removeCallbacks)
+        cancelPendingCallPost(notificationId)
         val callType = if (isCall) resolvedNotificationCallType(notification, telephonyCallType, isTelephonyCall) else null
         val candidates = notificationActionCandidates(notification, callType, isTelephonyCall && canControlSystemCalls())
         val storedActionResult = storeActions(
@@ -215,91 +296,105 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
         )
         val actions = storedActionResult.forwarded
         // Text messages (sms_draft1): a Mac may answer an SMS notification, through the app's own reply or
-        // by SMS to the conversation it belongs to. Found here once; the text is matched, never logged.
+        // by SMS to the conversation it belongs to. Found off the main thread; the text is matched, never logged.
         var smsReply = false
         var smsThreadId: Long? = null
-        // A group summary stands for several conversations: no reply from the Mac.
-        if (smsDefaultApp && !groupSummary && continoid.settings.smsOn()) {
+        val matchSmsAsync = smsDefaultApp && !groupSummary && continoid.settings.smsOn()
+        fun forwardWithSms(replyAllowed: Boolean, threadId: Long?, expectedSmsGeneration: Long? = null) {
+            if (expectedSmsGeneration != null && !isCurrentSmsLookup(notificationId, expectedSmsGeneration)) return
+            clearPendingCallPost(notificationId)
+            if (forwardedNotifications.systemKey(notificationId) == sbn.key) {
+                val forwardedTo = continoid.pairing.sendNotification(
+                    packageName = sbn.packageName,
+                    applicationName = applicationName,
+                    notificationId = notificationId,
+                    title = title,
+                    text = text,
+                    timestamp = sbn.postTime,
+                    actions = actions,
+                    applicationIcon = applicationIcon,
+                    callType = callType,
+                    callerPhoto = if (callType != null) notificationCallerPhoto(notification) else null,
+                    smsDefaultApp = smsDefaultApp,
+                    redacted = redacted,
+                    smsReply = replyAllowed,
+                    smsThreadId = threadId,
+                    emailApp = emailApp,
+                    preview = mailPreview,
+                    detectSmsCodeCandidate = detectSmsCodeCandidate,
+                    alertEventId = if (callType == null) alertEventId else null,
+                )
+                if (callType != null) {
+                    callLifecycle.forwarded(notificationId, sbn.key, sbn.packageName, isTelephonyCall)
+                    ContinoidLogging.line(LogLines.call(ContinoidLogging.policy, "forwarded", notificationId, callType, caller = title))
+                    recordAndPushCallControls(
+                        notificationId = notificationId,
+                        callType = callType,
+                        isTelephonyCall = isTelephonyCall,
+                        sourcePackage = sbn.packageName,
+                        openCall = notification.contentIntent?.takeIf { it.creatorPackage == sbn.packageName },
+                        stored = storedActionResult,
+                        sentTo = forwardedTo.map { it.deviceId }.toSet(),
+                    )
+                }
+                val firstForward = recordForwardedNotificationId(notificationId)
+                if (firstForward && (callType == null || callType == "incoming") && forwardedTo.isNotEmpty()) {
+                    continoid.activity.notificationForwarded(
+                        devices = forwardedTo,
+                        isCall = callType == "incoming",
+                        appName = applicationName,
+                        // The caller is the call notification's title; it is already read for forwarding.
+                        caller = if (callType == "incoming") title else null,
+                    )
+                }
+                evictForwardedNotifications()
+            }
+        }
+        val forward = Runnable { forwardWithSms(smsReply, smsThreadId) }
+        if (matchSmsAsync) {
+            val smsGeneration = beginSmsLookup(notificationId)
             val provider = dev.continoid.android.sms.SmsProvider(this)
             val replyToken = actions.firstOrNull { it.allowsReply }?.token
             // The app's own Mark as read, for a conversation read on the Mac (sms.mark_read).
             val markReadToken = actions.firstOrNull { it.markRead }?.token ?: storeHiddenMarkRead(notificationId, notification)
-            smsThreadId = if (provider.canRead) {
-                runCatching {
-                    dev.continoid.android.sms.matchNotificationThread(
-                        title, text, sbn.postTime, provider.recentInbox(sbn.postTime - dev.continoid.android.sms.MATCH_WINDOW_BEFORE_MILLIS),
-                        messageTime = notification.`when`,
-                    )
-                }.getOrNull()
-            } else {
-                null
-            } ?: dev.continoid.android.sms.SmsNotificationTargets.get(notificationId)?.threadId
-            dev.continoid.android.sms.SmsNotificationTargets.record(
-                dev.continoid.android.sms.SmsNotificationTarget(
-                    notificationId, title, text, sbn.postTime, smsThreadId, messageTime = notification.`when`, replyToken = replyToken,
-                    markReadToken = markReadToken,
-                ),
-            )
-            // With the sender hidden and no conversation found, a reply could only fail: no Reply on the Mac.
-            smsReply = replyToken != null || (provider.canSend && provider.canRead && (smsThreadId != null || title.isNotBlank()))
-        }
-        val forward = Runnable {
-            pendingCallPosts.remove(notificationId)
-            if (forwardedNotifications.systemKey(notificationId) != sbn.key) return@Runnable
-            val forwardedTo = continoid.pairing.sendNotification(
-                packageName = sbn.packageName,
-                applicationName = applicationName,
-                notificationId = notificationId,
-                title = title,
-                text = text,
-                timestamp = sbn.postTime,
-                actions = actions,
-                applicationIcon = applicationIcon,
-                callType = callType,
-                callerPhoto = if (callType != null) notificationCallerPhoto(notification) else null,
-                smsDefaultApp = smsDefaultApp,
-                redacted = redacted,
-                smsReply = smsReply,
-                smsThreadId = smsThreadId,
-                emailApp = emailApp,
-                preview = mailPreview,
-                detectSmsCodeCandidate = detectSmsCodeCandidate,
-                alertEventId = if (callType == null) alertEventId else null,
-            )
-            if (callType != null) {
-                callLifecycle.forwarded(notificationId, sbn.key, sbn.packageName, isTelephonyCall)
-                ContinoidLogging.line(LogLines.call(ContinoidLogging.policy, "forwarded", notificationId, callType, caller = title))
-                recordAndPushCallControls(
-                    notificationId = notificationId,
-                    callType = callType,
-                    isTelephonyCall = isTelephonyCall,
-                    sourcePackage = sbn.packageName,
-                    openCall = notification.contentIntent?.takeIf { it.creatorPackage == sbn.packageName },
-                    stored = storedActionResult,
-                    sentTo = forwardedTo.map { it.deviceId }.toSet(),
+            val existingThreadId = dev.continoid.android.sms.SmsNotificationTargets.get(notificationId)?.threadId
+            submitSmsLookup {
+                val resolvedThreadId = (if (provider.canRead) {
+                    runCatching {
+                        dev.continoid.android.sms.matchNotificationThread(
+                            title, text, sbn.postTime,
+                            provider.recentInbox(sbn.postTime - dev.continoid.android.sms.MATCH_WINDOW_BEFORE_MILLIS),
+                            messageTime = notification.`when`,
+                        )
+                    }.getOrNull()
+                } else {
+                    null
+                }) ?: existingThreadId
+                val target = dev.continoid.android.sms.SmsNotificationTarget(
+                    notificationId, title, text, sbn.postTime, resolvedThreadId,
+                    messageTime = notification.`when`, replyToken = replyToken, markReadToken = markReadToken,
                 )
+                val recorded = synchronized(notificationStateLock) {
+                    if (smsLookupGenerations[notificationId] == smsGeneration && forwardedNotifications.systemKey(notificationId) == sbn.key) {
+                        dev.continoid.android.sms.SmsNotificationTargets.record(target)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (!recorded) return@submitSmsLookup
+                // With the sender hidden and no conversation found, a reply could only fail: no Reply on the Mac.
+                val resolvedReply = replyToken != null || (provider.canSend && provider.canRead && (resolvedThreadId != null || title.isNotBlank()))
+                mainHandler.post { forwardWithSms(resolvedReply, resolvedThreadId, smsGeneration) }
             }
-            val firstForward = notificationId !in forwardedNotificationIds
-            if (firstForward && (callType == null || callType == "incoming") && forwardedTo.isNotEmpty()) {
-                continoid.activity.notificationForwarded(
-                    devices = forwardedTo,
-                    isCall = callType == "incoming",
-                    appName = applicationName,
-                    // The caller is the call notification's title; it is already read for forwarding.
-                    caller = if (callType == "incoming") title else null,
-                )
-            }
-            forwardedNotificationIds += notificationId
-            while (forwardedNotificationIds.size > MAX_TRACKED_FORWARDED_NOTIFICATIONS) {
-                val oldest = forwardedNotificationIds.firstOrNull { !callLifecycle.isTrackedId(it) } ?: break
-                forwardedNotificationIds.remove(oldest)
-            }
-        }
-        if (shouldDelayCallPost(callType)) {
-            pendingCallPosts[notificationId] = forward
-            mainHandler.postDelayed(forward, CALL_POST_SETTLE_DELAY_MS)
         } else {
-            forward.run()
+            invalidateSmsLookup(notificationId)
+            if (shouldDelayCallPost(callType)) {
+                putPendingCallPost(notificationId, forward)
+                mainHandler.postDelayed(forward, CALL_POST_SETTLE_DELAY_MS)
+            } else {
+                forward.run()
+            }
         }
     }
 
@@ -321,16 +416,18 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
         runCatching { (application as ContinoidApplication).pairing.callQuietNotificationRemoved(sbn) }
         // A call's card waits for the call to end; a re-posted call continues it.
         callLifecycle.notificationRemoved(sbn.key)?.let { callId ->
-            pendingCallPosts.remove(callId)?.let(mainHandler::removeCallbacks)
+            cancelPendingCallPost(callId)
+            invalidateSmsLookup(callId)
             return
         }
         // Routing ownership outlives the bounded forwarding indexes. Android still reports a real
         // removal for an evicted entry, whose stable ordinary ID can be derived from its system key.
         val notificationId = forwardedNotifications.removedBySystem(sbn.key)
-        pendingCallPosts.remove(notificationId)?.let(mainHandler::removeCallbacks)
+        cancelPendingCallPost(notificationId)
+        invalidateSmsLookup(notificationId)
         removeActions(notificationId)
         dev.continoid.android.sms.SmsNotificationTargets.remove(notificationId)
-        val wasForwarded = forwardedNotificationIds.remove(notificationId)
+        val wasForwarded = removeForwardedNotificationId(notificationId)
         val continoid = application as ContinoidApplication
         if (!wasForwarded && !continoid.pairing.hasNotificationRoute(notificationId)) return
         if (continoid.isPrimaryUser && continoid.isContinoidEnabled) continoid.pairing.sendNotificationRemoved(notificationId)
@@ -350,9 +447,10 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
         forwardedNotifications.removePackage(packageName).forEach { notificationId ->
             callLifecycle.forget(notificationId)
             clearCallControlsFor(notificationId)
-            pendingCallPosts.remove(notificationId)?.let(mainHandler::removeCallbacks)
+            cancelPendingCallPost(notificationId)
+            invalidateSmsLookup(notificationId)
             removeActions(notificationId)
-            if (forwardedNotificationIds.remove(notificationId) && continoid.isPrimaryUser && continoid.isContinoidEnabled) {
+            if (removeForwardedNotificationId(notificationId) && continoid.isPrimaryUser && continoid.isContinoidEnabled) {
                 continoid.pairing.sendNotificationRemoved(notificationId)
             }
         }
@@ -445,7 +543,6 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
      * Mac can still answer them and mark them read (sms.mark_read). Seen live: after an update the
      * phone answered not_shown for a notification still on screen. Nothing is forwarded again.
      */
-    @Synchronized
     private fun restoreSmsTargets(active: List<StatusBarNotification>) {
         val continoid = application as ContinoidApplication
         val skipped = when {
@@ -467,28 +564,81 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
                 continoid.settings.isNotificationApplicationEnabled(it.packageName)
         }.forEach { sbn ->
             val notificationId = notificationToken(sbn.key)
-            if (dev.continoid.android.sms.SmsNotificationTargets.get(notificationId) != null) return@forEach
-            val notification = sbn.notification
-            val title = notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-            val text = notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
-            // The same tokens as when it was forwarded: they are derived from the notification and the action's place.
-            val actions = storeActions(notificationId, notificationActionCandidates(notification, null, false), isCall = false)
-            val threadId = if (provider.canRead) {
-                runCatching {
-                    dev.continoid.android.sms.matchNotificationThreadAnyTime(title, text, sbn.postTime, notification.`when`, provider::recentInbox)
-                }.getOrNull()
-            } else {
-                null
+            // Keep any existing lookup generation untouched so a pending onNotificationPosted forward is not invalidated.
+            val lookupGuard = synchronized(notificationStateLock) {
+                if (activeService?.get() !== this ||
+                    forwardedNotifications.systemKey(notificationId) != sbn.key ||
+                    dev.continoid.android.sms.SmsNotificationTargets.get(notificationId) != null
+                ) {
+                    null
+                } else {
+                    val existing = smsLookupGenerations[notificationId]
+                    if (existing != null) {
+                        existing to false
+                    } else {
+                        val generated = ++nextSmsLookupGeneration
+                        smsLookupGenerations[notificationId] = generated
+                        generated to true
+                    }
+                }
+            } ?: return@forEach
+            val (expectedGeneration, allocatedGeneration) = lookupGuard
+            try {
+                val notification = sbn.notification
+                val title = notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+                val text = notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+                // The same tokens as when it was forwarded: they are derived from the notification and the action's place.
+                val (actions, markReadToken) = synchronized(this) {
+                    val stillCurrent = synchronized(notificationStateLock) {
+                        activeService?.get() === this &&
+                            forwardedNotifications.systemKey(notificationId) == sbn.key &&
+                            smsLookupGenerations[notificationId] == expectedGeneration &&
+                            dev.continoid.android.sms.SmsNotificationTargets.get(notificationId) == null
+                    }
+                    if (!stillCurrent) return@synchronized null
+                    val stored = storeActions(notificationId, notificationActionCandidates(notification, null, false), isCall = false)
+                    stored to (stored.forwarded.firstOrNull { it.markRead }?.token ?: storeHiddenMarkRead(notificationId, notification))
+                } ?: return@forEach
+                // Run ContentResolver IPC outside the service monitor.
+                val threadId = if (provider.canRead) {
+                    runCatching {
+                        dev.continoid.android.sms.matchNotificationThreadAnyTime(title, text, sbn.postTime, notification.`when`, provider::recentInbox)
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                val recorded = synchronized(notificationStateLock) {
+                    if (activeService?.get() === this &&
+                        forwardedNotifications.systemKey(notificationId) == sbn.key &&
+                        smsLookupGenerations[notificationId] == expectedGeneration &&
+                        dev.continoid.android.sms.SmsNotificationTargets.get(notificationId) == null &&
+                        continoid.isPrimaryUser && continoid.isContinoidEnabled && continoid.settings.smsOn()
+                    ) {
+                        dev.continoid.android.sms.SmsNotificationTargets.record(
+                            dev.continoid.android.sms.SmsNotificationTarget(
+                                notificationId, title, text, sbn.postTime, threadId, messageTime = notification.`when`,
+                                replyToken = actions.forwarded.firstOrNull { it.allowsReply }?.token,
+                                markReadToken = markReadToken,
+                            ),
+                        )
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (recorded) {
+                    restored++
+                    if (threadId != null) matched++
+                }
+            } finally {
+                if (allocatedGeneration) {
+                    synchronized(notificationStateLock) {
+                        if (smsLookupGenerations[notificationId] == expectedGeneration) {
+                            smsLookupGenerations.remove(notificationId)
+                        }
+                    }
+                }
             }
-            dev.continoid.android.sms.SmsNotificationTargets.record(
-                dev.continoid.android.sms.SmsNotificationTarget(
-                    notificationId, title, text, sbn.postTime, threadId, messageTime = notification.`when`,
-                    replyToken = actions.forwarded.firstOrNull { it.allowsReply }?.token,
-                    markReadToken = actions.forwarded.firstOrNull { it.markRead }?.token ?: storeHiddenMarkRead(notificationId, notification),
-                ),
-            )
-            restored++
-            if (threadId != null) matched++
         }
         ContinoidLogging.i(LogCategory.NOTIFICATIONS, "SMS notifications found again restored=$restored matched=$matched")
     }
@@ -649,7 +799,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
 
     private fun refreshActiveCallNotifications() {
         val ranking = currentRanking ?: return
-        activeNotifications.orEmpty()
+        runCatching { activeNotifications }.getOrNull().orEmpty()
             .filter {
                 it.packageName != packageName &&
                     (it.notification.category == Notification.CATEGORY_CALL || callLifecycle.isTracked(it.key))
@@ -660,7 +810,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
     private fun retractStaleForwardedNotifications(activeNotificationIds: Set<String>) {
         val continoid = application as ContinoidApplication
         continoid.pairing.reconcileNotificationRoutes(activeNotificationIds, callLifecycle::isTrackedId)
-        val tracked = forwardedNotificationIds + pendingCallPosts.keys
+        val tracked = synchronized(notificationStateLock) { forwardedNotificationIds + pendingCallPosts.keys }
         staleForwardedNotificationIds(tracked, activeNotificationIds).forEach { notificationId ->
             // A call's id stays after a re-key, so compare its current key; its end is decided by the lifecycle.
             if (callLifecycle.isTrackedId(notificationId)) {
@@ -671,10 +821,11 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
                 return@forEach
             }
             forwardedNotifications.systemKey(notificationId)?.let(forwardedNotifications::removeSystemKey)
-            pendingCallPosts.remove(notificationId)?.let(mainHandler::removeCallbacks)
+            cancelPendingCallPost(notificationId)
+            invalidateSmsLookup(notificationId)
             removeActions(notificationId)
             if (
-                forwardedNotificationIds.remove(notificationId) &&
+                removeForwardedNotificationId(notificationId) &&
                 continoid.isPrimaryUser && continoid.isContinoidEnabled
             ) {
                 continoid.pairing.sendNotificationRemoved(notificationId)
@@ -686,11 +837,12 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
     private fun endForwardedCall(notificationId: String, reason: String) {
         forwardedNotifications.removeNotificationId(notificationId)
         clearCallControlsFor(notificationId)
-        pendingCallPosts.remove(notificationId)?.let(mainHandler::removeCallbacks)
+        cancelPendingCallPost(notificationId)
+        invalidateSmsLookup(notificationId)
         removeActions(notificationId)
         val continoid = application as ContinoidApplication
         if (
-            forwardedNotificationIds.remove(notificationId) &&
+            removeForwardedNotificationId(notificationId) &&
             continoid.isPrimaryUser && continoid.isContinoidEnabled
         ) {
             continoid.pairing.sendNotificationRemoved(notificationId, callEnded = true)
@@ -706,11 +858,12 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
         val notificationId = forwardedNotifications.removeSystemKey(systemKey) ?: return
         callLifecycle.forget(notificationId)
         clearCallControlsFor(notificationId)
-        pendingCallPosts.remove(notificationId)?.let(mainHandler::removeCallbacks)
+        cancelPendingCallPost(notificationId)
+        invalidateSmsLookup(notificationId)
         removeActions(notificationId)
         val continoid = application as ContinoidApplication
         if (
-            forwardedNotificationIds.remove(notificationId) &&
+            removeForwardedNotificationId(notificationId) &&
             continoid.isPrimaryUser && continoid.isContinoidEnabled
         ) {
             continoid.pairing.sendNotificationRemoved(notificationId)
@@ -749,8 +902,12 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
             val importance = if (rankingMap?.getRanking(sbn.key, ranking) == true) ranking.importance else null
             val update = NotificationUpdate(sbn.key, notification.flags, notification.category, notification.visibility, importance, title.isNotEmpty() || text.isNotEmpty())
             if (notificationForwardingFilterReason(update, notification.category == Notification.CATEGORY_CALL) != null) continue
+            val emailContent = if (isMailAppPackage(sbn.packageName)) emailNotificationContent(notification, text) else null
             // Keep Android-redacted code text hidden; do not read expanded extras or reconstruct it.
-            if (isRedactedNotificationText(text, continoid.codeAccess.redactedPlaceholder)) continue
+            if (isRedactedNotificationText(title, continoid.codeAccess.redactedPlaceholder) ||
+                isRedactedNotificationText(text, continoid.codeAccess.redactedPlaceholder) ||
+                (emailContent != null && isRedactedEmailNotification(emailContent, continoid.codeAccess.redactedPlaceholder))
+            ) continue
             val name = runCatching {
                 packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
             }.getOrDefault(sbn.packageName)
@@ -1167,10 +1324,30 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
             return service.dismissForwardedNotification(notificationId)
         }
 
-        /** sms.mark_read: the SMS notifications showing now, in case some were missed (Continoid just started). */
-        fun refreshSmsTargets() {
+        /**
+         * sms.mark_read: the SMS notifications showing now, in case some were missed (Continoid just started).
+         * Waits up to [waitTimeoutMillis] when called off the main thread so callers do not read stale targets;
+         * main-thread calls stay non-blocking.
+         */
+        fun refreshSmsTargets(waitTimeoutMillis: Long = SMS_TARGET_REFRESH_TIMEOUT_MILLIS) {
             val service = activeService?.get() ?: return
-            runCatching { service.restoreSmsTargets(service.activeNotifications.orEmpty().filterNot { it.packageName == service.packageName }) }
+            val future = service.submitSmsLookup {
+                runCatching {
+                    val active = runCatching { service.activeNotifications }.getOrNull().orEmpty().filterNot { it.packageName == service.packageName }
+                    service.restoreSmsTargets(active)
+                }
+            } ?: return
+            if (waitTimeoutMillis > 0 && Looper.myLooper() != Looper.getMainLooper()) {
+                try {
+                    future.get(waitTimeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                } catch (_: java.util.concurrent.TimeoutException) {
+                    ContinoidLogging.w(LogCategory.NOTIFICATIONS, "SMS notification refresh timed out")
+                } catch (_: Exception) {
+                    // Best-effort refresh; proceed with targets already recorded.
+                }
+            }
         }
 
         /** [callsEnabled]: Calls is on for the Mac that asked; actions on a call need it (SMS replies pass false). */
@@ -1248,7 +1425,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
         fun refreshCallQuietSources() {
             activeService?.get()?.let { service ->
                 service.mainHandler.post {
-                    val active = service.activeNotifications.orEmpty().filterNot { it.packageName == service.packageName }
+                    val active = runCatching { service.activeNotifications }.getOrNull().orEmpty().filterNot { it.packageName == service.packageName }
                     (service.application as ContinoidApplication).pairing.callQuietNotificationsConnected(
                         active.map { it to (it.notification.category == Notification.CATEGORY_CALL && service.isTelephonyCallSource(it.packageName)) },
                     )
@@ -1266,6 +1443,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
         private const val MAX_CACHED_ICONS = 128
         private const val MAX_TRACKED_FORWARDED_NOTIFICATIONS = 512
         private const val CALL_POST_SETTLE_DELAY_MS = 450L
+        private const val SMS_TARGET_REFRESH_TIMEOUT_MILLIS = 2_000L
         private val ICON_SIZES = listOf(64, 48, 32)
     }
 }
