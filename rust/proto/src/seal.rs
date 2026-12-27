@@ -22,16 +22,30 @@ pub fn aad(rdv_id: &str, side: u8, sid: &str) -> Vec<u8> {
     out
 }
 
-pub fn seal_with_nonce(key: &[u8; 32], rdv_id: &str, side: u8, sid: &str, plaintext: &[u8], nonce: [u8; 12]) -> String {
-    let key = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_256_GCM, key).expect("key"));
+pub fn try_seal_with_nonce(key: &[u8; 32], rdv_id: &str, side: u8, sid: &str, plaintext: &[u8], nonce: [u8; 12]) -> Option<String> {
+    if plaintext.len() > MAX_PLAINTEXT {
+        return None;
+    }
+    let key = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_256_GCM, key).ok()?);
     let mut in_out = plaintext.to_vec();
     key.seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(nonce), aead::Aad::from(aad(rdv_id, side, sid)), &mut in_out)
-        .expect("seal");
+        .ok()?;
     let mut body = Vec::with_capacity(1 + 12 + in_out.len());
     body.push(VERSION);
     body.extend_from_slice(&nonce);
     body.extend_from_slice(&in_out);
-    b64::url_encode(&body)
+    Some(b64::url_encode(&body))
+}
+
+pub fn seal_with_nonce(key: &[u8; 32], rdv_id: &str, side: u8, sid: &str, plaintext: &[u8], nonce: [u8; 12]) -> String {
+    assert!(plaintext.len() <= MAX_PLAINTEXT, "signal plaintext exceeds MAX_PLAINTEXT ({MAX_PLAINTEXT})");
+    try_seal_with_nonce(key, rdv_id, side, sid, plaintext, nonce).expect("seal")
+}
+
+pub fn try_seal(key: &[u8; 32], rdv_id: &str, side: u8, sid: &str, plaintext: &[u8]) -> Option<String> {
+    let mut nonce = [0u8; 12];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce).ok()?;
+    try_seal_with_nonce(key, rdv_id, side, sid, plaintext, nonce)
 }
 
 pub fn seal(key: &[u8; 32], rdv_id: &str, side: u8, sid: &str, plaintext: &[u8]) -> String {
@@ -70,5 +84,7 @@ mod tests {
         assert!(open(&key, "rdv", 0, "sid2", &body).is_none());
         assert!(open(&[8u8; 32], "rdv", 0, "sid", &body).is_none());
         assert!(open(&key, "rdv", 0, "sid", "!!").is_none());
+        assert!(try_seal_with_nonce(&key, "rdv", 0, "sid", &vec![b'a'; MAX_PLAINTEXT], [0; 12]).is_some());
+        assert!(try_seal_with_nonce(&key, "rdv", 0, "sid", &vec![b'a'; MAX_PLAINTEXT + 1], [0; 12]).is_none());
     }
 }

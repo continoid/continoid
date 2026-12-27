@@ -58,6 +58,14 @@ pub struct Description {
     pub seq: u64,
 }
 
+fn valid_candidate(c: &Candidate) -> bool {
+    matches!(c.k.as_str(), "host" | "prflx" | "srflx" | "mapped" | "relay")
+        && !c.a.is_empty()
+        && c.a.len() <= 64
+        && c.net.as_ref().is_none_or(|n| n.len() <= 16)
+        && c.relay.as_ref().is_none_or(|r| r.len() <= 32)
+}
+
 impl Signal {
     pub fn sid(&self) -> &str {
         match self {
@@ -83,15 +91,23 @@ impl Signal {
     /// Size and count limits; `ts` must be within 5 minutes of `now_ms`.
     pub fn valid(&self, now_ms: u64) -> bool {
         let fresh = self.ts().abs_diff(now_ms) <= 300_000;
+        let sid_ok = !self.sid().is_empty() && self.sid().len() <= 64;
         let shape = match self {
             Signal::Offer(d) | Signal::Answer(d) => {
-                d.v == 1 && d.ufrag.len() == 8 && d.pwd.len() == 24 && d.cands.len() <= MAX_CANDIDATES && d.cert.len() <= 64
+                d.v == 1
+                    && d.ufrag.len() == 8
+                    && d.pwd.len() == 24
+                    && d.cands.len() <= MAX_CANDIDATES
+                    && d.cands.iter().all(valid_candidate)
+                    && d.cert.len() <= 64
+                    && d.rtts.as_ref().is_none_or(|m| m.len() <= 64 && m.keys().all(|k| k.len() <= 32))
+                    && d.net.as_ref().is_none_or(|n| n.nat.as_ref().is_none_or(|s| s.len() <= 32))
             }
-            Signal::Cand { cands, .. } => cands.len() <= MAX_CANDIDATES,
-            Signal::Restart { ufrag, pwd, .. } => ufrag.len() == 8 && pwd.len() == 24,
+            Signal::Cand { cands, .. } => cands.len() <= MAX_CANDIDATES && cands.iter().all(valid_candidate),
+            Signal::Restart { ufrag, pwd, reason, .. } => ufrag.len() == 8 && pwd.len() == 24 && reason.len() <= 32,
             Signal::Bye { reason, .. } => reason.len() <= 32,
         };
-        fresh && shape
+        fresh && sid_ok && shape
     }
 }
 
@@ -119,5 +135,22 @@ mod tests {
         assert_eq!(back, offer);
         assert!(back.valid(1000));
         assert!(!back.valid(1000 + 300_001));
+        let bad_kind = Signal::Cand {
+            sid: "s".into(),
+            cands: vec![Candidate { k: "unknown".into(), a: "192.0.2.1".into(), p: 50000, net: None, pri: 1, relay: None }],
+            done: false,
+            ts: 1000,
+            seq: 1,
+        };
+        assert!(!bad_kind.valid(1000));
+        let bad_restart = Signal::Restart {
+            sid: "s".into(),
+            ufrag: "abcdefgh".into(),
+            pwd: "abcdefghijklmnopqrstuvwx".into(),
+            reason: "x".repeat(33),
+            ts: 1000,
+            seq: 1,
+        };
+        assert!(!bad_restart.valid(1000));
     }
 }
