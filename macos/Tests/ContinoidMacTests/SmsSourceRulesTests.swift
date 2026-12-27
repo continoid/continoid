@@ -89,14 +89,17 @@ final class SmsSourceRulesTests: XCTestCase {
         let replacement = NSObject()
         registry.addPending(replacement, initiatedLocally: true)
         _ = registry.authenticate(replacement, deviceID: "phone", peerName: "OnePlus 11", isStale: { _ in true })
-        XCTAssertEqual(registry.state(for: "phone")?.remoteSms, true)
+        XCTAssertEqual(registry.state(for: "phone")?.remoteSms, false)
         XCTAssertEqual(registry.state(for: "phone")?.updateStatus?.platform, .android, "unrelated carried UI state remains")
         XCTAssertEqual(registry.state(for: "phone")?.smsFeaturesReceived, false)
         XCTAssertNil(registry.state(for: "phone")?.smsPlatform)
         XCTAssertFalse(SmsSourceRules.canRequest(registry.state(for: "phone"), restricted: false))
         XCTAssertFalse(SmsSourceRules.acceptsStatus(status, link: registry.state(for: "phone"), restricted: false),
                        "replacement status cannot use the previous feature map")
-        registry.update("phone") { $0.smsFeaturesReceived = true }
+        registry.update("phone") {
+            $0.smsFeaturesReceived = true
+            $0.remoteSms = true
+        }
         XCTAssertFalse(SmsSourceRules.canRequest(registry.state(for: "phone"), restricted: false),
                        "the old platform cannot restore eligibility")
         XCTAssertTrue(SmsSourceRules.acceptsStatus(status, link: registry.state(for: "phone"), restricted: false))

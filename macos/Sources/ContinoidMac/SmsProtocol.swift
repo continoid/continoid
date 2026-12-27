@@ -264,8 +264,8 @@ private func nonNegative(_ value: Any?) -> Int? {
 
 private func utf16Count(_ text: String) -> Int { text.utf16.count }
 
-private let smsMessageIDPattern = try! NSRegularExpression(pattern: "^[sm][0-9]{1,19}$")
-private let smsPartIDPattern = try! NSRegularExpression(pattern: "^p[0-9]{1,19}$")
+private let smsMessageIDPattern = try! NSRegularExpression(pattern: "\\A[sm][0-9]{1,19}\\z")
+private let smsPartIDPattern = try! NSRegularExpression(pattern: "\\Ap[0-9]{1,19}\\z")
 
 private func matches(_ pattern: NSRegularExpression, _ text: String) -> Bool {
     pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
@@ -529,7 +529,7 @@ enum SmsRequests {
 /// A phone number as the phone accepts it: spaces, dashes, dots and brackets removed, then + and 2 to 20 digits.
 func normalizedSmsAddress(_ raw: String) -> String? {
     let stripped = raw.filter { !" -.()".contains($0) }
-    guard let regex = try? NSRegularExpression(pattern: "^\\+?[0-9]{2,20}$"),
+    guard let regex = try? NSRegularExpression(pattern: "\\A\\+?[0-9]{2,20}\\z"),
           regex.firstMatch(in: stripped, range: NSRange(stripped.startIndex..., in: stripped)) != nil else { return nil }
     return stripped
 }

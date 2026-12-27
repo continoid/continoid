@@ -70,7 +70,13 @@ final class CallOverlayWindowController {
     private var cleanChecks = 0
     /// The window server still drew the hidden card at the last check.
     private var ghostSeen = false
-    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private nonisolated(unsafe) var observers: [(NotificationCenter, NSObjectProtocol)] = []
+
+    deinit {
+        for (center, observer) in observers {
+            center.removeObserver(observer)
+        }
+    }
     private var renderVersion = 0
 
     init(environment: CallOverlayEnvironment? = nil) {
@@ -366,6 +372,7 @@ final class CallRinger {
     private func ring() {
         guard let startedAt, Date().timeIntervalSince(startedAt) < Self.maximumDuration else {
             next = nil
+            self.startedAt = nil
             return
         }
         sound?.stop()
@@ -427,7 +434,7 @@ struct CallOverlayView: View {
                             .background(Circle().fill(Color.primary.opacity(0.08)))
                             .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MacActionStyle(radius: 100))
                     .help(L10n.text("callcard.hide.help", fallback: "Hide call controls; they remain available in Continoid"))
                     .accessibilityLabel(L10n.text("callcard.hide", fallback: "Hide call controls"))
                 }
@@ -473,13 +480,14 @@ private struct CallOverlayActionButton: View {
             perform(action)
         } label: {
             Label {
-                Text(action.title)
+                Text(action.displayTitle)
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
             } icon: {
                 Image(systemName: callActionSymbol(for: action))
                     .font(.system(size: 11.5, weight: .semibold))
             }
+            .frame(maxWidth: .infinity)
         }
         .buttonStyle(CallActionButtonStyle(action: action))
         .disabled(!action.isEnabled)
@@ -493,38 +501,28 @@ private struct CallOverlayActionButton: View {
     }
 }
 
-private struct CallActionButtonStyle: ButtonStyle {
+/// Shared by the incoming call panel and the menu-bar controls.
+struct CallActionButtonStyle: PrimitiveButtonStyle {
     let action: RemoteCallAction
-    @Environment(\.isEnabled) private var isEnabled
+    var height: CGFloat = 34
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(isProminent ? Color.white : Color.primary)
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: 34)
-            .background(background.opacity(configuration.isPressed ? 0.78 : 1), in: Capsule())
-            .overlay {
-                Capsule().strokeBorder(.white.opacity(isProminent ? 0.22 : 0.18), lineWidth: 1)
-            }
-            .opacity(isEnabled ? 1 : 0.45)
-            .contentShape(Capsule())
-    }
-
-    private var isProminent: Bool {
-        action.role == .answer || action.role.isTerminal || action.isActive == true
-    }
-
-    private var background: Color {
+        let button = Button(role: action.role.isTerminal ? .destructive : nil, action: configuration.trigger) {
+            configuration.label
+        }
+        .controlSize(height > 30 ? .large : .regular)
+        .macClickPointer()
         switch action.role {
-        case .answer: Color.green
-        case .decline, .hangUp: Color.red
-        case .mute:
-            action.isActive == true ? Color(red: 0.90, green: 0.36, blue: 0.14) : Color.primary.opacity(0.12)
-        case .speaker, .other:
-            action.isActive == true ? Color.blue : Color.primary.opacity(0.12)
-        case .hold:
-            action.isActive == true ? Color.purple : Color.primary.opacity(0.12)
+        case .answer:
+            button.buttonStyle(.borderedProminent).tint(.green)
+        case .decline, .hangUp:
+            button.buttonStyle(.borderedProminent).tint(.red)
+        default:
+            if action.isActive == true {
+                button.buttonStyle(.borderedProminent)
+            } else {
+                button.buttonStyle(.bordered)
+            }
         }
     }
 }

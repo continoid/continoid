@@ -191,6 +191,7 @@ final class TextMessages: ObservableObject {
         outgoing.removeAll { $0.phoneID == phoneID }
         for key in images.keys where key.hasPrefix(phoneID + "|") { images.removeValue(forKey: key) }
         imageOrder.removeAll { $0.hasPrefix(phoneID + "|") }
+        failedImages = failedImages.filter { !$0.hasPrefix(phoneID + "|") }
         if openConversation?.phoneID == phoneID { openConversation = nil }
         store.delete(phoneID)
     }
@@ -284,7 +285,8 @@ final class TextMessages: ObservableObject {
             }
             pumpImages()
         case SmsKinds.contactsResult:
-            guard let result = decodeSmsContactsResult(data), result.requestID == contactsRequest else { return }
+            guard let result = decodeSmsContactsResult(data), result.requestID == contactsRequest,
+                  case let .contacts(owner)? = pending[result.requestID], owner == phoneID else { return }
             pending.removeValue(forKey: result.requestID)
             contactsRequest = nil
             contactsSearching = false

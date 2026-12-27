@@ -9,10 +9,25 @@ func normalizedRemoteCallType(_ value: String?) -> String? {
 
 func remoteCallStatusTitle(_ type: String?) -> String {
     switch type {
-    case "incoming": return "Incoming call"
-    case "ongoing": return "Call in progress"
-    case "screening": return "Call screening"
-    default: return "Phone call"
+    case "incoming": return L10n.text("callcard.incoming", fallback: "Incoming call")
+    case "ongoing": return L10n.text("callcard.ongoing", fallback: "Call in progress")
+    case "screening": return L10n.text("callcard.screening", fallback: "Call screening")
+    default: return L10n.text("callcard.phone", fallback: "Phone call")
+    }
+}
+
+extension RemoteCallAction {
+    /// Translate standard dialler actions while preserving app-specific instructions.
+    var displayTitle: String {
+        switch (role, title.lowercased()) {
+        case (.answer, "answer"), (.answer, "ответить"):
+            L10n.text("callcard.answer", fallback: "Answer")
+        case (.decline, "decline"), (.decline, "отклонить"):
+            L10n.text("callcard.decline", fallback: "Decline")
+        case (.hangUp, "hang up"), (.hangUp, "end call"), (.hangUp, "завершить"):
+            L10n.text("callcard.hangUp", fallback: "Hang up")
+        default: title
+        }
     }
 }
 

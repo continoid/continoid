@@ -132,7 +132,13 @@ final class CodeFloatWindowController {
     private(set) var isShowing = false
     private var cancelClose: (() -> Void)?
     private var cancelCleanup: (() -> Void)?
-    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private nonisolated(unsafe) var observers: [(NotificationCenter, NSObjectProtocol)] = []
+
+    deinit {
+        for (center, observer) in observers {
+            center.removeObserver(observer)
+        }
+    }
     private var renderVersion = 0
 
     init(environment: CodeFloatEnvironment? = nil,
@@ -358,7 +364,7 @@ struct CodeFloatView: View {
                                 .overlay(Circle().strokeBorder(c.olv, lineWidth: 1))
                                 .contentShape(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(MacActionStyle(radius: 100))
                         .accessibilityLabel(L10n.text("codes.float.close", fallback: "Close"))
                     }
                     Text(card.code)

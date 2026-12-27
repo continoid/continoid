@@ -155,6 +155,9 @@ final class PhoneCalls: ObservableObject {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         searchGeneration += 1
         let generation = searchGeneration
+        for (id, request) in pending {
+            if case .contacts = request { pending.removeValue(forKey: id) }
+        }
         guard !trimmed.isEmpty, isAvailable(phoneID), data(phoneID).status?.contacts == .on else {
             contacts = []
             contactsQuery = trimmed
@@ -169,6 +172,9 @@ final class PhoneCalls: ObservableObject {
             guard self.send(phoneID, DialerKinds.contacts, DialerRequests.contacts(requestID: requestID, query: trimmed, includePhotos: true)) else {
                 self.searching = false
                 return
+            }
+            for (id, request) in self.pending {
+                if case .contacts = request { self.pending.removeValue(forKey: id) }
             }
             self.pending[requestID] = .contacts(phoneID: phoneID, query: trimmed)
             self.expire(requestID)

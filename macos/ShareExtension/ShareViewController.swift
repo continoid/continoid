@@ -38,38 +38,42 @@ final class ShareViewController: NSViewController {
     private func collect(_ done: @escaping ([URL], [URL], [(Data, String)], [String]) -> Void) {
         let group = DispatchGroup()
         let lock = NSLock()
-        var files: [URL] = []
-        var links: [URL] = []
-        var images: [(Data, String)] = []
-        var texts: [String] = sharedText()
-        for provider in providers() {
+        let list = providers()
+        var files = Array<URL?>(repeating: nil, count: list.count)
+        var links = Array<URL?>(repeating: nil, count: list.count)
+        var images = Array<(Data, String)?>(repeating: nil, count: list.count)
+        var texts = Array<String?>(repeating: nil, count: list.count)
+        let prefixTexts = sharedText()
+        for (index, provider) in list.enumerated() {
             group.enter()
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 loadFileURL(from: provider) { url in
-                    if let url, url.isFileURL { lock.withLock { files.append(url) } }
+                    if let url, url.isFileURL { lock.withLock { files[index] = url } }
                     group.leave()
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    if let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") { lock.withLock { links.append(url) } }
+                    if let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") { lock.withLock { links[index] = url } }
                     group.leave()
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
                 let type = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .image) == true } ?? UTType.png.identifier
                 provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
-                    if let data { lock.withLock { images.append((data, type)) } }
+                    if let data { lock.withLock { images[index] = (data, type) } }
                     group.leave()
                 }
             } else if provider.canLoadObject(ofClass: String.self) {
                 _ = provider.loadObject(ofClass: String.self) { text, _ in
-                    if let text, !text.isEmpty { lock.withLock { texts.append(text) } }
+                    if let text, !text.isEmpty { lock.withLock { texts[index] = text } }
                     group.leave()
                 }
             } else {
                 group.leave()
             }
         }
-        group.notify(queue: .main) { done(files, links, images, texts) }
+        group.notify(queue: .main) {
+            done(files.compactMap { $0 }, links.compactMap { $0 }, images.compactMap { $0 }, prefixTexts + texts.compactMap { $0 })
+        }
     }
 
     private func loadFileURL(from provider: NSItemProvider, completion: @escaping (URL?) -> Void) {
@@ -104,12 +108,19 @@ final class ShareViewController: NSViewController {
         } else if let link = links.first {
             board.writeObjects([link as NSURL])
         } else if let (data, type) = images.first {
-            let pasteType: NSPasteboard.PasteboardType = UTType(type)?.conforms(to: .png) == true ? .png
-                : (UTType(type)?.conforms(to: .jpeg) == true ? NSPasteboard.PasteboardType("public.jpeg") : .tiff)
-            if pasteType == .tiff, let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) {
+            let utType = UTType(type)
+            if utType?.conforms(to: .png) == true {
+                board.setData(data, forType: .png)
+            } else if utType?.conforms(to: .jpeg) == true {
+                board.setData(data, forType: NSPasteboard.PasteboardType("public.jpeg"))
+            } else if let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) {
                 board.setData(png, forType: .png)
+            } else if utType?.conforms(to: .tiff) == true {
+                board.setData(data, forType: .tiff)
             } else {
-                board.setData(data, forType: pasteType)
+                board.releaseGlobally()
+                extensionContext?.cancelRequest(withError: NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnknownError))
+                return
             }
         } else if let text = texts.first {
             board.setString(text, forType: .string)

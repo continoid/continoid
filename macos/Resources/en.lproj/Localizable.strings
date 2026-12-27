@@ -2090,6 +2090,13 @@
 "status.filesOffOn" = "File transfer is turned off on %@";
 
 /* Window titles and labels that were English only (accessibility and localisation review, 1.0). */
+"callcard.incoming" = "Incoming call";
+"callcard.ongoing" = "Call in progress";
+"callcard.screening" = "Call screening";
+"callcard.phone" = "Phone call";
+"callcard.answer" = "Answer";
+"callcard.decline" = "Decline";
+"callcard.hangUp" = "Hang up";
 "callcard.hide" = "Hide call controls";
 "callcard.hide.help" = "Hide call controls; they remain available in Continoid";
 "callcard.usePhone" = "Use the device to control this call.";

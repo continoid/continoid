@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /*
@@ -186,8 +187,24 @@ struct SmsStore {
     }
 
     private static func safeName(_ phoneID: String) -> String {
+        if UUID(uuidString: phoneID) != nil { return phoneID.lowercased() }
+        let digest = SHA256.hash(data: Data(phoneID.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        return "p-\(digest)"
+    }
+
+    private static func legacySafeName(_ phoneID: String) -> String? {
+        guard UUID(uuidString: phoneID) == nil else { return nil }
         let safe = String(phoneID.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }.prefix(64))
-        return safe.isEmpty ? "phone" : safe
+        let legacy = safe.isEmpty ? "phone" : safe
+        return legacy == safeName(phoneID) ? nil : legacy
+    }
+
+    private func legacyFileURL(_ phoneID: String) -> URL? {
+        Self.legacySafeName(phoneID).map { directory.appendingPathComponent("\($0).json") }
+    }
+
+    private func legacyManagementURL(_ phoneID: String) -> URL? {
+        Self.legacySafeName(phoneID).map { directory.appendingPathComponent("\($0).manage.json") }
     }
 
     func loadManagement(_ phoneID: String) -> SmsManagement? {
@@ -226,6 +243,12 @@ struct SmsStore {
     func delete(_ phoneID: String) {
         try? FileManager.default.removeItem(at: fileURL(phoneID))
         try? FileManager.default.removeItem(at: managementURL(phoneID))
+        if let legacyFile = legacyFileURL(phoneID) {
+            try? FileManager.default.removeItem(at: legacyFile)
+        }
+        if let legacyManagement = legacyManagementURL(phoneID) {
+            try? FileManager.default.removeItem(at: legacyManagement)
+        }
     }
 
     /// Keep conversations turned off: the caches go, this Mac's choices stay (the folder goes when none are left).

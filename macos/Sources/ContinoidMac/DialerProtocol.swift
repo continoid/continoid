@@ -328,8 +328,13 @@ func decodeDialerCallResult(_ data: Data) -> DialerCallResult? {
 
 enum DialerRequests {
     static func contacts(requestID: String, query: String, includePhotos: Bool = false) -> [String: Any] {
-        var payload: [String: Any] = ["version": 1, "requestId": requestID,
-            "query": String(query.trimmingCharacters(in: .whitespacesAndNewlines).utf16.prefix(DialerLimits.query)) ?? query]
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var bounded = ""
+        for character in trimmed {
+            if bounded.utf16.count + character.utf16.count > DialerLimits.query { break }
+            bounded.append(character)
+        }
+        var payload: [String: Any] = ["version": 1, "requestId": requestID, "query": bounded]
         if includePhotos { payload["includePhotos"] = true }
         return payload
     }
@@ -515,9 +520,12 @@ func callsRelativeTime(_ date: Date, now: Date, locale: Locale = .current, calen
 }
 
 /// "3 min 4 s", "45 s": a call's length; nil when it did not connect.
-func callsDuration(_ seconds: Int) -> String? {
+func callsDuration(_ seconds: Int, locale: Locale = .current) -> String? {
     guard seconds > 0 else { return nil }
     let formatter = DateComponentsFormatter()
+    var calendar = Calendar.current
+    calendar.locale = locale
+    formatter.calendar = calendar
     formatter.unitsStyle = .abbreviated
     formatter.allowedUnits = seconds >= 3_600 ? [.hour, .minute] : seconds >= 60 ? [.minute, .second] : [.second]
     return formatter.string(from: TimeInterval(seconds))

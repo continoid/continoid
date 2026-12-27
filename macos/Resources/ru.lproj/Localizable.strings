@@ -2090,6 +2090,13 @@
 "status.filesOffOn" = "Передача файлов выключена на %@";
 
 /* Window titles and labels that were English only (accessibility and localisation review, 1.0). */
+"callcard.incoming" = "Входящий звонок";
+"callcard.ongoing" = "Идёт звонок";
+"callcard.screening" = "Проверка звонка";
+"callcard.phone" = "Телефонный звонок";
+"callcard.answer" = "Ответить";
+"callcard.decline" = "Отклонить";
+"callcard.hangUp" = "Завершить";
 "callcard.hide" = "Скрыть управление звонком";
 "callcard.hide.help" = "Скрыть управление звонком. Оно останется в Continoid";
 "callcard.usePhone" = "Управляйте этим звонком с устройства.";

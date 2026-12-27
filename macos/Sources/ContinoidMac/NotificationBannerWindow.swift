@@ -61,6 +61,7 @@ struct NotificationBannerView: View {
     let onClick: () -> Void
     let onAction: (NotificationBannerAction, String?) -> Void
     let onReply: () -> Void
+    var onReplyingChanged: (Bool) -> Void = { _ in }
     var onLayoutNeeded: () -> Void = {}
 
     @State private var replyingAction: NotificationBannerAction?
@@ -119,17 +120,18 @@ struct NotificationBannerView: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MacActionStyle())
+                .disabled(replyingAction != nil)
 
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(c.on2)
-                        .frame(width: 20, height: 20)
+                        .frame(width: 24, height: 24)
                         .background(Circle().fill(c.s3))
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MacActionStyle(radius: 100))
                 .accessibilityLabel(L10n.text("action.dismiss", fallback: "Dismiss"))
             }
 
@@ -156,19 +158,14 @@ struct NotificationBannerView: View {
             if let activeReply = replyingAction {
                 HStack(spacing: 8) {
                     TextField(L10n.text("sms.reply.placeholder", fallback: "Text message"), text: $replyText)
-                        .textFieldStyle(.plain)
-                        .font(BrandFont.body(12.5))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(c.s2))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(c.ol, lineWidth: 1))
+                        .textFieldStyle(.roundedBorder)
                         .focused($replyFocused)
                         .onSubmit { submitReply(activeReply) }
 
                     Button(L10n.text("sms.send", fallback: "Send")) {
                         submitReply(activeReply)
                     }
-                    .buttonStyle(PillButtonStyle(kind: .tonal, height: 28, usesNativeStyle: false))
+                    .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
                     .disabled(replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 .onExitCommand {
@@ -180,6 +177,7 @@ struct NotificationBannerView: View {
                         Button {
                             if action.allowsReply {
                                 replyingAction = action
+                                onReplyingChanged(true)
                                 onHover(true)
                                 onReply()
                                 DispatchQueue.main.async { replyFocused = true }
@@ -189,7 +187,7 @@ struct NotificationBannerView: View {
                         } label: {
                             Text(action.title).frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(PillButtonStyle(kind: .tonal, height: 26, horizontalPadding: 10, usesNativeStyle: false))
+                        .buttonStyle(PillButtonStyle(kind: .tonal, height: 26, horizontalPadding: 10))
                         .help(action.title)
                     }
                 }
@@ -222,6 +220,7 @@ struct NotificationBannerView: View {
     private func resetReply() {
         replyingAction = nil
         replyText = ""
+        onReplyingChanged(false)
         onHover(hovering)
     }
 
@@ -318,19 +317,27 @@ final class NotificationBannerWindowController {
 
     private struct Entry {
         var item: NotificationBannerItem
+        var viewID: String?
         let panel: NotificationBannerPanel
         let host: NSHostingController<AnyView>
         var dismissWork: DispatchWorkItem?
         var hovered = false
+        var replying = false
     }
 
     private var entries: [Entry] = []
     private let maxVisible = 3
     private let autoHideDelay: TimeInterval = 6.5
-    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private nonisolated(unsafe) var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
     init() {
         observeSystemChanges()
+    }
+
+    deinit {
+        for (center, observer) in observers {
+            center.removeObserver(observer)
+        }
     }
 
     @discardableResult
@@ -343,15 +350,16 @@ final class NotificationBannerWindowController {
             // instead of updating underneath older ones, which read as the old notification again.
             var entry = entries.remove(at: idx)
             entry.item = item
+            if !entry.replying { entry.viewID = item.eventID }
             entry.panel.sharingType = item.codeReference != nil ? .none : .readOnly
-            entry.host.rootView = makeRootView(for: item)
+            entry.host.rootView = makeRootView(for: item, viewID: entry.viewID)
             if alert {
                 entry.hovered = entry.panel.frame.contains(NSEvent.mouseLocation)
                 entries.insert(entry, at: 0)
             } else {
                 entries.insert(entry, at: min(idx, entries.count))
             }
-            scheduleAutoHide(for: item.id)
+            if !entry.replying { scheduleAutoHide(for: item.id) }
             layoutStack()
         } else {
             guard alert else { return false }
@@ -360,7 +368,7 @@ final class NotificationBannerWindowController {
                     closeEntry(id: oldest.item.id, userDismissed: false)
                 }
             }
-            let host = NSHostingController(rootView: makeRootView(for: item))
+            let host = NSHostingController(rootView: makeRootView(for: item, viewID: item.eventID))
             host.sizingOptions = [.preferredContentSize]
             let panel = NotificationBannerPanel(
                 contentRect: NSRect(x: 0, y: 0, width: NotificationBannerView.width, height: 62),
@@ -384,7 +392,7 @@ final class NotificationBannerWindowController {
             panel.setContentSize(NSSize(width: NotificationBannerView.width, height: max(62, size.height)))
             panel.alphaValue = 0
 
-            entries.insert(Entry(item: item, panel: panel, host: host), at: 0)
+            entries.insert(Entry(item: item, viewID: item.eventID, panel: panel, host: host), at: 0)
             layoutStack()
             panel.orderFrontRegardless()
             ContinoidWindows.fadeIn(panel, duration: 0.16)
@@ -435,7 +443,7 @@ final class NotificationBannerWindowController {
         closeEntry(id: bannerID, userDismissed: false)
     }
 
-    private func makeRootView(for item: NotificationBannerItem) -> AnyView {
+    private func makeRootView(for item: NotificationBannerItem, viewID: String?) -> AnyView {
         let reduceMotion = UserDefaults.standard.bool(forKey: "settings.reduceMotion")
         return AnyView(
             BrandRoot(reduceMotion: reduceMotion) {
@@ -473,11 +481,21 @@ final class NotificationBannerWindowController {
                     onReply: { [weak self] in
                         self?.entries.first(where: { $0.item.id == item.id })?.panel.makeKey()
                     },
+                    onReplyingChanged: { [weak self] replying in
+                        guard let self, let idx = self.entries.firstIndex(where: { $0.item.id == item.id }) else { return }
+                        self.entries[idx].replying = replying
+                        if replying {
+                            self.entries[idx].dismissWork?.cancel()
+                            self.entries[idx].dismissWork = nil
+                        } else {
+                            self.scheduleAutoHide(for: item.id)
+                        }
+                    },
                     onLayoutNeeded: { [weak self] in
                         self?.layoutStack()
                     }
                 )
-                .id(item.eventID)
+                .id(viewID)
             }
         )
     }
@@ -485,7 +503,7 @@ final class NotificationBannerWindowController {
     private func setHovered(_ hovering: Bool, id: String) {
         guard let idx = entries.firstIndex(where: { $0.item.id == id }) else { return }
         entries[idx].hovered = hovering
-        if hovering {
+        if hovering || entries[idx].replying {
             entries[idx].dismissWork?.cancel()
             entries[idx].dismissWork = nil
         } else {
@@ -496,7 +514,7 @@ final class NotificationBannerWindowController {
     private func scheduleAutoHide(for id: String) {
         guard let idx = entries.firstIndex(where: { $0.item.id == id }) else { return }
         entries[idx].dismissWork?.cancel()
-        guard !entries[idx].hovered else { return }
+        guard !entries[idx].hovered, !entries[idx].replying else { return }
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 self?.closeEntry(id: id, userDismissed: false)

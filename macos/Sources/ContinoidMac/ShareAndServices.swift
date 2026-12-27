@@ -199,21 +199,50 @@ final class ContinoidAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func chooseNumberToCall(for contact: MacContact) -> MacContactNumber? {
-        let numbers = Array(contact.numbers.prefix(3))
-        guard numbers.count > 1 else { return numbers.first }
+    static let maxAlertButtons = 4
+
+    static func makeNumberChoiceAlert(for contact: MacContact) -> (alert: NSAlert, popup: NSPopUpButton?) {
+        let numbers = contact.numbers
         let alert = NSAlert()
         alert.messageText = String(format: L10n.text("call.chooseNumber.title", fallback: "Which number for %@?"), contact.name)
         alert.informativeText = L10n.text("call.chooseNumber.detail", fallback: "Choose the number you want Continoid to call.")
-        for entry in numbers {
-            let label = [entry.label, entry.address].compactMap { $0 }.joined(separator: " \u{00B7} ")
-            alert.addButton(withTitle: label)
+        let titles = numbers.map { entry in
+            [entry.label, entry.address].compactMap { $0 }.joined(separator: " \u{00B7} ")
+        }
+        let popup: NSPopUpButton?
+        if numbers.count > maxAlertButtons {
+            let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 26), pullsDown: false)
+            for title in titles {
+                picker.menu?.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+            }
+            picker.selectItem(at: 0)
+            alert.accessoryView = picker
+            alert.addButton(withTitle: L10n.text("calls.call", fallback: "Call"))
+            popup = picker
+        } else {
+            for title in titles {
+                alert.addButton(withTitle: title)
+            }
+            popup = nil
         }
         alert.addButton(withTitle: L10n.text("action.cancel", fallback: "Cancel"))
+        return (alert, popup)
+    }
+
+    private func chooseNumberToCall(for contact: MacContact) -> MacContactNumber? {
+        let numbers = contact.numbers
+        guard numbers.count > 1 else { return numbers.first }
+        let (alert, popup) = Self.makeNumberChoiceAlert(for: contact)
         NSApp.activate(ignoringOtherApps: true)
         let response = alert.runModal()
+        if let popup {
+            guard response == .alertFirstButtonReturn else { return nil }
+            let index = popup.indexOfSelectedItem
+            guard numbers.indices.contains(index) else { return nil }
+            return numbers[index]
+        }
         let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-        guard (0..<numbers.count).contains(index) else { return nil }
+        guard numbers.indices.contains(index) else { return nil }
         return numbers[index]
     }
 
@@ -494,10 +523,8 @@ final class QuickSendController: NSObject, NSWindowDelegate {
     }
 
     private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 300), styleMask: [.titled, .closable, .fullSizeContentView],
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 300), styleMask: [.titled, .closable],
                             backing: .buffered, defer: false)
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
         panel.title = L10n.text("share.window", fallback: "Send to device")
         panel.level = .floating
         panel.isMovableByWindowBackground = true

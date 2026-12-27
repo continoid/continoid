@@ -328,19 +328,30 @@ enum CallMediaMacScripts {
         process.arguments = (javaScript ? ["-l", "JavaScript"] : []) + ["-e", source]
         process.standardOutput = pipe
         process.standardError = pipe
-        let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        let stateLock = NSLock()
+        var exited = false
+        let deadline = DispatchWorkItem {
+            stateLock.withLock {
+                guard !exited, process.isRunning else { return }
+                process.terminate()
+            }
+        }
         do { try process.run() } catch { return .failure(.commandFailed) }
         DispatchQueue.global().asyncAfter(deadline: .now() + 4, execute: deadline)
         var data = Data()
         while let part = try? pipe.fileHandleForReading.read(upToCount: 8192), !part.isEmpty {
             guard data.count + part.count <= 8192 else {
-                process.terminate(); pipe.fileHandleForReading.closeFile()
-                process.waitUntilExit(); deadline.cancel()
+                stateLock.withLock { if !exited, process.isRunning { process.terminate() } }
+                try? pipe.fileHandleForReading.close()
+                process.waitUntilExit()
+                stateLock.withLock { exited = true }
+                deadline.cancel()
                 return .failure(.commandFailed)
             }
             data.append(part)
         }
         process.waitUntilExit()
+        stateLock.withLock { exited = true }
         deadline.cancel()
         let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if output.hasPrefix("__continoid_error__:") {
