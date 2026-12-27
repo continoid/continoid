@@ -63,8 +63,24 @@ internal class ReceivedBurst(private val windowMs: Long = RECEIVED_BURST_WINDOW_
 object ReceivedFileNotifier {
     private const val CHANNEL_ID = "continoid_received_files_v1"
     private const val BURST_NOTIFICATION_ID = 42_474
+    private const val SINGLE_ID_BASE = 90_000
+    private const val SINGLE_POOL_SIZE = 10_000
 
     private val burst = ReceivedBurst()
+    private val singleIds = object : LinkedHashMap<String, Int>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 128
+    }
+    private var nextSingleSlot = 0
+
+    @Synchronized
+    private fun singleId(uri: Uri): Int {
+        val key = uri.toString()
+        singleIds[key]?.let { return it }
+        val allocated = SINGLE_ID_BASE + nextSingleSlot
+        nextSingleSlot = (nextSingleSlot + 1) % SINGLE_POOL_SIZE
+        singleIds[key] = allocated
+        return allocated
+    }
 
     /** The notification of the file that started the current burst, replaced by the burst's own when a second file comes. */
     @Volatile private var burstFirst: Int? = null
@@ -72,7 +88,8 @@ object ReceivedFileNotifier {
     fun show(context: Context, name: String, uri: Uri) {
         val manager = context.getSystemService(NotificationManager::class.java)
         val count = burst.arrived(SystemClock.elapsedRealtime())
-        val id = if (count == 1) uri.toString().hashCode() else BURST_NOTIFICATION_ID
+        val requestId = singleId(uri)
+        val id = if (count == 1) requestId else BURST_NOTIFICATION_ID
         if (count == 1) burstFirst = id
         if (count == 2) burstFirst?.let { AppNotifications.cancel(context, it) }
         runCatching {
@@ -95,7 +112,7 @@ object ReceivedFileNotifier {
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
-            uri.toString().hashCode(),
+            requestId,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

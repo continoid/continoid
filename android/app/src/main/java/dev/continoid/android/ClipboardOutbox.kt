@@ -68,6 +68,9 @@ internal class ClipboardOutbox(
 
     fun handles(transferId: String?): Boolean = transferId != null && transfers.containsKey(transferId)
 
+    /** True only when [transferId] is an active outgoing clipboard transfer to [deviceId]. */
+    fun isTransfer(transferId: String, deviceId: String): Boolean = transfers[transferId]?.link?.deviceId == deviceId
+
     /** An item is streaming to [deviceId], pushed or fetched (LAN first: no session switch then). */
     fun hasTransfers(deviceId: String): Boolean = transfers.values.any { it.link.deviceId == deviceId }
 
@@ -140,27 +143,34 @@ internal class ClipboardOutbox(
         scope.launch { stream(link, clip!!, request.index, request.transferId) }
     }
 
-    fun onAccepted(transferId: String) {
-        transfers[transferId]?.accepted?.complete(true)
+    fun onAccepted(transferId: String, deviceId: String) {
+        transfers[transferId]?.takeIf { it.link.deviceId == deviceId }?.accepted?.complete(true)
     }
 
-    fun onCompleteAcknowledged(transferId: String) {
-        transfers[transferId]?.completed?.complete(true)
+    fun onCompleteAcknowledged(transferId: String, deviceId: String) {
+        transfers[transferId]?.takeIf { it.link.deviceId == deviceId }?.completed?.complete(true)
     }
 
     /** files.chunk.ack for a fast stream: its window moves. */
-    fun onChunkAcknowledged(transferId: String, sequence: Long) {
-        transfers[transferId]?.pacer?.acknowledged(transferId, sequence)
+    fun onChunkAcknowledged(transferId: String, deviceId: String, sequence: Long) {
+        transfers[transferId]?.takeIf { it.link.deviceId == deviceId }?.pacer?.acknowledged(transferId, sequence)
     }
 
     /** files.cancel or files.rejected from the Mac. */
-    fun onCancelled(transferId: String) {
-        transfers.remove(transferId)?.let { transfer ->
-            transfer.accepted.complete(false)
-            transfer.completed.complete(false)
-            transfer.job?.cancel()
-            transfer.pacer?.cancel()
-        }
+    fun onCancelled(transferId: String, deviceId: String) {
+        val transfer = transfers[transferId]?.takeIf { it.link.deviceId == deviceId } ?: return
+        if (transfers.remove(transferId, transfer)) finishCancelled(transfer)
+    }
+
+    private fun cancelLocal(transferId: String) {
+        transfers.remove(transferId)?.let(::finishCancelled)
+    }
+
+    private fun finishCancelled(transfer: OutTransfer) {
+        transfer.accepted.complete(false)
+        transfer.completed.complete(false)
+        transfer.job?.cancel()
+        transfer.pacer?.cancel()
     }
 
     /** Transfers stop; the offer stays, so the Mac can still paste it after reconnecting. */
@@ -169,7 +179,7 @@ internal class ClipboardOutbox(
             if (deviceId == null) {
                 stopLocked(notify = false)
             } else {
-                transfers.values.filter { it.link.deviceId == deviceId }.forEach { onCancelled(it.transferId) }
+                transfers.values.filter { it.link.deviceId == deviceId }.forEach { cancelLocal(it.transferId) }
             }
         }
     }
@@ -179,7 +189,7 @@ internal class ClipboardOutbox(
         eagerJob = null
         transfers.values.toList().forEach { transfer ->
             if (notify) transfer.link.send("files.cancel", transfer.transferId)
-            onCancelled(transfer.transferId)
+            cancelLocal(transfer.transferId)
         }
     }
 

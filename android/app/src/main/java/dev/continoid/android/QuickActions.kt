@@ -93,6 +93,7 @@ class QuickActions(
     private val sendTo: (String, String, JSONObject) -> Boolean = { _, kind, payload -> send(kind, payload) },
     private val linksOpenFor: (String) -> Boolean = { linksOpenSupported() },
     private val sessionIdFor: (String) -> String? = { null },
+    private val selectedDeviceId: () -> String? = { null },
 ) {
     data class DirectedLink(val id: String, val deviceId: String, val sessionId: String?, val result: kotlinx.coroutines.CompletableDeferred<LinkSendResult.Outcome>)
     private val directedLinks = mutableMapOf<String, DirectedLink>()
@@ -143,7 +144,8 @@ class QuickActions(
     val linkDelivered = mutableLinkDelivered.asSharedFlow()
     private val mutableMedia = MutableStateFlow(MacMediaState())
     val media = mutableMedia.asStateFlow()
-    private val pending = mutableMapOf<String, Pair<String, Job>>()
+    private data class PendingRequest(val id: String, val deviceId: String?, val expiry: Job)
+    private val pending = mutableMapOf<String, PendingRequest>()
     private var sequence = 0L
 
     @Synchronized fun request(feature: ContinoidFeature, action: String, value: String = "") {
@@ -153,19 +155,19 @@ class QuickActions(
         val expiry = scope.launch {
             delay(8000)
             synchronized(this@QuickActions) {
-                if (pending[feature.key]?.first == id) {
+                if (pending[feature.key]?.id == id) {
                     pending.remove(feature.key)
                     mutableStatus.value = context.getString(R.string.quick_not_confirmed)
                     if (feature == ContinoidFeature.LINKS) linkResult(LinkSendResult.Outcome.NOT_CONFIRMED)
                 }
             }
         }
-        pending[feature.key] = id to expiry
+        pending[feature.key] = PendingRequest(id, selectedDeviceId(), expiry)
         sequence += 1
         mutableStatus.value = context.getString(R.string.status_sending)
         if (!send("quick.request", JSONObject().put("version", 1).put("requestId", id)
                 .put("feature", feature.key).put("action", action).put("value", value).put("sequence", sequence))) {
-            pending.remove(feature.key)?.second?.cancel()
+            pending.remove(feature.key)?.expiry?.cancel()
             mutableStatus.value = context.getString(R.string.quick_not_sent)
             if (feature == ContinoidFeature.LINKS) linkResult(LinkSendResult.Outcome.NOT_SENT)
         }
@@ -222,8 +224,10 @@ class QuickActions(
                     return
                 }
                 val feature = payload.optString("feature")
-                if (pending[feature]?.first != payload.optString("requestId")) return
-                pending.remove(feature)?.second?.cancel()
+                val entry = pending[feature]
+                if (entry == null || entry.id != payload.optString("requestId")) return
+                if (sender != null && entry.deviceId != null && sender != entry.deviceId) return
+                pending.remove(feature)?.expiry?.cancel()
                 val accepted = payload.opt("accepted") == true
                 val opened = feature == "links" && accepted && payload.opt("opened") == true
                 if (feature == "links") {
@@ -245,6 +249,8 @@ class QuickActions(
                 )
             }
             "media.state" -> {
+                val expectedSender = selectedDeviceId()
+                if (sender != null && expectedSender != null && sender != expectedSender) return
                 if (!available(ContinoidFeature.MEDIA)) return
                 mutableMedia.value = MacMediaState.parse(payload) ?: return
             }
@@ -264,18 +270,18 @@ class QuickActions(
         if (!available(ContinoidFeature.MEDIA)) mutableMedia.value = MacMediaState()
         pending.entries.removeAll { (feature, operation) ->
             val disabled = ContinoidFeature.entries.find { it.key == feature }?.let { !available(it) } ?: true
-            if (disabled) { operation.second.cancel(); mutableStatus.value = null }
+            if (disabled) { operation.expiry.cancel(); mutableStatus.value = null }
             disabled
         }
     }
     /** The selected device changed: pending requests end, and its own media state (if known) shows. */
     @Synchronized fun targetChanged(media: JSONObject?) {
-        pending.values.forEach { it.second.cancel() }; pending.clear()
+        pending.values.forEach { it.expiry.cancel() }; pending.clear()
         mutableMedia.value = MacMediaState()
         media?.let { receive("media.state", it) }
     }
     @Synchronized fun reset() {
-        pending.values.forEach { it.second.cancel() }; pending.clear()
+        pending.values.forEach { it.expiry.cancel() }; pending.clear()
         mutableLink.value = null; mutableMedia.value = MacMediaState(); mutableStatus.value = null
     }
 }

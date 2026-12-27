@@ -208,8 +208,9 @@ internal class SessionRegistry<S : Any>(private val localDeviceId: String) {
     }
 
     private fun dialledByLowerId(entry: Entry<S>): Boolean {
-        val remote = entry.deviceId ?: return false
-        return if (entry.initiatedLocally) localDeviceId < remote else remote < localDeviceId
+        val remote = entry.deviceId?.lowercase() ?: return false
+        val local = localDeviceId.lowercase()
+        return if (entry.initiatedLocally) local < remote else remote < local
     }
 
     /**

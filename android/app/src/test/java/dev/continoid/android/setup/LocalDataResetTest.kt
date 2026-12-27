@@ -37,8 +37,12 @@ class LocalDataResetTest {
         "continoid.attach",
         // v0.9 automation: each Mac's saved list of Mac actions, and the widgets' Macs.
         "continoid.mac_actions", "continoid.widgets",
-        // Text messages: which permissions it asked for.
-        "continoid.sms.asked",
+        // Text messages and Calls: which permissions were asked for; developer switches.
+        "continoid.sms.asked", "continoid.dialer.asked", "continoid_developer",
+        // Install defaults generation: cleared only by Everything.
+        "continoid.install",
+        // Connect anywhere and agents: cleared only by Everything.
+        "continoid.connect", "continoid.agents", "continoid.agents.grants",
         // v0.10 settings sync: records, switches and choices; first-connect answers.
         "continoid.sync", "continoid.sync.answers",
         // Update all's saved run and Update all devices automatically's records: only Everything clears them.
@@ -56,6 +60,10 @@ class LocalDataResetTest {
         ResetRoot.NO_BACKUP to "connect-core-state.json",
         // Phone control grants: only Everything (with the pairings) clears them.
         ResetRoot.NO_BACKUP to "phone-control-grants.json",
+        ResetRoot.NO_BACKUP to "agents/audit/log.txt",
+        ResetRoot.NO_BACKUP to "file-resume.json",
+        ResetRoot.NO_BACKUP to "phone-quiet-state.json",
+        ResetRoot.NO_BACKUP to "call-media-mute.json",
         ResetRoot.CACHE to "diagnostics/Continoid-Diagnostics.json",
         ResetRoot.CACHE to "updates/continoid-610.apk",
         ResetRoot.CACHE to "perf-test/bench.bin",
@@ -70,6 +78,8 @@ class LocalDataResetTest {
         preferences.forEach { context.getSharedPreferences(it, Context.MODE_PRIVATE).edit().putString("seed", it).commit() }
         files.forEach { (root, path) -> File(roots.getValue(root), path).apply { parentFile!!.mkdirs(); writeText(path) } }
         aliases += LocalDataReset.IDENTITY_ALIAS
+        aliases += LocalDataReset.CONNECT_WRAP_ALIAS
+        aliases += LocalDataReset.CONNECT_NODE_ALIAS
         aliases += "someone.else"
     }
 
@@ -118,7 +128,8 @@ class LocalDataResetTest {
         assertState(
             setOf(
                 "continoid.settings", "continoid.ui", "continoid.remote", "continoid.screenshot", "continoid.attach", "continoid.widgets", "continoid.updates",
-                "continoid.places", "continoid.setup", "continoid_onboarding", "continoid.sms.asked", "continoid.sync",
+                "continoid.places", "continoid.setup", "continoid_onboarding", "continoid.sms.asked", "continoid.dialer.asked", "continoid_developer",
+                "continoid.sync",
             ),
             emptySet(),
         )
@@ -132,6 +143,8 @@ class LocalDataResetTest {
         reset(ResetChoice.EVERYTHING)
         assertState(preferences.toSet(), files.map { it.second }.toSet() - "kept.txt")
         assertFalse(LocalDataReset.IDENTITY_ALIAS in aliases)
+        assertFalse(LocalDataReset.CONNECT_WRAP_ALIAS in aliases)
+        assertFalse(LocalDataReset.CONNECT_NODE_ALIAS in aliases)
         assertTrue("someone.else" in aliases)
         // Sessions close before anything is deleted.
         assertEquals(ResetHook.DISCONNECT, hooks.first())

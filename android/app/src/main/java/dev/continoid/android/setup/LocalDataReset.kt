@@ -112,8 +112,10 @@ enum class ResetItem(val key: String, val targets: List<ResetTarget>) {
             ResetTarget.Preferences("continoid.attach"),
             // v0.9: which Mac each home screen widget controls.
             ResetTarget.Preferences("continoid.widgets"),
-            // Text messages: which permissions it has asked for (to tell a refusal for good apart).
+            // Text messages and Calls: which permissions were asked for (to tell a refusal for good apart).
             ResetTarget.Preferences("continoid.sms.asked"),
+            ResetTarget.Preferences("continoid.dialer.asked"),
+            ResetTarget.Preferences(dev.continoid.android.DeveloperMenu.PREFERENCES),
         ),
     ),
     UPDATE_CHANNEL("channel", listOf(ResetTarget.Preferences("continoid.updates"))),
@@ -128,18 +130,36 @@ enum class ResetItem(val key: String, val targets: List<ResetTarget>) {
             // Which Macs may control this phone, bound to their keys: kept, a Mac paired again after Everything would get
             // its old grant back without being asked (security review 1.0).
             ResetTarget.Path(ResetRoot.NO_BACKUP, dev.continoid.android.control.PhoneControlGrants.FILE_NAME),
+            // Agent metadata, grants, asks and audit logs.
+            ResetTarget.Preferences("continoid.agents"),
+            ResetTarget.Preferences("continoid.agents.grants"),
+            ResetTarget.Path(ResetRoot.NO_BACKUP, "agents"),
+            // Transfer resume records, Phone quiet state and call media mute journal.
+            ResetTarget.Path(ResetRoot.NO_BACKUP, "file-resume.json"),
+            ResetTarget.Path(ResetRoot.NO_BACKUP, "file-resume.json.tmp"),
+            ResetTarget.Path(ResetRoot.NO_BACKUP, dev.continoid.android.focus.AndroidPhoneQuietPlatform.FILE_NAME),
+            ResetTarget.Path(ResetRoot.NO_BACKUP, dev.continoid.android.focus.AndroidPhoneQuietPlatform.FILE_NAME + ".tmp"),
+            ResetTarget.Path(ResetRoot.NO_BACKUP, "call-media-mute.json"),
+            ResetTarget.Path(ResetRoot.NO_BACKUP, "call-media-mute.json.tmp"),
             // Settings sync's first-connect answers belong with the pairings: Reset > Settings keeps them.
             ResetTarget.Preferences(dev.continoid.android.sync.SettingsSyncController.ANSWER_PREFERENCES),
         ),
     ),
     IDENTITY(
         "identity",
-        listOf(ResetTarget.Preferences("continoid"), ResetTarget.KeystoreAlias(LocalDataReset.IDENTITY_ALIAS)),
+        listOf(
+            ResetTarget.Preferences("continoid"),
+            ResetTarget.Preferences(DefaultsGeneration.PREFERENCES),
+            ResetTarget.KeystoreAlias(LocalDataReset.IDENTITY_ALIAS),
+            ResetTarget.KeystoreAlias(LocalDataReset.CONNECT_NODE_ALIAS),
+        ),
     ),
     RECONNECT_ADDRESSES(
         "reconnect",
         listOf(
             ResetTarget.Preferences("continoid.reconnect"),
+            ResetTarget.Preferences("continoid.connect"),
+            ResetTarget.KeystoreAlias(LocalDataReset.CONNECT_WRAP_ALIAS),
             // Connect anywhere's relay round trips and warm relay (docs/connect-anywhere-latency.md).
             ResetTarget.Path(ResetRoot.NO_BACKUP, "connect-core-state.json"),
             ResetTarget.Path(ResetRoot.NO_BACKUP, "connect-core-state.json.tmp"),
@@ -189,7 +209,9 @@ class LocalDataReset(private val environment: ResetEnvironment) {
         val root = environment.directory(target.root)
         val file = if (target.path.isEmpty()) root else File(root, target.path)
         // Never follow a path out of the app's own directories.
-        if (!file.canonicalPath.startsWith(root.canonicalPath)) return
+        val rootPath = root.canonicalPath
+        val targetPath = file.canonicalPath
+        if (targetPath != rootPath && !targetPath.startsWith(rootPath + File.separator)) return
         if (target.path.isEmpty()) {
             file.listFiles()?.filterNot { it.name in target.except }?.forEach { it.deleteRecursively() }
         } else {
@@ -199,6 +221,8 @@ class LocalDataReset(private val environment: ResetEnvironment) {
 
     companion object {
         const val IDENTITY_ALIAS = "continoid.identity.p256.v1"
+        const val CONNECT_WRAP_ALIAS = "continoid.connect.wrap.v1"
+        const val CONNECT_NODE_ALIAS = "continoid.connect.node.p256.v1"
 
         fun items(choice: ResetChoice): List<ResetItem> = when (choice) {
             ResetChoice.ACTIVITY_AND_LOGS -> listOf(ResetItem.ACTIVITY, ResetItem.DIAGNOSTICS, ResetItem.TRANSFER_HISTORY, ResetItem.LOG_FILES)

@@ -15,7 +15,10 @@ import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.util.concurrent.Executor
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** One pipe a pasting app reads from while the data arrives from the Mac. */
 internal interface ClipPipe {
@@ -33,14 +36,23 @@ internal fun interface ClipPipeFactory {
 internal object ReliableClipPipeFactory : ClipPipeFactory {
     override fun create(): ClipPipe {
         val (read, write) = ParcelFileDescriptor.createReliablePipe()
+        val closed = AtomicBoolean(false)
+        val rawOutput = FileOutputStream(write.fileDescriptor)
         return object : ClipPipe {
             override val readSide = read
-            override val output: OutputStream = FileOutputStream(write.fileDescriptor)
+            override val output: OutputStream = object : OutputStream() {
+                override fun write(b: Int) = rawOutput.write(b)
+                override fun write(b: ByteArray, off: Int, len: Int) = rawOutput.write(b, off, len)
+                override fun flush() = rawOutput.flush()
+                override fun close() = finish()
+            }
             override fun finish() {
-                runCatching { output.flush() }
+                if (!closed.compareAndSet(false, true)) return
+                runCatching { rawOutput.flush() }
                 runCatching { write.close() }
             }
             override fun fail(message: String) {
+                if (!closed.compareAndSet(false, true)) return
                 runCatching { write.closeWithError(message) }.onFailure { runCatching { write.close() } }
             }
         }
@@ -112,16 +124,36 @@ class ClipboardContentProvider : ContentProvider() {
             is ClipOpen.Failed -> throw FileNotFoundException(failureMessage(result.code))
             is ClipOpen.Streaming -> {
                 val pipe = pipeFactory.create()
-                executor.execute {
-                    try {
-                        result.stream.copyTo(pipe.output)
-                        pipe.finish()
-                    } catch (error: ClipStreamException) {
-                        pipe.fail(failureMessage(error.code))
-                    } catch (_: Exception) {
-                        // The reading app went away; the transfer itself carries on into the cache.
-                        pipe.fail(failureMessage(ClipErrorCode.CANCELLED))
+                val submitted = try {
+                    executor.execute {
+                        var settled = false
+                        try {
+                            result.stream.copyTo(pipe.output)
+                            settled = true
+                            pipe.finish()
+                        } catch (error: ClipStreamException) {
+                            settled = true
+                            pipe.fail(failureMessage(error.code))
+                        } catch (_: Exception) {
+                            // The reading app went away; the transfer itself carries on into the cache.
+                            settled = true
+                            pipe.fail(failureMessage(ClipErrorCode.CANCELLED))
+                        } finally {
+                            if (!settled) pipe.fail(failureMessage(ClipErrorCode.UNAVAILABLE))
+                        }
                     }
+                    true
+                } catch (_: java.util.concurrent.RejectedExecutionException) {
+                    false
+                } catch (error: Throwable) {
+                    pipe.fail(failureMessage(ClipErrorCode.UNAVAILABLE))
+                    runCatching { pipe.readSide.close() }
+                    throw error
+                }
+                if (!submitted) {
+                    pipe.fail(failureMessage(ClipErrorCode.UNAVAILABLE))
+                    runCatching { pipe.readSide.close() }
+                    throw FileNotFoundException("Too many concurrent clipboard streams")
                 }
                 pipe.readSide
             }
@@ -138,9 +170,17 @@ class ClipboardContentProvider : ContentProvider() {
         /** Tests replace the inbox, the pipe and the thread the copy runs on. */
         @Volatile var backendOverride: ClipProviderBackend? = null
         @Volatile var pipeFactory: ClipPipeFactory = ReliableClipPipeFactory
-        @Volatile var executor: Executor = Executors.newCachedThreadPool { runnable ->
-            Thread(runnable, "continoid-clipboard-pipe").apply { isDaemon = true }
-        }
+        @Volatile var executor: Executor = ThreadPoolExecutor(
+            MAX_PIPE_THREADS,
+            MAX_PIPE_THREADS,
+            60L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(MAX_QUEUED_PIPES),
+            { runnable -> Thread(runnable, "continoid-clipboard-pipe").apply { isDaemon = true } },
+            ThreadPoolExecutor.AbortPolicy(),
+        ).apply { allowCoreThreadTimeOut(true) }
+        private const val MAX_PIPE_THREADS = 8
+        private const val MAX_QUEUED_PIPES = 32
 
         fun failureMessage(code: String): String = when (code) {
             ClipErrorCode.NOT_CONNECTED -> "The other device is not connected"

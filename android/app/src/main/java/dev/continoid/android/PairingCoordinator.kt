@@ -287,8 +287,10 @@ class PairingCoordinator(
         sendTo = { id, kind, payload -> sendQuickPayloadTo(sessionFor(id), kind, payload) },
         linksOpenFor = { id -> linksOpenSupported(id) },
         sessionIdFor = { id -> shareSessionId(id) },
+        selectedDeviceId = { registry.target(selectedDeviceId) },
     )
     private val registry = SessionRegistry<Session>(localDeviceId)
+    private val forgettingDeviceIds = ConcurrentHashMap.newKeySet<String>()
     private val devicePresence = DevicePresenceStore()
     private val notificationDispatchLock = Any()
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -744,7 +746,7 @@ class PairingCoordinator(
     private val pingAlerts = DeviceRateLimit(ALERT_INTERVAL_MILLIS)
     private val codeLinkRequests = DeviceRateLimit(ALERT_INTERVAL_MILLIS)
     private val remoteCallRequest = RemoteCallRequest(appContext)
-    private var lastRemoteCallRequestAt = 0L
+    private val lastRemoteCallRequestAtByDevice = ConcurrentHashMap<String, Long>()
     private val clipboardCache = ClipboardCache(java.io.File(appContext.noBackupFilesDir, CLIPBOARD_CACHE_DIRECTORY))
 
     /** Clips from the Macs: offers, the cache and the content provider's backend. */
@@ -1578,9 +1580,14 @@ class PairingCoordinator(
     /** Codes match on the prompt shown with [token]; another pairing's prompt is never confirmed by it. */
     fun confirm(token: String) {
         scope.launch {
-            val current = pairingSlot.withToken(token) { it.token } ?: return@launch
-            if (current.code == null || current.pairingKey == null) return@launch
-            confirm(current)
+            val current = pairingSlot.locked {
+                val owned = pairingSlot.withToken(token) { it.token } ?: return@locked null
+                if (owned.code == null || owned.pairingKey == null || pairingSlot.current !== owned ||
+                    owned.localConfirmed || owned.closed || !owned.localConfirmStarted.compareAndSet(false, true)
+                ) return@locked null
+                owned
+            } ?: return@launch
+            sendConfirm(current)
             refreshVerification(current)
         }
     }
@@ -1647,50 +1654,58 @@ class PairingCoordinator(
     }
 
     /** Disconnects one device; the others stay connected. The link comes back through the normal reconnect, as before. */
-    fun disconnect(deviceId: String) {
+    fun disconnect(deviceId: String) = disconnect(deviceId, forgetting = false)
+
+    private fun disconnect(deviceId: String, forgetting: Boolean) {
         val current = registry.session(deviceId) ?: return
         registry.remove(current)
         current.dropReason = "user_disconnect"
         current.close()
-        deviceDisconnected(deviceId, "user_disconnect", current.agentSessionToken)
+        deviceDisconnected(deviceId, "user_disconnect", current.agentSessionToken, forgetting = forgetting)
     }
 
     fun forget(deviceId: String) {
-        screenListener?.disconnected(deviceId)
-        displayListener?.disconnected(deviceId)
-        // An agent's grants, questions, requests and activity go with it.
-        if (isAgent(deviceId)) agents.forget(deviceId)
-        // Its partials go too, the one arriving now included (files_resume_draft1).
-        incomingFiles.entries.filter { transferDevices[it.key] == deviceId }.forEach { (id, transfer) ->
-            if (incomingFiles.remove(id, transfer)) endIncoming(transfer, keep = false)
+        forgettingDeviceIds.add(deviceId)
+        try {
+            screenListener?.disconnected(deviceId)
+            displayListener?.disconnected(deviceId)
+            disconnect(deviceId, forgetting = true)
+            // An agent's grants, questions, requests and activity go with it.
+            if (isAgent(deviceId)) agents.forget(deviceId)
+            // Its partials go too, the one arriving now included (files_resume_draft1).
+            incomingFiles.entries.filter { transferDevices[it.key] == deviceId }.forEach { (id, transfer) ->
+                if (incomingFiles.remove(id, transfer)) endIncoming(transfer, keep = false)
+            }
+            synchronized(resumeLock) { partialsChanged(resumeStore.forget(deviceId)) }
+            interruptedFiles.entries.removeIf { it.value.deviceId == deviceId }
+            resumePeers -= deviceId
+            held.release(deviceId)
+            folderJournals.deleteForPeer(deviceId).forEach { record -> record.header.oneOffTree?.let(placesStore::releaseOneOff) }
+            folderSender.forget(deviceId)
+            outgoingOwnershipChanged()
+            mutableFileTransfers.update { transfers -> transfers.filterValues { it.kind != TransferKind.FOLDER || it.active || it.deviceId != deviceId } }
+            trust.remove(deviceId)
+            connectStore.forget(deviceId)
+            reconnect.forget(deviceId)
+            settings.removeDevice(deviceId)
+            macActions.forget(deviceId)
+            health.forget(deviceId)
+            recordFocus(focusSync.forget(deviceId))
+            settingsSync.forget(deviceId)
+            dialer.forget(deviceId)
+            val anyPhoneQuietLeft = trust.trustedDeviceIds.value.any { !isAgent(it) && settings.isEnabled(ContinoidFeature.PHONE_QUIET, it) }
+            phoneQuiet.forget(deviceId, stillAvailableElsewhere = anyPhoneQuietLeft)
+            phoneQuietPeers.remove(deviceId)
+            callControlsPeers.remove(deviceId)
+            lastRemoteCallRequestAtByDevice.remove(deviceId)
+            phoneControlForget(deviceId)
+            autoClipboardTracker.clear(deviceId)
+            clearClipboardCache()
+            syncConnectPeers()
+            ContinoidLogging.i(LogCategory.CONNECTION, "PAIRING revoked peerId=${deviceId.take(8)}")
+        } finally {
+            forgettingDeviceIds.remove(deviceId)
         }
-        synchronized(resumeLock) { partialsChanged(resumeStore.forget(deviceId)) }
-        interruptedFiles.entries.removeIf { it.value.deviceId == deviceId }
-        resumePeers -= deviceId
-        held.release(deviceId)
-        folderJournals.deleteForPeer(deviceId).forEach { record -> record.header.oneOffTree?.let(placesStore::releaseOneOff) }
-        folderSender.forget(deviceId)
-        outgoingOwnershipChanged()
-        mutableFileTransfers.update { transfers -> transfers.filterValues { it.kind != TransferKind.FOLDER || it.active || it.deviceId != deviceId } }
-        trust.remove(deviceId)
-        connectStore.forget(deviceId)
-        reconnect.forget(deviceId)
-        settings.removeDevice(deviceId)
-        macActions.forget(deviceId)
-        health.forget(deviceId)
-        recordFocus(focusSync.forget(deviceId))
-        settingsSync.forget(deviceId)
-        dialer.forget(deviceId)
-        val anyPhoneQuietLeft = trust.trustedDeviceIds.value.any { !isAgent(it) && settings.isEnabled(ContinoidFeature.PHONE_QUIET, it) }
-        phoneQuiet.forget(deviceId, stillAvailableElsewhere = anyPhoneQuietLeft)
-        phoneQuietPeers.remove(deviceId)
-        callControlsPeers.remove(deviceId)
-        phoneControlForget(deviceId)
-        autoClipboardTracker.clear(deviceId)
-        clearClipboardCache()
-        disconnect(deviceId)
-        syncConnectPeers()
-        ContinoidLogging.i(LogCategory.CONNECTION, "PAIRING revoked peerId=${deviceId.take(8)}")
     }
 
     fun updateDeviceName(value: String) {
@@ -3137,6 +3152,7 @@ class PairingCoordinator(
     private fun receiveDisplayFrame(current: Session, message: Message) {
         if (!registry.isActive(current) || message.sessionId != current.id) return
         val key = current.pairingKey ?: return
+        if (!isFeatureAvailable(ContinoidFeature.SCREEN_CONTROL, current.remoteDeviceId)) return
         val listener = displayListener ?: return
         val data = Crypto.decrypt(key, message.nonce ?: return, message.ciphertext ?: return) ?: return
         listener.frame(current.remoteDeviceId, data)
@@ -4196,7 +4212,7 @@ class PairingCoordinator(
     }
 
     /** One device's session ended: only its state, transfers and clipboard fetches go, and its reconnect starts. */
-    private fun deviceDisconnected(deviceId: String, reason: String, agentSessionToken: String, handoff: Boolean = false) {
+    private fun deviceDisconnected(deviceId: String, reason: String, agentSessionToken: String, handoff: Boolean = false, forgetting: Boolean = false) {
         scope.launch(Dispatchers.Main.immediate) { callQuietHub.disconnected(deviceId) }
         dev.continoid.android.connect.ConnectTiming.mark("app.disconnected", deviceId, reason)
         cancelTransfers(deviceId)
@@ -4228,12 +4244,13 @@ class PairingCoordinator(
         phoneQuietPeers.remove(deviceId)
         callControlsPeers.remove(deviceId)
         health.disconnected(deviceId, reason, System.currentTimeMillis())
-        syncConnectPeers()
+        val skipReconnect = forgetting || deviceId in forgettingDeviceIds
+        if (!skipReconnect) syncConnectPeers()
         // The power state at the moment of the drop: Doze, screen, saver, standby bucket, exemption.
         diagnostics.record("transport", "disconnected", reason, device = deviceId, detail = PowerFacts.summary(appContext))
         ContinoidLogging.i(LogCategory.CONNECTION, "TRANSPORT disconnected peerId=${deviceId.take(8)} reason=$reason")
         publish()
-        if (!reconnecting || deviceId !in trust.trustedDeviceIds.value) return
+        if (skipReconnect || !reconnecting || deviceId !in trust.trustedDeviceIds.value) return
         reconnect.disconnected(deviceId)
         if (handoff) reconnect.dialEverywhere(deviceId, "usb_detached")
         synchronized(discoveryLock) { discoveryWindowStart = SystemClock.elapsedRealtime() }
@@ -4543,7 +4560,8 @@ class PairingCoordinator(
             sameSession = message.sessionId == current.id,
             hasEnvelopeKey = key != null,
             tagged = message.tag != null,
-            tagValid = { key != null && SessionSecurity.tagMatches(key, current.remoteDeviceId, message) },
+            allowUntaggedCancel = current.initiatedLocally && current.committed && !current.remoteConfirmed,
+            tagValid = { key != null && SessionSecurity.tagMatches(key, current.remoteWireId, message) },
         )
         val reason = when (verdict) {
             FrameVerdict.ADMIT -> return true
@@ -4633,21 +4651,38 @@ class PairingCoordinator(
                     current.close()
                     return
                 }
+                val rawOfferDeviceId = message.deviceId
+                val normalizedOfferId = if (rawOfferDeviceId != null) {
+                    PairingRules.canonicalRemoteDeviceId(rawOfferDeviceId, localDeviceId)
+                } else {
+                    null
+                }
+                if (rawOfferDeviceId == null || normalizedOfferId == null) {
+                    ContinoidLogging.w(LogCategory.CONNECTION, "PAIRING malformed offer closed")
+                    diagnostics.record("pairing", "inbound_refused", "malformed")
+                    current.failure = PairingFailure.INVALID
+                    current.dropReason = "malformed_offer"
+                    current.close()
+                    return
+                }
                 current.id = message.sessionId
                 current.peerName = sanitizedPeerName(message.deviceName, "Android device")
                 current.remoteProtocol = message.protocolVersion ?: 1L
-                val trusted = message.deviceId?.let { trust.identityKey(it) != null } == true
+                val trusted = trust.identityKey(normalizedOfferId) != null
                 // Both ends started pairing with each other: one deterministic dial goes on (docs/protocol.md).
-                val offerCheck = message.deviceId?.let {
-                    crossedCheck(it, current.remoteHost, committedOffer = message.publicKey == null && message.commitment != null, tunnel = current.tunnel != null)
-                }
-                val crossed = offerCheck?.crossed ?: CrossedPairing.NONE
+                val offerCheck = crossedCheck(
+                    normalizedOfferId,
+                    current.remoteHost,
+                    committedOffer = message.publicKey == null && message.commitment != null,
+                    tunnel = current.tunnel != null,
+                )
+                val crossed = offerCheck.crossed
                 if (crossed != CrossedPairing.NONE) {
-                    ContinoidLogging.i(LogCategory.CONNECTION, "PAIRING crossed peer=${message.deviceId!!.take(8)} answer=${crossed == CrossedPairing.ANSWER}")
-                    diagnostics.record("pairing", "crossed", if (crossed == CrossedPairing.ANSWER) "answered" else "kept_own", device = message.deviceId)
+                    ContinoidLogging.i(LogCategory.CONNECTION, "PAIRING crossed peer=${normalizedOfferId.take(8)} answer=${crossed == CrossedPairing.ANSWER}")
+                    diagnostics.record("pairing", "crossed", if (crossed == CrossedPairing.ANSWER) "answered" else "kept_own", device = normalizedOfferId)
                 }
                 val verdict = PairingRules.offerVerdict(
-                    message.deviceId, message.publicKey, message.commitment, current.remoteProtocol, trusted,
+                    normalizedOfferId, message.publicKey, message.commitment, current.remoteProtocol, trusted,
                     arming.isArmed() || crossed == CrossedPairing.ANSWER,
                 ).let { if (crossed == CrossedPairing.KEEP_OWN && it == OfferVerdict.ANSWER) OfferVerdict.NOT_ARMED else it }
                 if (verdict == OfferVerdict.MALFORMED) {
@@ -4658,7 +4693,8 @@ class PairingCoordinator(
                     current.close()
                     return
                 }
-                current.remoteDeviceId = message.deviceId!!
+                current.wireRemoteDeviceId = rawOfferDeviceId
+                current.remoteDeviceId = normalizedOfferId
                 when (verdict) {
                     OfferVerdict.NEEDS_PROTOCOL_2 -> {
                         refuseOffer(current, PairingCancelReason.NEEDS_PROTOCOL_2)
@@ -4683,7 +4719,7 @@ class PairingCoordinator(
                     ContinoidLogging.w(LogCategory.CONNECTION, "PAIRING rejected: too many pairing attempts")
                     return refuseOffer(current, PairingCancelReason.RATE_LIMITED)
                 }
-                if (offerCheck?.yields == true && !yieldOwnPairing(current, offerCheck)) {
+                if (offerCheck.yields && !yieldOwnPairing(current, offerCheck)) {
                     // The user started or cancelled a pairing since the check: that offer no longer counts as armed.
                     if (crossed == CrossedPairing.ANSWER || !arming.isArmed()) return refuseOffer(current, PairingCancelReason.NOT_ARMED)
                 }
@@ -4745,15 +4781,20 @@ class PairingCoordinator(
                     if (!current.initiatedLocally) failHandshake(current, PairingFailure.INVALID, "Unexpected pairing answer")
                     return
                 }
+                val rawRemoteId = message.deviceId
+                    ?: return failHandshake(current, PairingFailure.INVALID, "Invalid device ID")
+                val remoteId = PairingRules.canonicalRemoteDeviceId(rawRemoteId, localDeviceId)
+                    ?: return failHandshake(current, PairingFailure.INVALID, "Invalid or local device ID")
                 // A reconnect reached some other device at the old address: never prompt to pair it.
                 val expected = current.expectedDeviceId
-                if (expected != null && !expected.equals(message.deviceId, ignoreCase = true)) {
+                if (expected != null && !expected.equals(remoteId, ignoreCase = true)) {
                     current.dropReason = "wrong_device"
                     current.close()
                     return
                 }
                 current.peerName = sanitizedPeerName(message.deviceName, current.peerName)
-                current.remoteDeviceId = message.deviceId ?: return
+                current.wireRemoteDeviceId = rawRemoteId
+                current.remoteDeviceId = remoteId
                 current.remoteEphemeralKey = message.publicKey ?: return
                 current.answered = true
                 current.remoteProtocol = message.protocolVersion ?: 1L
@@ -4773,12 +4814,13 @@ class PairingCoordinator(
                 val identityKey = message.identityKey ?: return failHandshake(current, PairingFailure.INVALID, "Invalid pairing confirmation")
                 val proof = message.proof ?: return failHandshake(current, PairingFailure.INVALID, "Invalid pairing confirmation")
                 val signature = message.signature ?: return failHandshake(current, PairingFailure.INVALID, "Invalid pairing confirmation")
-                val pinnedKey = trust.identityKey(remoteId)
+                val normalizedRemoteId = remoteId.lowercase()
+                val pinnedKey = trust.identityKey(normalizedRemoteId)
                 if (pinnedKey != null && pinnedKey != identityKey) {
                     return failHandshake(current, PairingFailure.IDENTITY_CHANGED, "Pinned identity changed")
                 }
                 if (
-                    remoteId != current.remoteDeviceId || !Crypto.verifyConfirmationProof(
+                    normalizedRemoteId != current.remoteDeviceId.lowercase() || !Crypto.verifyConfirmationProof(
                         current.pairingKey!!,
                         current.id,
                         remoteId,
@@ -4895,23 +4937,22 @@ class PairingCoordinator(
             "battery.update" -> receiveBattery(current, message)
             "files.accept" -> message.transferId?.let {
                 if (folderSender.ownsFile(it)) folderSender.handleOuter(current.remoteDeviceId, message.kind, it, message.sequence)
-                else if (clipboardOutbox.handles(it)) clipboardOutbox.onAccepted(it)
+                else if (clipboardOutbox.handles(it)) clipboardOutbox.onAccepted(it, current.remoteDeviceId)
                 else if (ownsTransfer(current, it)) pendingFileAccepts.remove(it)?.complete(true)
             }
             "files.chunk.ack" -> message.transferId?.let {
                 if (folderSender.ownsFile(it) && registry.isActive(current) && message.sessionId == current.id) {
                     folderSender.handleOuter(current.remoteDeviceId, message.kind, it, message.sequence)
+                } else if (clipboardOutbox.handles(it)) {
+                    message.sequence?.let { sequence -> clipboardOutbox.onChunkAcknowledged(it, current.remoteDeviceId, sequence) }
                 } else if (ownsTransfer(current, it)) {
-                    // Fast transfers (FastTransfer.kt): single files and clipboard files from this phone are paced.
-                    message.sequence?.let { sequence ->
-                        outgoingPacers[it]?.acknowledged(it, sequence)
-                        clipboardOutbox.onChunkAcknowledged(it, sequence)
-                    }
+                    // Fast transfers (FastTransfer.kt): single files from this phone are paced.
+                    message.sequence?.let { sequence -> outgoingPacers[it]?.acknowledged(it, sequence) }
                 }
             }
             "files.complete.ack" -> message.transferId?.let {
                 if (folderSender.ownsFile(it)) folderSender.handleOuter(current.remoteDeviceId, message.kind, it, message.sequence)
-                else if (clipboardOutbox.handles(it)) clipboardOutbox.onCompleteAcknowledged(it)
+                else if (clipboardOutbox.handles(it)) clipboardOutbox.onCompleteAcknowledged(it, current.remoteDeviceId)
                 else if (ownsTransfer(current, it)) pendingFileCompletions.remove(it)?.complete(true)
             }
             "files.resume" -> receiveFileResume(current, message)
@@ -4947,7 +4988,7 @@ class PairingCoordinator(
             }
             "files.rejected" -> message.transferId?.let { transferId ->
                 if (folderSender.ownsFile(transferId)) return folderSender.handleOuter(current.remoteDeviceId, message.kind, transferId, null).let { }
-                if (clipboardOutbox.handles(transferId)) return clipboardOutbox.onCancelled(transferId)
+                if (clipboardOutbox.handles(transferId)) return clipboardOutbox.onCancelled(transferId, current.remoteDeviceId)
                 if (!ownsTransfer(current, transferId)) return
                 stopFileQueue(current.remoteDeviceId, appContext.getString(R.string.file_status_off_on, current.peerName))
                 pendingFileAccepts.remove(transferId)?.complete(false)
@@ -4975,8 +5016,11 @@ class PairingCoordinator(
                 }
                 clipboardInbox.handles(message.transferId) || clipboardOutbox.handles(message.transferId) -> {
                     val transferId = message.transferId!!
-                    clipboardInbox.onCancelled(transferId)
-                    clipboardOutbox.onCancelled(transferId)
+                    if (!clipboardInbox.isTransfer(transferId, current.remoteDeviceId) &&
+                        !clipboardOutbox.isTransfer(transferId, current.remoteDeviceId)
+                    ) return
+                    clipboardInbox.onCancelled(transferId, current.remoteDeviceId)
+                    clipboardOutbox.onCancelled(transferId, current.remoteDeviceId)
                     current.send(Message(kind = "files.cancel.ack", sessionId = current.id, transferId = transferId))
                 }
                 else -> receiveFileCancel(current, message.transferId)
@@ -5092,9 +5136,9 @@ class PairingCoordinator(
         }
     }
 
-    /** File transfer messages only count from the device the transfer belongs to. */
+    /** File transfer messages only count from the device the transfer belongs to (fail closed). */
     private fun ownsTransfer(current: Session, transferId: String): Boolean =
-        transferDevices[transferId]?.let { it == current.remoteDeviceId } ?: true
+        transferDevices[transferId] == current.remoteDeviceId
 
     private fun receiveNotificationDismiss(current: Session, message: Message) {
         if (!settings.isEnabled(ContinoidFeature.NOTIFICATIONS, current.remoteDeviceId)) {
@@ -5126,7 +5170,8 @@ class PairingCoordinator(
             return
         }
         val now = SystemClock.elapsedRealtime()
-        if (lastRemoteCallRequestAt != 0L && now - lastRemoteCallRequestAt < 3_000) {
+        val lastAt = lastRemoteCallRequestAtByDevice[current.remoteDeviceId] ?: 0L
+        if (lastAt != 0L && now - lastAt < 3_000) {
             current.send(Message(kind = "calls.rejected", sessionId = current.id, messageId = messageId))
             return
         }
@@ -5142,7 +5187,7 @@ class PairingCoordinator(
             current.send(Message(kind = "calls.rejected", sessionId = current.id, messageId = messageId))
             return
         }
-        lastRemoteCallRequestAt = now
+        lastRemoteCallRequestAtByDevice[current.remoteDeviceId] = now
         val result = remoteCallRequest.execute(number, settings.state.value.directCallsEnabled)
         current.send(Message(kind = result.wireKind, sessionId = current.id, messageId = messageId))
         diagnostics.record("calls", "request", outcome = result.name.lowercase())
@@ -5221,7 +5266,6 @@ class PairingCoordinator(
             diagnostics.record("clipboard", if (rich) "rich_received" else "text_received", "write_failed")
             ContinoidLogging.w(LogCategory.CLIPBOARD, "CLIPBOARD write failed")
             activityListener?.invoke(PeerEvent(PeerActivity.CLIPBOARD_RECEIVE_FAILED, current.remoteDeviceId, current.peerName, automatic = true))
-            current.send(Message(kind = "clipboard.ack", sessionId = current.id, messageId = messageId))
             return
         }
         // Remember what we wrote so our own clip-change event and the next resume read do not bounce it back.
@@ -5281,12 +5325,13 @@ class PairingCoordinator(
     private fun receiveClipboardError(current: Session, message: Message) {
         val plaintext = clipboardPlaintext(current, message) ?: return
         val (reference, code) = parseClipError(plaintext, message.transferId) ?: return
-        clipboardInbox.onError(reference.transferId, code)
+        clipboardInbox.onError(reference.transferId, code, current.remoteDeviceId)
     }
 
     /** A files.offer marked for the clipboard: never the Files path, prompt or Downloads. True when handled. */
     private fun receiveClipboardTransferOffer(current: Session, message: Message): Boolean {
         val transferId = message.transferId ?: return false
+        if (clipboardInbox.handles(transferId) && !clipboardInbox.isTransfer(transferId, current.remoteDeviceId)) return true
         if (!clipboardInbox.handles(transferId) && registry.state(current.remoteDeviceId)?.remoteClipboardFiles != true) return false
         val plaintext = clipboardPlaintext(current, message, consumeId = false) ?: return false
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return false
@@ -5314,9 +5359,10 @@ class PairingCoordinator(
 
     private fun receiveClipboardComplete(current: Session, message: Message) {
         val transferId = message.transferId ?: return
+        if (!clipboardInbox.isTransfer(transferId, current.remoteDeviceId)) return
         val plaintext = clipboardPlaintext(current, message) ?: return
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return
-        val sha256 = parseClipCompletion(payload, transferId) ?: return clipboardInbox.onError(transferId, ClipErrorCode.INVALID)
+        val sha256 = parseClipCompletion(payload, transferId) ?: return clipboardInbox.onError(transferId, ClipErrorCode.INVALID, current.remoteDeviceId)
         clipboardInbox.onComplete(SessionClipLink(current), transferId, sha256)
     }
 
@@ -5391,7 +5437,13 @@ class PairingCoordinator(
         val gallery = !current.agent && current.envelopeKey != null && payload.opt("galleryScreenshot") == true &&
             mimeType in setOf("image/png", "image/jpeg", "image/heic", "image/heif", "image/tiff")
         val resumable = !gallery && payload.opt("resumable") == true && FileResume.resumable(size) && current.resumeFiles
+        var duplicateTransfer = false
         val (admission, transfer) = synchronized(incomingFiles) {
+            val existingOwner = transferDevices[transferId]
+            if (incomingFiles.containsKey(transferId) || (existingOwner != null && existingOwner != deviceId)) {
+                duplicateTransfer = true
+                return@synchronized null to null
+            }
             // Only this device's partial of this very content, never a path or ID from the sender; its bytes are read
             // again and checked against the record before anything is offered. What it holds needs no new room.
             val kept = if (resumable) claimPartial(deviceId, transferId, size, hash, name, mimeType) else null
@@ -5418,6 +5470,13 @@ class PairingCoordinator(
                 null
             }
             admission to created
+        }
+        if (duplicateTransfer) {
+            val detail = JSONObject().put("version", 1).put("transferId", transferId).put("code", dev.continoid.android.folders.FolderCodes.BUSY)
+            val encrypted = Crypto.encrypt(current.pairingKey!!, detail.toString().toByteArray(Charsets.UTF_8))
+            current.send(Message(kind = "files.cancel", sessionId = current.id, messageId = UUID.randomUUID().toString(), transferId = transferId,
+                nonce = encrypted.nonce, ciphertext = encrypted.ciphertext))
+            return
         }
         if (admission != IncomingFileAdmission.Accept) {
             val code = if (admission is IncomingFileAdmission.NoSpace) {
@@ -5936,7 +5995,7 @@ class PairingCoordinator(
 
     /** An offer over a tunnel: a plain reconnect, protocol 2, from a device this phone already trusts. */
     private fun tunnelOfferAllowed(message: Message): Boolean = dev.continoid.android.connect.TunnelRules.offerAllowed(
-        trusted = message.deviceId?.let { trust.identityKey(it) != null } == true,
+        trusted = message.deviceId?.lowercase()?.let { trust.identityKey(it) != null } == true,
         committed = message.commitment != null || message.publicKey == null,
         protocolVersion = message.protocolVersion ?: 1L,
     )
@@ -6015,27 +6074,44 @@ class PairingCoordinator(
     }
 
     private fun confirm(current: Session) {
-        if (current.localConfirmed || current.closed) return
-        current.localConfirmed = true
+        if (current.localConfirmed || current.closed || !current.localConfirmStarted.compareAndSet(false, true)) return
+        sendConfirm(current)
+    }
+
+    private fun sendConfirm(current: Session) {
+        if (current.closed) {
+            current.localConfirmStarted.set(false)
+            return
+        }
+        val pairingKey = current.pairingKey ?: run {
+            current.localConfirmStarted.set(false)
+            return
+        }
         val identityKey = identity.publicKey()
-        current.send(
+        val sent = current.send(
             Message(
                 kind = "pairing.confirm",
                 sessionId = current.id,
                 deviceId = localDeviceId,
                 identityKey = identityKey,
-                proof = Crypto.confirmationProof(current.pairingKey!!, current.id, localDeviceId, identityKey),
+                proof = Crypto.confirmationProof(pairingKey, current.id, localDeviceId, identityKey),
                 signature = identity.sign(authTranscript(current)),
             ),
         )
+        if (!sent) {
+            current.localConfirmStarted.set(false)
+            return
+        }
+        current.localConfirmed = true
         completeIfConfirmed(current)
     }
 
     private fun authTranscript(current: Session): ByteArray {
+        val remote = current.wireRemoteDeviceId.ifEmpty { current.remoteDeviceId }
         val fields = if (current.initiatedLocally) {
-            listOf(localDeviceId, current.remoteDeviceId, current.localEphemeralKey, current.remoteEphemeralKey)
+            listOf(localDeviceId, remote, current.localEphemeralKey, current.remoteEphemeralKey)
         } else {
-            listOf(current.remoteDeviceId, localDeviceId, current.remoteEphemeralKey, current.localEphemeralKey)
+            listOf(remote, localDeviceId, current.remoteEphemeralKey, current.localEphemeralKey)
         }
         // On a Connect anywhere tunnel the signatures also bind the QUIC connection (its exporter),
         // so a relay or anyone in the middle cannot splice two tunnels together.
@@ -6083,7 +6159,7 @@ class PairingCoordinator(
         // before the session becomes active, so the reader is ready before anything can tell the peer about them.
         val sessionKey = current.pairingKey
         if (sessionKey != null && current.envelopeKey != null) {
-            current.allowBinaryFrames(SessionSecurity.fastFrameKey(sessionKey), current.tagSender, current.remoteDeviceId)
+            current.allowBinaryFrames(SessionSecurity.fastFrameKey(sessionKey), current.tagSender, current.remoteWireId)
         }
         val stale = { session: Session ->
             sessionLooksStale(session.heartbeatSupported, session.lastReceivedAtMillis, SystemClock.elapsedRealtime(), session.tunnel != null)
@@ -7519,6 +7595,8 @@ class PairingCoordinator(
         var id = ""
         @Volatile var peerName = "Device"
         var remoteDeviceId = ""
+        var wireRemoteDeviceId = ""
+        val remoteWireId: String get() = wireRemoteDeviceId.ifEmpty { remoteDeviceId }
         var remoteIdentityKey: String? = null
         var initiatedLocally = false
         var localEphemeralKey = ""
@@ -7561,6 +7639,7 @@ class PairingCoordinator(
 
         /** A reconnect (background or the user's) must reach this device; any other answer closes quietly. */
         @Volatile var expectedDeviceId: String? = null
+        val localConfirmStarted = AtomicBoolean(false)
         @Volatile var localConfirmed = false
         @Volatile var remoteConfirmed = false
 
@@ -7624,6 +7703,7 @@ class PairingCoordinator(
 
         /** Senders waiting for, or holding, the socket (everything but the media lane). */
         private val urgentSenders = java.util.concurrent.atomic.AtomicInteger(0)
+        private val lowPriorityLock = Object()
         @Volatile private var lastChunkAtMillis = 0L
 
         fun send(message: Message): Boolean {
@@ -7632,7 +7712,9 @@ class PairingCoordinator(
                 if (message.kind == "files.chunk") lastChunkAtMillis = SystemClock.elapsedRealtime()
                 return write(message)
             } finally {
-                urgentSenders.decrementAndGet()
+                if (urgentSenders.decrementAndGet() == 0) {
+                    synchronized(lowPriorityLock) { lowPriorityLock.notifyAll() }
+                }
             }
         }
 
@@ -7649,12 +7731,28 @@ class PairingCoordinator(
          * or control messages. They wait at most 2 seconds per message, so a long transfer cannot starve them.
          */
         fun sendLowPriority(message: Message): Boolean {
-            var waited = 0
-            while (waited < LOW_PRIORITY_MAX_WAIT_MILLIS &&
-                (urgentSenders.get() > 0 || SystemClock.elapsedRealtime() - lastChunkAtMillis < LOW_PRIORITY_CHUNK_GAP_MILLIS)
-            ) {
-                Thread.sleep(1)
-                waited++
+            val deadline = SystemClock.elapsedRealtime() + LOW_PRIORITY_MAX_WAIT_MILLIS
+            while (true) {
+                val now = SystemClock.elapsedRealtime()
+                if (now >= deadline) break
+                val waitMs = if (urgentSenders.get() > 0) {
+                    (deadline - now).coerceAtMost(LOW_PRIORITY_CHUNK_GAP_MILLIS)
+                } else {
+                    LOW_PRIORITY_CHUNK_GAP_MILLIS - (now - lastChunkAtMillis)
+                }
+                if (waitMs <= 0) break
+                var interrupted = false
+                synchronized(lowPriorityLock) {
+                    if (urgentSenders.get() > 0 || SystemClock.elapsedRealtime() - lastChunkAtMillis < LOW_PRIORITY_CHUNK_GAP_MILLIS) {
+                        try {
+                            lowPriorityLock.wait(waitMs)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            interrupted = true
+                        }
+                    }
+                }
+                if (interrupted) return false
             }
             return write(message)
         }
@@ -7683,7 +7781,9 @@ class PairingCoordinator(
                     result.isSuccess
                 }
             } finally {
-                urgentSenders.decrementAndGet()
+                if (urgentSenders.decrementAndGet() == 0) {
+                    synchronized(lowPriorityLock) { lowPriorityLock.notifyAll() }
+                }
             }
         }
 

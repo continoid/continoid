@@ -112,6 +112,18 @@ internal data class PairingPosition(
  * its key before the dialler's key is revealed, and the dialler committed to its key before it saw the answer.
  */
 internal object PairingRules {
+    /**
+     * Validates a peer's device ID from `pairing.offer` or `pairing.answer`: canonical UUID syntax
+     * (case-insensitive) and distinct from [localDeviceId]. Returns the lowercased ID, or null.
+     */
+    fun canonicalRemoteDeviceId(deviceId: String?, localDeviceId: String): String? {
+        if (deviceId == null) return null
+        val lower = deviceId.lowercase()
+        val canonical = runCatching { java.util.UUID.fromString(deviceId).toString() }.getOrNull() ?: return null
+        if (canonical != lower || lower == localDeviceId.lowercase()) return null
+        return lower
+    }
+
     /** Only the end that was dialled takes an offer, once. */
     fun acceptsOffer(p: PairingPosition) = !p.initiatedLocally && !p.hasSessionKey && !p.holdsRemoteCommitment
 
@@ -190,14 +202,28 @@ internal object PairingRules {
 
     /**
      * Which frames reach the session. Before authentication only pairing frames do; a pairing.cancel that carries a
-     * tag must verify when this end already has the envelope key. After authentication every pairing frame is dropped
-     * except pairing.cancel on this session, and that one needs a valid tag when the session has an envelope key.
-     * Other frames need an authenticated session and, on protocol 2, a valid tag.
+     * tag must verify when this end already has the envelope key. An untagged pairing.cancel is accepted only when
+     * [allowUntaggedCancel] is true (e.g. a protocol 2 committed initiator waiting for the responder to process
+     * pairing.reveal). After authentication every pairing frame is dropped except pairing.cancel on this session,
+     * and that one needs a valid tag when the session has an envelope key. Other frames need an authenticated session
+     * and, on protocol 2, a valid tag.
      */
-    fun admitFrame(kind: String, authenticated: Boolean, sameSession: Boolean, hasEnvelopeKey: Boolean, tagged: Boolean, tagValid: () -> Boolean): FrameVerdict {
+    fun admitFrame(
+        kind: String,
+        authenticated: Boolean,
+        sameSession: Boolean,
+        hasEnvelopeKey: Boolean,
+        tagged: Boolean,
+        allowUntaggedCancel: Boolean = false,
+        tagValid: () -> Boolean,
+    ): FrameVerdict {
         if (SessionSecurity.allowedBeforeAuthentication(kind)) {
             if (!authenticated) {
-                return if (kind == CANCEL && tagged && hasEnvelopeKey && !tagValid()) FrameVerdict.BAD_TAG else FrameVerdict.ADMIT
+                return if (kind == CANCEL && hasEnvelopeKey && (!allowUntaggedCancel || tagged) && !tagValid()) {
+                    FrameVerdict.BAD_TAG
+                } else {
+                    FrameVerdict.ADMIT
+                }
             }
             if (kind != CANCEL) return FrameVerdict.PAIRING_AFTER_AUTHENTICATION
             if (!sameSession) return FrameVerdict.UNAUTHENTICATED

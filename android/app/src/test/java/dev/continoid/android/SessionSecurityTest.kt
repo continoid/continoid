@@ -217,11 +217,24 @@ class SessionSecurityTest {
         assertEquals(FrameVerdict.UNAUTHENTICATED, verdict("pairing.cancel", same = false))
         // A protocol 1 session has no envelope key: its cancel is taken as before.
         assertEquals(FrameVerdict.ADMIT, verdict("pairing.cancel", key = false, tagged = false, valid = false))
-        // Before authentication: pairing frames pass; a tagged cancel must verify once there is a key.
+        // Before authentication: pairing frames pass; once an envelope key exists, pairing.cancel must carry a valid tag
+        // unless the caller explicitly permits an untagged cancel (protocol 2 commit race before the responder confirms).
         assertEquals(FrameVerdict.ADMIT, verdict("pairing.confirm", authenticated = false, tagged = false))
-        assertEquals(FrameVerdict.ADMIT, verdict("pairing.cancel", authenticated = false, tagged = false, valid = false))
+        assertEquals(FrameVerdict.BAD_TAG, verdict("pairing.cancel", authenticated = false, tagged = false, valid = false))
         assertEquals(FrameVerdict.BAD_TAG, verdict("pairing.cancel", authenticated = false, valid = false))
         assertEquals(FrameVerdict.ADMIT, verdict("pairing.cancel", authenticated = false, key = false, valid = false))
+        assertEquals(
+            FrameVerdict.ADMIT,
+            PairingRules.admitFrame("pairing.cancel", authenticated = false, sameSession = true, hasEnvelopeKey = true, tagged = false, allowUntaggedCancel = true) { false },
+        )
+        assertEquals(
+            FrameVerdict.BAD_TAG,
+            PairingRules.admitFrame("pairing.cancel", authenticated = false, sameSession = true, hasEnvelopeKey = true, tagged = true, allowUntaggedCancel = true) { false },
+        )
+        assertEquals(
+            FrameVerdict.BAD_TAG,
+            PairingRules.admitFrame("pairing.cancel", authenticated = true, sameSession = true, hasEnvelopeKey = true, tagged = false, allowUntaggedCancel = true) { false },
+        )
         // Everything else needs an authenticated session and a valid tag.
         assertEquals(FrameVerdict.UNAUTHENTICATED, verdict("clipboard.update", authenticated = false))
         assertEquals(FrameVerdict.BAD_TAG, verdict("clipboard.update", valid = false))
@@ -411,5 +424,19 @@ class SessionSecurityTest {
         assertTrue(target.ownDialNotArmed())
         assertFalse("only once", target.ownDialNotArmed())
         assertEquals(CrossedPairing.NONE, PairingRules.crossedPairing(phone, mac, "192.168.29.148", target, ownPending = true, committedOffer = true))
+    }
+
+    @Test
+    fun canonicalRemoteDeviceIdAcceptsCanonicalUuidAndRejectsInvalidOrSelf() {
+        val local = "5dfae7ce-0000-4000-8000-000000000000"
+        val peer = "09cdc5a3-0000-4000-8000-000000000000"
+        assertEquals(peer, PairingRules.canonicalRemoteDeviceId(peer, local))
+        assertEquals(peer, PairingRules.canonicalRemoteDeviceId(peer.uppercase(), local))
+        assertEquals(null, PairingRules.canonicalRemoteDeviceId(local, local))
+        assertEquals(null, PairingRules.canonicalRemoteDeviceId(local.uppercase(), local))
+        assertEquals(null, PairingRules.canonicalRemoteDeviceId(null, local))
+        assertEquals(null, PairingRules.canonicalRemoteDeviceId("", local))
+        assertEquals(null, PairingRules.canonicalRemoteDeviceId("mac", local))
+        assertEquals(null, PairingRules.canonicalRemoteDeviceId("1-2-3-4-5", local))
     }
 }

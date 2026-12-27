@@ -49,14 +49,15 @@ internal class TransferPowerLock(context: Context, private val scope: CoroutineS
                 wifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF)?.let(::add)
             }
         }
-        wakeLock = runCatching {
+        val wake = runCatching {
             power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "continoid:transfer")?.apply {
                 setReferenceCounted(false)
                 acquire(WAKE_TIMEOUT_MILLIS)
             }
         }.getOrNull()
-        held = wifiLocks.isNotEmpty()
-        ContinoidLogging.i(LogCategory.FILES, "POWER transfer locks wifi=${wifiLocks.size} wake=${wakeLock?.isHeld == true}")
+        wakeLock = wake
+        held = wifiLocks.isNotEmpty() || wake?.isHeld == true
+        ContinoidLogging.i(LogCategory.FILES, "POWER transfer locks wifi=${wifiLocks.size} wake=${wake?.isHeld == true}")
     }
 
     @Synchronized fun release(holder: String) {

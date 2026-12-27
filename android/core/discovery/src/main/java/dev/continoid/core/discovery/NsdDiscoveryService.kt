@@ -110,8 +110,16 @@ class NsdDiscoveryService(
         }
     }
 
+    fun shutdown() {
+        stop()
+        worker.shutdown()
+    }
+
     private fun post(block: () -> Unit) {
-        worker.execute { runCatching(block).onFailure { DiscoveryLog.w("DISCOVERY call failed", it) } }
+        if (worker.isShutdown) return
+        runCatching {
+            worker.execute { runCatching(block).onFailure { DiscoveryLog.w("DISCOVERY call failed", it) } }
+        }
     }
 
     private fun begin() {
@@ -182,7 +190,10 @@ class NsdDiscoveryService(
         }
         override fun onServiceFound(info: NsdServiceInfo) = post {
             if (owner != generation || info.serviceName == registeredServiceName) return@post
-            if (resolveQueue.none { it.serviceName == info.serviceName } && resolving != info.serviceName) {
+            if (resolveQueue.size < MAX_RESOLVE_QUEUE &&
+                resolveQueue.none { it.serviceName == info.serviceName } &&
+                resolving != info.serviceName
+            ) {
                 resolveQueue.addLast(info)
             }
             resolveNext()
@@ -232,8 +243,9 @@ class NsdDiscoveryService(
         val attributes = info.attributes.mapValues { it.value ?: byteArrayOf() }
         val parsed = DiscoveryTxtRecord.parse(info.serviceName, attributes)
         // A renamed copy of this phone's own service (name conflict after a restart) is not a peer.
-        if (parsed.deviceIdHint == identity.deviceId) return
+        if (parsed.deviceIdHint.equals(identity.deviceId, ignoreCase = true)) return
         val addresses = orderedAddresses(resolvedHosts(info))
+        if (parsed.key !in found && found.size >= MAX_FOUND_PEERS) return
         found[parsed.key] = parsed.copy(
             host = addresses.firstOrNull(),
             port = info.port.takeIf { it in 1..65535 },
@@ -259,6 +271,8 @@ class NsdDiscoveryService(
         private const val RESTART_GAP_MILLIS = 1_000L
         private const val PRUNE_AFTER_RESTART_MILLIS = 8_000L
         private const val RESOLVE_TIMEOUT_MILLIS = 10_000L
+        private const val MAX_FOUND_PEERS = 256
+        private const val MAX_RESOLVE_QUEUE = 128
 
         /** IPv4 first, then IPv6 that is not link-local (a link-local address needs a scope to dial). */
         fun orderedAddresses(addresses: List<InetAddress>): List<String> {

@@ -140,13 +140,13 @@ class LocalClipboardTest {
         val transferOffer = JSONObject(String(link.sent.last().second!!))
         assertEquals("files.offer", link.sent.last().first)
         assertEquals("clipboard", transferOffer.getString("purpose"))
-        outbox.onAccepted(transferId)
+        outbox.onAccepted(transferId, "mac")
         val chunks = link.sent.filter { it.first == "files.chunk" }
         assertEquals(3, chunks.size)
         assertEquals(data.toList(), chunks.flatMap { it.second!!.toList() })
         val completion = JSONObject(String(link.sent.last { it.first == "files.complete" }.second!!))
         assertEquals(sha256Base64(data), completion.getString("sha256"))
-        outbox.onCompleteAcknowledged(transferId)
+        outbox.onCompleteAcknowledged(transferId, "mac")
         assertTrue(!outbox.handles(transferId))
         scope.cancel()
     }

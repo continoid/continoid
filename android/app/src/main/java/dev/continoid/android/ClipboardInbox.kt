@@ -206,17 +206,27 @@ internal class ClipboardInbox(
 
     /** A clipboard-purpose files.offer: the answer to our fetch, or an eager push. Replies accept or cancel. */
     fun onTransferOffer(link: ClipboardLink, offer: ClipTransferOffer) {
+        var publish = false
         synchronized(lock) {
             val requested = transfers[offer.transferId]
             if (requested != null) {
+                if (requested.received.deviceId != link.deviceId) {
+                    link.send("files.cancel", offer.transferId)
+                    return
+                }
                 if (requested.state != State.REQUESTED || requested.offerId != offer.offerId ||
                     requested.item.index != offer.index || requested.item.size != offer.size ||
                     (offer.sha256 != null && requested.item.sha256 != null && offer.sha256 != requested.item.sha256)
                 ) {
                     failLocked(requested, ClipErrorCode.INVALID, notifyPeer = true)
-                    return
+                    publish = true
+                    return@synchronized
                 }
-                requested.begin()
+                if (!requested.begin()) {
+                    failLocked(requested, ClipErrorCode.UNAVAILABLE, notifyPeer = true)
+                    publish = true
+                    return@synchronized
+                }
                 link.send("files.accept", offer.transferId)
                 return
             }
@@ -230,11 +240,18 @@ internal class ClipboardInbox(
                 link.send("files.cancel", offer.transferId)
                 return
             }
-            pushedBytes += offer.size
             val inbound = register(offer.transferId, received!!, item!!, fetched = false)
-            inbound.begin()
+            if (!inbound.begin()) {
+                unregister(inbound)
+                inbound.fail(ClipErrorCode.UNAVAILABLE)
+                cache.discardItem(inbound.offerId, inbound.item.index)
+                link.send("files.cancel", offer.transferId)
+                return
+            }
+            pushedBytes += offer.size
             link.send("files.accept", offer.transferId)
         }
+        if (publish) publishProgress()
     }
 
     /** One chunk. False when it does not belong or is out of order; the transfer then fails. */
@@ -252,7 +269,7 @@ internal class ClipboardInbox(
 
     /** files.complete: verify, keep, acknowledge. */
     fun onComplete(link: ClipboardLink, transferId: String, sha256: String) {
-        val inbound = synchronized(lock) { transfers[transferId] } ?: return
+        val inbound = synchronized(lock) { transfers[transferId]?.takeIf { it.received.deviceId == link.deviceId } } ?: return
         if (!inbound.finish(sha256)) {
             synchronized(lock) { failLocked(inbound, ClipErrorCode.INVALID, notifyPeer = true) }
             publishProgress()
@@ -278,9 +295,10 @@ internal class ClipboardInbox(
     }
 
     /** clipboard.error from the sender. A busy sender gets the same fetch again shortly. */
-    fun onError(transferId: String, code: String) {
+    fun onError(transferId: String, code: String, deviceId: String? = null) {
         synchronized(lock) {
             val inbound = transfers[transferId] ?: return
+            if (deviceId != null && inbound.received.deviceId != deviceId) return
             if (code == ClipErrorCode.BUSY && inbound.state == State.REQUESTED && inbound.busyRetries < ClipLimits.BUSY_RETRIES) {
                 inbound.busyRetries += 1
                 inbound.startedAt = clock()
@@ -293,8 +311,11 @@ internal class ClipboardInbox(
     }
 
     /** files.cancel from the sender. */
-    fun onCancelled(transferId: String) {
-        synchronized(lock) { transfers[transferId]?.let { failLocked(it, ClipErrorCode.CANCELLED, notifyPeer = false) } }
+    fun onCancelled(transferId: String, deviceId: String? = null) {
+        synchronized(lock) {
+            transfers[transferId]?.takeIf { deviceId == null || it.received.deviceId == deviceId }
+                ?.let { failLocked(it, ClipErrorCode.CANCELLED, notifyPeer = false) }
+        }
         publishProgress()
     }
 
@@ -479,10 +500,12 @@ internal class ClipboardInbox(
         private var nextSequence = 0L
         private var lastProgressAt = 0L
 
-        fun begin() = synchronized(monitor) {
-            output = FileOutputStream(file, false)
+        fun begin(): Boolean = synchronized(monitor) {
+            val stream = runCatching { FileOutputStream(file, false) }.getOrNull() ?: return false
+            output = stream
             state = State.RECEIVING
             lastActivity = clock()
+            true
         }
 
         fun append(sequence: Long, bytes: ByteArray, maximumChunk: Int = ClipLimits.CHUNK_SIZE): Boolean = synchronized(monitor) {

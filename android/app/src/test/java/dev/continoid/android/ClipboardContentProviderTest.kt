@@ -13,7 +13,11 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.OutputStream
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -64,6 +68,7 @@ class ClipboardContentProviderTest {
     @After fun tearDown() {
         ClipboardContentProvider.backendOverride = null
         ClipboardContentProvider.pipeFactory = ReliableClipPipeFactory
+        ClipboardContentProvider.executor = defaultExecutor
     }
 
     private fun uri(index: Int, name: String) = clipItemUri(authority, offerId, index, name)
@@ -163,5 +168,70 @@ class ClipboardContentProviderTest {
         } catch (_: FileNotFoundException) {
         } catch (_: UnsupportedOperationException) {
         }
+    }
+
+    @Test
+    fun concurrentStalledReadersDoNotBlockAnotherStream() {
+        val pool = defaultExecutor as ThreadPoolExecutor
+        assertEquals(8, pool.corePoolSize)
+        assertTrue(pool.allowsCoreThreadTimeOut())
+
+        val stalledCount = 7
+        val stalledEntered = CountDownLatch(stalledCount)
+        val releaseStalled = CountDownLatch(1)
+        val fastFinished = CountDownLatch(1)
+        val completed = AtomicInteger(0)
+
+        backend = FakeBackend { index, _ ->
+            ClipOpen.Streaming(ClipStream { output ->
+                if (index < stalledCount) {
+                    stalledEntered.countDown()
+                    assertTrue(releaseStalled.await(5, TimeUnit.SECONDS))
+                    output.write(byteArrayOf(index.toByte()))
+                } else {
+                    output.write(byteArrayOf(42))
+                    fastFinished.countDown()
+                }
+                completed.incrementAndGet()
+            })
+        }
+        ClipboardContentProvider.backendOverride = backend
+        ClipboardContentProvider.executor = defaultExecutor
+        ClipboardContentProvider.pipeFactory = ClipPipeFactory {
+            val (read, write) = ParcelFileDescriptor.createPipe()
+            object : ClipPipe {
+                override val readSide = read
+                override val output: OutputStream = ByteArrayOutputStream()
+                override fun finish() {
+                    write.close()
+                }
+                override fun fail(message: String) {
+                    write.close()
+                }
+            }
+        }
+        Robolectric.setupContentProvider(ClipboardContentProvider::class.java, authority)
+
+        val descriptors = mutableListOf<ParcelFileDescriptor>()
+        try {
+            repeat(stalledCount) { index ->
+                descriptors += context.contentResolver.openFileDescriptor(uri(index, "stalled-$index.bin"), "r")!!
+            }
+            assertTrue("all 7 stalled streams should start immediately", stalledEntered.await(5, TimeUnit.SECONDS))
+            descriptors += context.contentResolver.openFileDescriptor(uri(stalledCount, "fast.bin"), "r")!!
+            assertTrue("8th stream should complete while 7 are stalled", fastFinished.await(5, TimeUnit.SECONDS))
+        } finally {
+            releaseStalled.countDown()
+            descriptors.forEach { runCatching { it.close() } }
+        }
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (completed.get() < stalledCount + 1 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
+        assertEquals(stalledCount + 1, completed.get())
+    }
+
+    companion object {
+        private val defaultExecutor: Executor = ClipboardContentProvider.executor
     }
 }

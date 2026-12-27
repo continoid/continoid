@@ -95,7 +95,7 @@ class ContinoidApplication : Application() {
     /** Codes from messages: whether Android shows Continoid the text of code SMS (companion link). */
     lateinit var codeAccess: dev.continoid.android.codes.CodeAccessMonitor
         private set
-    var isContinoidEnabled: Boolean = false
+    @Volatile var isContinoidEnabled: Boolean = false
         private set
     private lateinit var networkWatcher: NetworkWatcher
 
@@ -501,8 +501,11 @@ class ContinoidApplication : Application() {
     private fun registerForegroundClipboardWatcher() {
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
-                if (activity is ClipboardCaptureActivity && activity.intent?.action == ClipboardCaptureActivity.ACTION_OPEN_CONTEXT) {
-                    localClipboardActionActivities.add(activity)
+                if (activity is ClipboardCaptureActivity) {
+                    if (activity.intent?.action == ClipboardCaptureActivity.ACTION_OPEN_CONTEXT) {
+                        localClipboardActionActivities.add(activity)
+                    }
+                    return
                 }
                 if (startedActivityCount++ == 0 && !clipListenerRegistered) {
                     getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(clipboardChangeListener)
@@ -512,6 +515,7 @@ class ContinoidApplication : Application() {
 
             override fun onActivityStopped(activity: Activity) {
                 localClipboardActionActivities.remove(activity)
+                if (activity is ClipboardCaptureActivity) return
                 startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
                 if (startedActivityCount == 0 && clipListenerRegistered) {
                     getSystemService(ClipboardManager::class.java).removePrimaryClipChangedListener(clipboardChangeListener)
@@ -621,31 +625,44 @@ class ContinoidApplication : Application() {
         pairing.phoneQuietPermissionsChanged()
     }
 
-    fun disableContinoid() {
-        if (!isPrimaryUser) return
-        getSharedPreferences("continoid", MODE_PRIVATE).edit().putBoolean(PREFERENCE_ENABLED, false).commit()
-        if (!isContinoidEnabled) return
-        isContinoidEnabled = false
-        screenshotAutoSync.stop()
-        pairing.phoneMedia?.listenerDisconnected()
-        clipboardContext.clear()
-        if (batteryReceiverRegistered) {
-            runCatching { unregisterReceiver(batteryReceiver) }
-            batteryReceiverRegistered = false
+    fun disableContinoid(forShutdown: Boolean = false, onShutdownReady: (() -> Unit)? = null) {
+        if (!isPrimaryUser) {
+            onShutdownReady?.invoke()
+            return
         }
-        if (interruptionFilterReceiverRegistered) {
-            runCatching { unregisterReceiver(interruptionFilterReceiver) }
-            interruptionFilterReceiverRegistered = false
+        val prefs = getSharedPreferences("continoid", MODE_PRIVATE)
+        // Persist before teardown: a failed teardown or a shutdown timeout must not leave Continoid enabled on restart.
+        prefs.edit().putBoolean(PREFERENCE_ENABLED, false).commit()
+        val wasEnabled = isContinoidEnabled
+        if (wasEnabled) {
+            isContinoidEnabled = false
+            screenshotAutoSync.stop()
+            pairing.phoneMedia?.listenerDisconnected()
+            clipboardContext.clear()
+            if (batteryReceiverRegistered) {
+                runCatching { unregisterReceiver(batteryReceiver) }
+                batteryReceiverRegistered = false
+            }
+            if (interruptionFilterReceiverRegistered) {
+                runCatching { unregisterReceiver(interruptionFilterReceiver) }
+                interruptionFilterReceiverRegistered = false
+            }
+            discovery.stop()
+            remoteInput.stop()
+            networkWatcher.stop()
+            ContinoidNotificationListenerService.restoreOwnedCallAudio()
+            pairing.phoneQuiet.releaseOwned()
+            screenShare.stop(dev.continoid.android.screen.ScreenStopReason.DISABLED)
+            display.close(dev.continoid.android.display.DisplayStopReason.DISABLED)
+            pairing.pause()
+            if (!forShutdown) updateConnect()
         }
-        discovery.stop()
-        remoteInput.stop()
-        networkWatcher.stop()
-        ContinoidNotificationListenerService.restoreOwnedCallAudio()
-        pairing.phoneQuiet.releaseOwned()
-        screenShare.stop(dev.continoid.android.screen.ScreenStopReason.DISABLED)
-        display.close(dev.continoid.android.display.DisplayStopReason.DISABLED)
-        pairing.pause()
-        updateConnect()
+        if (forShutdown) {
+            Thread({
+                if (wasEnabled) runCatching { updateConnect() }
+                runCatching { onShutdownReady?.invoke() }
+            }, "continoid-shutdown").apply { isDaemon = true; start() }
+        }
     }
 
     /** The control service this phone uses (debuggable builds may point it elsewhere); an invite must name it. */

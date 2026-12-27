@@ -24,17 +24,33 @@ interface ClipboardChangeSource {
     fun stop()
 }
 
-/** Matches the system line that denies clipboard access to our package. Anchored on the package. */
-internal fun isClipboardDenialLine(line: String, packageName: String): Boolean =
-    line.contains(packageName) &&
-        line.contains("clipboard", ignoreCase = true) &&
-        line.contains("deny", ignoreCase = true)
+private val BRIEF_LOG_LINE = Regex("""^[VDIWEFA]/([^(\s]+)(?:\(\s*\d+\))?:\s*(.*)$""")
+private val THREADTIME_LOG_LINE = Regex("""^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+\d+\s+\d+\s+[VDIWEFA]\s+([^:\s]+)\s*:\s*(.*)$""")
+private val TAG_LOG_LINE = Regex("""^[VDIWEFA]\s+([^:\s]+)\s*:\s*(.*)$""")
+
+/** Matches Android's ClipboardService denial line for our package, not arbitrary app logs. */
+internal fun isClipboardDenialLine(line: String, packageName: String): Boolean {
+    // Supports `-v brief` ("W/ClipboardService(123): ..."), `-v threadtime` ("MM-DD HH:MM:SS.mmm PID TID W ClipboardService: ..."),
+    // and `-v tag` ("W ClipboardService: ...").
+    val match = BRIEF_LOG_LINE.matchEntire(line)
+        ?: THREADTIME_LOG_LINE.matchEntire(line)
+        ?: TAG_LOG_LINE.matchEntire(line)
+        ?: return false
+    val tag = match.groupValues[1]
+    val message = match.groupValues[2]
+    if (!tag.equals("ClipboardService", ignoreCase = true)) return false
+    val target = "Denying clipboard access to $packageName"
+    val idx = message.indexOf(target, ignoreCase = true)
+    if (idx < 0) return false
+    val after = idx + target.length
+    return after == message.length || !(message[after].isLetterOrDigit() || message[after] == '.' || message[after] == '_')
+}
 
 /** Folds a burst of matches into one action within [windowMillis]. Pure, so it is unit tested. */
 internal class Debouncer(private val windowMillis: Long) {
     private var lastFireMillis = Long.MIN_VALUE
 
-    fun shouldFire(nowMillis: Long): Boolean {
+    @Synchronized fun shouldFire(nowMillis: Long): Boolean {
         if (lastFireMillis != Long.MIN_VALUE && nowMillis - lastFireMillis < windowMillis) return false
         lastFireMillis = nowMillis
         return true
@@ -88,17 +104,23 @@ class LogcatClipboardSource(
         worker = Thread({ readLogs(active) }, "continoid-clipboard-logcat").apply { isDaemon = true; start() }
     }
 
-    @Synchronized
     override fun stop() {
-        running = false
-        activeRun?.set(false)
-        activeRun = null
-        runCatching { clipboard.removePrimaryClipChangedListener(clipListener) }
-        process?.destroy()
-        process = null
-        worker?.interrupt()
-        worker = null
-        mutableStatus.value = BackgroundClipboardStatus.OFF
+        val thread: Thread?
+        synchronized(this) {
+            running = false
+            activeRun?.set(false)
+            activeRun = null
+            runCatching { clipboard.removePrimaryClipChangedListener(clipListener) }
+            process?.destroy()
+            process = null
+            thread = worker
+            worker = null
+            thread?.interrupt()
+            mutableStatus.value = BackgroundClipboardStatus.OFF
+        }
+        if (thread != null && thread !== Thread.currentThread()) {
+            runCatching { thread.join(STOP_JOIN_MILLIS) }
+        }
     }
 
     private fun readLogs(active: java.util.concurrent.atomic.AtomicBoolean) {
@@ -153,5 +175,6 @@ class LogcatClipboardSource(
         const val INITIAL_BACKOFF_MILLIS = 1_000L
         const val MAX_BACKOFF_MILLIS = 30_000L
         const val DENIED_THRESHOLD_MILLIS = 1_500L
+        const val STOP_JOIN_MILLIS = 500L
     }
 }

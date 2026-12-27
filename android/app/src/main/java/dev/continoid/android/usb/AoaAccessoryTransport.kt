@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -15,6 +16,7 @@ import android.os.ParcelFileDescriptor
 import androidx.core.content.ContextCompat
 import dev.continoid.android.ContinoidApplication
 import java.io.Closeable
+import java.io.DataInputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -22,6 +24,8 @@ import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
@@ -122,6 +126,8 @@ internal class AoaAccessoryTransport(
     @Synchronized fun start() {
         enabled = true
         if (!registered) {
+            // ACTION_USB_ACCESSORY_DETACHED is a protected system broadcast; RECEIVER_EXPORTED ensures
+            // delivery across API 34+ while onReceive re-verifies manager?.accessoryList before acting.
             ContextCompat.registerReceiver(context, receiver, IntentFilter(UsbManager.ACTION_USB_ACCESSORY_DETACHED), ContextCompat.RECEIVER_EXPORTED)
             ContextCompat.registerReceiver(context, permissionReceiver, IntentFilter(permissionAction), ContextCompat.RECEIVER_NOT_EXPORTED)
             registered = true
@@ -136,7 +142,8 @@ internal class AoaAccessoryTransport(
         if (!usb.hasPermission(accessory)) {
             if (askedPermission != accessory) {
                 askedPermission = accessory
-                val permission = PendingIntent.getBroadcast(context, 0, Intent(permissionAction).setPackage(context.packageName), PendingIntent.FLAG_IMMUTABLE)
+                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                val permission = PendingIntent.getBroadcast(context, 0, Intent(permissionAction).setPackage(context.packageName), flags)
                 runCatching { usb.requestPermission(accessory, permission) }
             }
             return
@@ -176,6 +183,7 @@ internal class AoaAccessoryTransport(
         private val closed = AtomicBoolean(false)
         private val choice = Semaphore(0)
         @Volatile private var descriptor: ParcelFileDescriptor? = null
+        @Volatile private var listenerSocket: ServerSocket? = null
         @Volatile private var wire: Socket? = null
         @Volatile private var session: Socket? = null
 
@@ -198,11 +206,50 @@ internal class AoaAccessoryTransport(
                 if (closed.get()) return
                 outgoing.write(AoaPacket.encode(AoaPacket.READY))
 
-                // Both sockets are local and never exposed on Wi-Fi. The application keeps using
-                // its normal session/reader and need not depend on a USB-specific encryption path.
+                // Both sockets are local and never exposed on Wi-Fi. Authenticate the loopback accept
+                // with a random per-bridge token so another local process cannot hijack the bridge socket.
                 val loopback = InetAddress.getByName("127.0.0.1")
-                val pair = ServerSocket(0, 1, loopback).use { listener ->
-                    Socket(loopback, listener.localPort).apply { tcpNoDelay = true } to listener.accept().apply { tcpNoDelay = true }
+                val token = ByteArray(32).also { SecureRandom().nextBytes(it) }
+                val pair = ServerSocket(0, 4, loopback).use { listener ->
+                    listener.soTimeout = 5_000
+                    listenerSocket = listener
+                    if (closed.get()) return
+                    val client = Socket(loopback, listener.localPort).apply { tcpNoDelay = true }
+                    try {
+                        client.getOutputStream().write(token)
+                        client.getOutputStream().flush()
+                        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                        var accepted: Socket? = null
+                        val received = ByteArray(token.size)
+                        while (!closed.get() && accepted == null) {
+                            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()).toInt()
+                            if (remainingMs <= 0) break
+                            listener.soTimeout = remainingMs
+                            val candidate = listener.accept()
+                            candidate.soTimeout = remainingMs.coerceAtMost(1_000)
+                            val matched = runCatching {
+                                DataInputStream(candidate.getInputStream()).readFully(received)
+                                MessageDigest.isEqual(received, token)
+                            }.getOrDefault(false)
+                            if (matched) {
+                                candidate.soTimeout = 0
+                                candidate.tcpNoDelay = true
+                                accepted = candidate
+                            } else {
+                                runCatching { candidate.close() }
+                            }
+                        }
+                        if (accepted == null) {
+                            runCatching { client.close() }
+                            return
+                        }
+                        client to accepted
+                    } catch (error: Exception) {
+                        runCatching { client.close() }
+                        throw error
+                    } finally {
+                        listenerSocket = null
+                    }
                 }
                 session = pair.first
                 wire = pair.second
@@ -273,6 +320,7 @@ internal class AoaAccessoryTransport(
         override fun close() {
             if (!closed.compareAndSet(false, true)) return
             wake()
+            runCatching { listenerSocket?.close() }
             runCatching { wire?.close() }
             runCatching { session?.close() }
             runCatching { descriptor?.close() }

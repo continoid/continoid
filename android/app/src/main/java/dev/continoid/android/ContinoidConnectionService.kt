@@ -37,11 +37,6 @@ class ContinoidConnectionService : Service() {
     override fun onCreate() {
         super.onCreate()
         val continoid = application as ContinoidApplication
-        if (!continoid.isPrimaryUser || !continoid.isContinoidEnabled) {
-            supportedProfile = false
-            stopSelf()
-            return
-        }
         notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.createNotificationChannel(
             NotificationChannel(CONNECTION_CHANNEL_ID, getString(R.string.channel_connection), NotificationManager.IMPORTANCE_LOW).apply {
@@ -50,6 +45,20 @@ class ContinoidConnectionService : Service() {
                 enableVibration(false)
             },
         )
+        if (!continoid.isPrimaryUser || !continoid.isContinoidEnabled) {
+            supportedProfile = false
+            // Satisfy startForegroundService()'s contract before stopping immediately.
+            val minimal = android.app.Notification.Builder(this, CONNECTION_CHANNEL_ID)
+                .setSmallIcon(dev.continoid.android.R.drawable.ic_continoid_notification)
+                .setContentTitle(getString(R.string.brand_name))
+                .build()
+            runCatching {
+                AppNotifications.startForeground(this, NOTIFICATION_ID, minimal)
+                AppNotifications.stopForeground(this, NOTIFICATION_ID)
+            }
+            stopSelf()
+            return
+        }
         notificationManager.createNotificationChannel(
             NotificationChannel(TRANSFER_CHANNEL_ID, getString(R.string.channel_transfers), NotificationManager.IMPORTANCE_LOW).apply {
                 description = getString(R.string.channel_transfers_detail)
@@ -135,12 +144,27 @@ class ContinoidConnectionService : Service() {
         }
     }
 
+    private val notificationIdLock = Any()
+    private val transferNotificationIds = linkedMapOf<String, Int>()
+    private val usedTransferIds = mutableSetOf<Int>()
+    private var nextTransferSlot = 0
+    private val pasteNotificationIds = linkedMapOf<String, Int>()
+    private val usedPasteIds = mutableSetOf<Int>()
+    private var nextPasteSlot = 0
     private val shownTransferNotifications = mutableSetOf<Int>()
 
     private fun updateTransferNotifications(transfers: Map<String, FileTransferState>) {
         // Queued files get no notification until they start: 50 queued files must not post 50 "Cancel" notifications.
         val active = notifiableTransfers(transfers)
-        val activeIds = active.map { transferNotificationId(it.id) }.toSet()
+        val activeTransferKeys = active.mapTo(mutableSetOf()) { it.id }
+        val activeIds = synchronized(notificationIdLock) {
+            val removed = transferNotificationIds.entries.filter { it.key !in activeTransferKeys }
+            removed.forEach { (key, id) ->
+                transferNotificationIds.remove(key)
+                usedTransferIds.remove(id)
+            }
+            active.map { allocateTransferIdLocked(it.id) }.toSet()
+        }
         // A transfer that ended (done, failed or cancelled) loses its notification at once, with any update still
         // waiting for it.
         (shownTransferNotifications - activeIds).forEach { AppNotifications.cancel(this, it) }
@@ -216,21 +240,29 @@ class ContinoidConnectionService : Service() {
     /** A paste waiting on a big item from the Mac shows its progress, with Cancel. */
     private fun updatePasteNotifications(fetches: List<ClipFetchProgress>) {
         val big = fetches.filter { it.size >= PASTE_NOTIFICATION_MIN_BYTES }
-        val ids = big.map { transferNotificationId(it.transferId) + 1 }.toSet()
+        val activePasteKeys = big.mapTo(mutableSetOf()) { it.transferId }
+        val ids = synchronized(notificationIdLock) {
+            val removed = pasteNotificationIds.entries.filter { it.key !in activePasteKeys }
+            removed.forEach { (key, id) ->
+                pasteNotificationIds.remove(key)
+                usedPasteIds.remove(id)
+            }
+            big.map { allocatePasteIdLocked(it.transferId) }.toSet()
+        }
         (shownPasteNotifications - ids).forEach { AppNotifications.cancel(this, it) }
         shownPasteNotifications.clear()
         shownPasteNotifications.addAll(ids)
         big.forEach { fetch ->
             // The last step (all of it here) does not wait behind progress.
             val urgency = if (fetch.received < fetch.size) NotificationUrgency.NORMAL else NotificationUrgency.IMMEDIATE
-            AppNotifications.post(this, transferNotificationId(fetch.transferId) + 1, urgency = urgency, minIntervalMs = AppNotifications.PROGRESS_INTERVAL_MS) {
+            AppNotifications.post(this, pasteNotificationId(fetch.transferId), urgency = urgency, minIntervalMs = AppNotifications.PROGRESS_INTERVAL_MS) {
                 pasteNotification(fetch)
             }
         }
     }
 
     private fun pasteNotification(fetch: ClipFetchProgress): android.app.Notification {
-        val notificationId = transferNotificationId(fetch.transferId) + 1
+        val notificationId = pasteNotificationId(fetch.transferId)
         val cancel = PendingIntent.getService(
             this,
             notificationId,
@@ -264,7 +296,39 @@ class ContinoidConnectionService : Service() {
             .ifBlank { getString(if (transfer.progressPercent == null) R.string.file_status_preparing else R.string.file_status_transferring) }
     }
 
-    private fun transferNotificationId(transferId: String) = 50_000 + (transferId.hashCode() and 0x0fff)
+    private fun transferNotificationId(transferId: String): Int = synchronized(notificationIdLock) {
+        allocateTransferIdLocked(transferId)
+    }
+
+    private fun pasteNotificationId(transferId: String): Int = synchronized(notificationIdLock) {
+        allocatePasteIdLocked(transferId)
+    }
+
+    private fun allocateTransferIdLocked(transferId: String): Int {
+        transferNotificationIds[transferId]?.let { return it }
+        repeat(NOTIFICATION_POOL_SIZE) {
+            val candidate = TRANSFER_ID_BASE + nextTransferSlot
+            nextTransferSlot = (nextTransferSlot + 1) % NOTIFICATION_POOL_SIZE
+            if (usedTransferIds.add(candidate)) {
+                transferNotificationIds[transferId] = candidate
+                return candidate
+            }
+        }
+        return TRANSFER_ID_BASE + (transferId.hashCode() and 0x7fffffff) % NOTIFICATION_POOL_SIZE
+    }
+
+    private fun allocatePasteIdLocked(transferId: String): Int {
+        pasteNotificationIds[transferId]?.let { return it }
+        repeat(NOTIFICATION_POOL_SIZE) {
+            val candidate = PASTE_ID_BASE + nextPasteSlot
+            nextPasteSlot = (nextPasteSlot + 1) % NOTIFICATION_POOL_SIZE
+            if (usedPasteIds.add(candidate)) {
+                pasteNotificationIds[transferId] = candidate
+                return candidate
+            }
+        }
+        return PASTE_ID_BASE + (transferId.hashCode() and 0x7fffffff) % NOTIFICATION_POOL_SIZE
+    }
 
     /** Posts the connection notification's latest state through the throttle, built when it goes out. */
     private fun refreshNotification(urgency: NotificationUrgency = NotificationUrgency.NORMAL) {
@@ -371,20 +435,40 @@ class ContinoidConnectionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!supportedProfile) return START_NOT_STICKY
-        if (intent?.action == ACTION_TURN_OFF) {
-            (application as ContinoidApplication).disableContinoid()
-            // No waiting update may bring the notification back after the process ends.
-            AppNotifications.stopForeground(this, NOTIFICATION_ID)
+        if (!supportedProfile) {
             stopSelf()
-            Handler(Looper.getMainLooper()).postDelayed({
-                android.os.Process.killProcess(android.os.Process.myPid())
-            }, 250)
             return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_DISMISS_NOTIFICATION || intent?.action == ACTION_RESTORE_NOTIFICATION) {
+        if (intent?.action == ACTION_TURN_OFF) {
+            notificationDismissed = true
+            val done = java.util.concurrent.CountDownLatch(1)
+            var handedOff = false
+            try {
+                (application as ContinoidApplication).disableContinoid(forShutdown = true) {
+                    done.countDown()
+                }
+                handedOff = true
+            } finally {
+                if (!handedOff) done.countDown()
+                // No waiting update may bring the notification back after the process ends.
+                AppNotifications.stopForeground(this, NOTIFICATION_ID)
+                stopSelf()
+                Thread({
+                    // Wait for teardown and preference commit to complete, with a bounded fallback if hung.
+                    runCatching { done.await(SHUTDOWN_TIMEOUT_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                }, "continoid-exit").apply { isDaemon = true; start() }
+            }
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_DISMISS_NOTIFICATION) {
             notificationDismissed = true
             AppNotifications.cancel(this, NOTIFICATION_ID)
+            return START_STICKY
+        }
+        if (intent?.action == ACTION_RESTORE_NOTIFICATION) {
+            notificationDismissed = false
+            refreshNotification(NotificationUrgency.IMMEDIATE)
             return START_STICKY
         }
         if (intent?.action == ACTION_CANCEL_TRANSFER) {
@@ -421,6 +505,12 @@ class ContinoidConnectionService : Service() {
             // whose Cancel reaches a stopped service would otherwise stay up.
             (shownTransferNotifications + shownPasteNotifications + NOTIFICATION_ID).forEach { AppNotifications.cancel(this, it) }
         }
+        synchronized(notificationIdLock) {
+            transferNotificationIds.clear()
+            usedTransferIds.clear()
+            pasteNotificationIds.clear()
+            usedPasteIds.clear()
+        }
         wifiKeeper?.set(false)
         pendingLocalClipboardAction?.cancel()
         pendingLocalClipboardAction = null
@@ -442,6 +532,10 @@ class ContinoidConnectionService : Service() {
         private const val ACTION_STOP_FINDING = "dev.continoid.android.STOP_FINDING"
         private const val ACTION_CANCEL_PASTE = "dev.continoid.android.CANCEL_PASTE"
         private const val PASTE_NOTIFICATION_MIN_BYTES = 1_000_000L
+        private const val TRANSFER_ID_BASE = 50_000
+        private const val PASTE_ID_BASE = 56_000
+        private const val NOTIFICATION_POOL_SIZE = 5_000
+        private const val SHUTDOWN_TIMEOUT_MILLIS = 5_000L
         private const val EXTRA_TRANSFER_ID = "dev.continoid.android.extra.TRANSFER_ID"
         private const val ACTION_FOLDER_ANSWER = "dev.continoid.android.FOLDER_ANSWER"
         private const val EXTRA_FOLDER_CHOICE = "dev.continoid.android.extra.FOLDER_CHOICE"
@@ -454,10 +548,26 @@ class ClipboardCaptureActivity : Activity() {
 
     /** The clip read before asking for photo access, sent once the answer is in. */
     private var waitingForPhotos: Pair<LocalClip?, Long>? = null
+    private var waitingForPhotosAfterRestore = false
+    private var waitingForPhotosTimestamp = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setDimAmount(0f)
+        if (savedInstanceState?.getBoolean(KEY_WAITING_FOR_PHOTOS, false) == true) {
+            started = true
+            waitingForPhotosAfterRestore = true
+            waitingForPhotosTimestamp = savedInstanceState.getLong(KEY_WAITING_TIMESTAMP, 0L)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val pending = waitingForPhotos
+        if (pending != null || waitingForPhotosAfterRestore) {
+            outState.putBoolean(KEY_WAITING_FOR_PHOTOS, true)
+            outState.putLong(KEY_WAITING_TIMESTAMP, pending?.second ?: waitingForPhotosTimestamp)
+        }
     }
 
     companion object {
@@ -470,6 +580,8 @@ class ClipboardCaptureActivity : Activity() {
         internal const val EXTRA_CONTEXT_KIND = "dev.continoid.android.extra.CONTEXT_KIND"
         internal const val EXTRA_CONTEXT_FINGERPRINT = "dev.continoid.android.extra.CONTEXT_FINGERPRINT"
         private const val REQUEST_PHOTOS = 7_301
+        private const val KEY_WAITING_FOR_PHOTOS = "waiting_for_photos"
+        private const val KEY_WAITING_TIMESTAMP = "waiting_timestamp"
     }
 
     private var gate: FocusGatedRun? = null
@@ -540,14 +652,27 @@ class ClipboardCaptureActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQUEST_PHOTOS) return
-        val (clip, timestamp) = waitingForPhotos ?: return close()
+        val restored = waitingForPhotosAfterRestore
+        waitingForPhotosAfterRestore = false
+        val pending = waitingForPhotos
         waitingForPhotos = null
+        if (pending == null && !restored) return close()
         when (PhotoPermissions.access(this)) {
             PhotoAccess.FULL -> Unit
             PhotoAccess.PARTIAL -> turnScreenshotsOff(R.string.screenshot_off_partial)
             PhotoAccess.NONE -> turnScreenshotsOff(R.string.screenshot_off_denied)
         }
-        send(clip, timestamp)
+        if (pending != null) {
+            send(pending.first, pending.second)
+            return
+        }
+        val timestamp = waitingForPhotosTimestamp
+        gate?.cancel()
+        gate = FocusGatedRun(Handler(Looper.getMainLooper())) {
+            val clip = (application as ContinoidApplication).pairing.readClipForManualSend()
+            send(clip, timestamp)
+        }.also { it.arm() }
+        if (hasWindowFocus()) gate?.onWindowFocusChanged(true)
     }
 
     /** True when photo access should be asked for now. Selected photos only cannot see new screenshots: the setting goes off. */
