@@ -8,11 +8,11 @@ extension View {
         modifier(ClickPointer(active: active))
     }
 
-    /// A selectable row whose selection and keyboard handling belong to List.
+    /// List owns the full row, including its insets and badge. A label overlay
+    /// would draw a second, smaller highlight inside the system selection.
     func macSelectableRow() -> some View {
         frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .modifier(ActionHighlight())
             .macClickPointer()
     }
 }
@@ -115,10 +115,10 @@ struct MacActionFeedback<Surface: InsettableShape>: View {
 }
 
 private struct ActionHighlight: ViewModifier {
-    var pressed = false
-    var radius: CGFloat = 6
-    var highlightsHover = true
-    var rowHighlight = false
+    let pressed: Bool
+    let radius: CGFloat
+    let highlightsHover: Bool
+    let rowHighlight: Bool
     @State private var hovered = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.brandReduceMotion) private var reduce
