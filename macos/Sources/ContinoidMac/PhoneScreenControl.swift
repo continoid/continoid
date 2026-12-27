@@ -83,7 +83,7 @@ struct PhoneControlBar: View {
                 .frame(width: 34, height: 30)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(PressScaleStyle())
+        .buttonStyle(MacActionStyle())
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.4)
         .help(label)

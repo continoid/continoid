@@ -50,13 +50,25 @@ final class PhoneCamera: ObservableObject {
     private(set) var photos: [String: URL] = [:]
     /// Final statuses by request ID (for the Shortcuts action).
     private(set) var outcomes: [String: CameraStatus] = [:]
+    private var outcomeOrder: [String] = []
 
     var send: (_ deviceID: String, _ payload: [String: Any]) -> Bool = { _, _ in false }
+    var onPasteboardWritten: (Int) -> Void = { ClipboardHistory.shared.noteOwnWrite(changeCount: $0) }
     var copyImage: (URL) -> Void = { url in
         guard imageFileFitsPixelLimit(url), let image = NSImage(contentsOf: url) else { return }
         let pasteboard = AppPasteboard.current
         pasteboard.clearContents()
         pasteboard.writeObjects([image, url as NSURL])
+    }
+
+    private func recordOutcome(_ status: CameraStatus, for requestID: String) {
+        outcomes[requestID] = status
+        outcomeOrder.removeAll { $0 == requestID }
+        outcomeOrder.append(requestID)
+        while outcomeOrder.count > 16 {
+            let evicted = outcomeOrder.removeFirst()
+            outcomes.removeValue(forKey: evicted)
+        }
     }
 
     private let defaults: UserDefaults?
@@ -101,7 +113,7 @@ final class PhoneCamera: ObservableObject {
         switch value {
         case .cancelled, .busy, .disabled, .failed, .permissionRequired:
             pending.removeValue(forKey: deviceID)
-            outcomes[requestID] = value
+            recordOutcome(value, for: requestID)
         case .opened, .locked, .sending:
             break
         }
@@ -120,14 +132,23 @@ final class PhoneCamera: ObservableObject {
         pending.removeValue(forKey: deviceID)
         photos[requestID] = url
         if photos.count > 8, let oldest = photos.keys.first(where: { $0 != requestID }) { photos.removeValue(forKey: oldest) }
-        if copyToClipboard { copyImage(url) }
-        status = copyToClipboard
+        var copied = false
+        if copyToClipboard {
+            let countBefore = AppPasteboard.current.changeCount
+            copyImage(url)
+            let countAfter = AppPasteboard.current.changeCount
+            if countAfter != countBefore {
+                copied = true
+                onPasteboardWritten(countAfter)
+            }
+        }
+        status = copied
             ? String(format: L10n.text("camera.status.copied", fallback: "Photo from %@ saved and copied"), phoneName)
             : String(format: L10n.text("camera.status.saved", fallback: "Photo from %@ saved"), phoneName)
     }
 
     func disconnected(_ deviceID: String) {
-        if let request = pending.removeValue(forKey: deviceID) { outcomes[request.id] = .cancelled }
+        if let request = pending.removeValue(forKey: deviceID) { recordOutcome(.cancelled, for: request.id) }
     }
 
     func clearStatus() { status = nil }
@@ -144,7 +165,7 @@ final class PhoneCamera: ObservableObject {
         let now = clock()
         for (deviceID, request) in pending where now.timeIntervalSince(request.at) >= Self.lifetime {
             pending.removeValue(forKey: deviceID)
-            outcomes[request.id] = .cancelled
+            recordOutcome(.cancelled, for: request.id)
         }
     }
 }
@@ -172,8 +193,11 @@ struct TakePhotoIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
         let (pairing, id) = try await IntentHost.connected(phone)
-        guard pairing.cameraAvailable(for: id), let requestID = pairing.takePhoto(with: id) else {
+        guard pairing.cameraAvailable(for: id) else {
             throw IntentFailure.featureOff(L10n.text("camera.feature", fallback: "Take photos for the Mac"))
+        }
+        guard let requestID = pairing.takePhoto(with: id) else {
+            throw IntentFailure.failed
         }
         let deadline = Date().addingTimeInterval(PhoneCamera.lifetime + 5)
         while Date() < deadline {

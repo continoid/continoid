@@ -34,8 +34,19 @@ final class ScreenStreamReceiver: @unchecked Sendable {
     private var finished = false
     private var size: (Int, Int)?
 
+    private static let maxQueuedBytes = 8 * 1024 * 1024
+    private static let maxQueuedItems = 256
+
     private let lock = NSLock()
     private var activity = Date()
+    private var queuedBytes = 0
+    private var queuedItems = 0
+    private var overflowNeedsKey = false
+    private var overflowPendingReset = false
+    private var overflowEpoch: UInt64 = 0
+    private var overflowDropped = 0
+    private var finishedLocked = false
+    private var lastDecodedFrame: UInt32 = 0
     /// The last decoded picture, for the test instance's window snapshot only.
     private var lastImage: CVPixelBuffer?
 
@@ -74,6 +85,7 @@ final class ScreenStreamReceiver: @unchecked Sendable {
 
     /// Stops processing; later messages are dropped.
     func finish() {
+        lock.withLock { finishedLocked = true }
         queue.async {
             self.finished = true
             self.decoder.invalidate()
@@ -83,7 +95,60 @@ final class ScreenStreamReceiver: @unchecked Sendable {
 
     /// A `screen.frame`, `screen.stats` or `screen.stop` for this stream, still encrypted. Main queue.
     func receive(kind: String, nonce: String, ciphertext: String) {
-        queue.async { self.process(kind: kind, nonce: nonce, ciphertext: ciphertext) }
+        let estimatedBytes = kind == "screen.frame" ? ciphertext.utf8.count : 0
+        var itemEpoch: UInt64 = 0
+        if kind == "screen.frame" {
+            let result: (drop: Bool, notifyOverflow: Bool, frame: UInt32) = lock.withLock {
+                guard !finishedLocked else { return (true, false, 0) }
+                if queuedBytes + estimatedBytes > Self.maxQueuedBytes || queuedItems >= Self.maxQueuedItems {
+                    let first = !overflowNeedsKey
+                    overflowNeedsKey = true
+                    overflowPendingReset = true
+                    overflowEpoch &+= 1
+                    overflowDropped += 1
+                    return (true, first, lastDecodedFrame)
+                }
+                queuedBytes += estimatedBytes
+                queuedItems += 1
+                itemEpoch = overflowEpoch
+                return (false, false, 0)
+            }
+            if result.drop {
+                if result.notifyOverflow {
+                    acknowledge(result.frame, decodeMs: 0, wantKey: true)
+                }
+                return
+            }
+        }
+        queue.async {
+            if kind == "screen.frame" {
+                let overflow = self.lock.withLock { () -> (skip: Bool, reset: Bool, dropped: Int) in
+                    self.queuedBytes = max(0, self.queuedBytes - estimatedBytes)
+                    self.queuedItems = max(0, self.queuedItems - 1)
+                    let dropped = self.overflowDropped
+                    self.overflowDropped = 0
+                    if itemEpoch != self.overflowEpoch {
+                        // Drop pre-overflow queued frame parts so an older keyframe cannot clear waitingForKey.
+                        if self.queuedItems == 0 {
+                            self.overflowNeedsKey = false
+                            self.overflowPendingReset = false
+                        }
+                        return (true, true, dropped)
+                    }
+                    let reset = self.overflowPendingReset
+                    self.overflowPendingReset = false
+                    self.overflowNeedsKey = false
+                    return (false, reset, dropped)
+                }
+                if overflow.dropped > 0 { self.partsDropped += overflow.dropped }
+                if overflow.reset { self.waitingForKey = true }
+                if overflow.skip {
+                    if !self.finished { self.partsDropped += 1 }
+                    return
+                }
+            }
+            self.process(kind: kind, nonce: nonce, ciphertext: ciphertext)
+        }
     }
 
     /// The same, with the plaintext already decrypted (tests and the round trip).
@@ -158,6 +223,7 @@ final class ScreenStreamReceiver: @unchecked Sendable {
             switch decoder.decode(frame) {
             case let .decoded(image, decodeMs):
                 waitingForKey = false
+                lock.withLock { lastDecodedFrame = frame.frame }
                 framesDecoded += 1
                 decodeTotalMs += decodeMs
                 decodeMaxMs = max(decodeMaxMs, decodeMs)
@@ -184,9 +250,12 @@ final class ScreenStreamReceiver: @unchecked Sendable {
         var keyframe = false
         if wantKey {
             let now = DispatchTime.now().uptimeNanoseconds
-            if now - lastKeyRequest >= 1_000_000_000 || lastKeyRequest == 0 {
-                lastKeyRequest = now
-                keyframe = true
+            keyframe = lock.withLock {
+                if now - lastKeyRequest >= 1_000_000_000 || lastKeyRequest == 0 {
+                    lastKeyRequest = now
+                    return true
+                }
+                return false
             }
         }
         let callback = onAck

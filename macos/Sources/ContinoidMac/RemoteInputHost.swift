@@ -385,7 +385,7 @@ enum AccessibilityAccess {
 /// launch and any process can post them (security review 1.0).
 enum ConsoleSession {
     static func lockedNow() -> Bool {
-        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return true }
         if (session["CGSSessionScreenIsLocked"] as? Bool) == true { return true }
         return (session[kCGSessionOnConsoleKey as String] as? Bool) == false
     }

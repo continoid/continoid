@@ -152,6 +152,14 @@ final class ScreenVideoView: NSView {
     override var acceptsFirstResponder: Bool { input != nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { input?.active() == true }
 
+    override func resetCursorRects() {
+        guard let input, input.active() else { return }
+        let size = input.layout()
+        guard size.width > 0, size.height > 0, !bounds.isEmpty else { return }
+        let picture = AVMakeRect(aspectRatio: CGSize(width: size.width, height: size.height), insideRect: bounds)
+        registerVisibleCursor(.pointingHand, in: picture)
+    }
+
     /// The event's position with the origin at the top left.
     private func point(_ event: NSEvent) -> CGPoint {
         let local = convert(event.locationInWindow, from: nil)
@@ -313,6 +321,9 @@ final class PhoneScreenWindowController: NSWindowController, NSWindowDelegate {
     func updateControl(_ control: PhoneControlView) {
         let previous = model.control
         model.control = control
+        if control.phase != previous.phase || control.width != previous.width || control.height != previous.height {
+            window?.invalidateCursorRects(for: videoView)
+        }
         if control.epoch != previous.epoch { input?.reset() }
         if control.phase == .active, previous.phase != .active { window?.makeFirstResponder(videoView) }
     }
@@ -321,6 +332,7 @@ final class PhoneScreenWindowController: NSWindowController, NSWindowDelegate {
     func resize(width: Int, height: Int) {
         model.hasFrame = true
         videoSize = (width, height)
+        window?.invalidateCursorRects(for: videoView)
         let next = CGFloat(max(width, 1)) / CGFloat(max(height, 1))
         guard abs(next - aspect) > 0.001, let window else { return }
         aspect = next

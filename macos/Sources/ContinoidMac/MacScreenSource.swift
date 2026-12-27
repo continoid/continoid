@@ -64,10 +64,29 @@ enum ScreenRecordingAccess {
 
 @MainActor
 final class SystemDisplays: MacDisplayProviding {
+    private final class WeakBox: @unchecked Sendable {
+        weak var value: SystemDisplays?
+        init(_ value: SystemDisplays) { self.value = value }
+    }
+
+    private nonisolated static let registryLock = NSLock()
+    private nonisolated(unsafe) static var nextRegistryID: UInt = 1
+    private nonisolated(unsafe) static var registry: [UInt: WeakBox] = [:]
+
     var onChange: (() -> Void)?
-    private var registered = false
+    private nonisolated(unsafe) var registeredID: UInt?
 
     init() {}
+
+    deinit {
+        guard let registeredID else { return }
+        if let context = UnsafeMutableRawPointer(bitPattern: registeredID) {
+            CGDisplayRemoveReconfigurationCallback(Self.reconfigurationCallback, context)
+        }
+        Self.registryLock.withLock {
+            _ = Self.registry.removeValue(forKey: registeredID)
+        }
+    }
 
     var mainDisplayID: UInt32 { CGMainDisplayID() }
 
@@ -91,16 +110,31 @@ final class SystemDisplays: MacDisplayProviding {
         }
     }
 
+    private nonisolated static let reconfigurationCallback: CGDisplayReconfigurationCallBack = { _, flags, context in
+        // Called before and after a change; act once it is done.
+        guard !flags.contains(.beginConfigurationFlag), let context else { return }
+        let id = UInt(bitPattern: context)
+        guard let owner = registryLock.withLock({ registry[id]?.value }) else { return }
+        DispatchQueue.main.async { [weak owner] in
+            MainActor.assumeIsolated { owner?.onChange?() }
+        }
+    }
+
     private func registerIfNeeded() {
-        guard !registered else { return }
-        registered = true
-        let context = Unmanaged.passUnretained(self).toOpaque()
-        CGDisplayRegisterReconfigurationCallback({ _, flags, context in
-            // Called before and after a change; act once it is done.
-            guard !flags.contains(.beginConfigurationFlag), let context else { return }
-            let owner = Unmanaged<SystemDisplays>.fromOpaque(context).takeUnretainedValue()
-            DispatchQueue.main.async { MainActor.assumeIsolated { owner.onChange?() } }
-        }, context)
+        guard registeredID == nil else { return }
+        let id: UInt = Self.registryLock.withLock {
+            let id = Self.nextRegistryID
+            Self.nextRegistryID &+= 1
+            if Self.nextRegistryID == 0 { Self.nextRegistryID = 1 }
+            Self.registry[id] = WeakBox(self)
+            return id
+        }
+        guard let context = UnsafeMutableRawPointer(bitPattern: id) else {
+            Self.registryLock.withLock { _ = Self.registry.removeValue(forKey: id) }
+            return
+        }
+        CGDisplayRegisterReconfigurationCallback(Self.reconfigurationCallback, context)
+        registeredID = id
     }
 }
 

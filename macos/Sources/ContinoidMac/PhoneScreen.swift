@@ -130,14 +130,23 @@ final class PhoneScreen: ObservableObject {
     var onSettingsChange: () -> Void = {}
     /// The phone shows phone_control_draft1 (and this Mac shows phone screens): its stream may be controlled.
     var phoneControlAvailable: (_ deviceID: String) -> Bool = { _ in false }
+    /// Privacy > Unlock to reveal gate for phone-initiated screen starts. Calls `completion(true)` to open or `completion(false)` when denied/cancelled.
+    var requireReveal: (_ deviceID: String, _ sessionID: String, _ reason: String, _ completion: @escaping (_ allowed: Bool) -> Void) -> Void = { _, _, _, completion in completion(true) }
     weak var presenter: PhoneScreenPresenter?
     /// Monotonic milliseconds for the control sender's budgets.
     var monotonicMs: () -> UInt64 = { UInt64(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
+
+    private struct PendingReveal {
+        let deviceID: String
+        let key: Data
+        let startSequence: Int
+    }
 
     private let defaults: UserDefaults?
     private let clock: () -> Date
     private var lastRequest: [String: Date] = [:]
     private(set) var streams: [String: Stream] = [:]
+    private var pendingReveals: [String: PendingReveal] = [:]
     private(set) var endedStreamIDs: [String] = []
     private var ticker: Timer?
     private var flusher: Timer?
@@ -155,6 +164,9 @@ final class PhoneScreen: ObservableObject {
         enabled = on
         if !on {
             for stream in Array(streams.values) { stop(stream, reason: .disabled, message: L10n.text("screen.ended.disabledHere", fallback: "Show device screens is off on this Mac")) }
+            let dropped = pendingReveals
+            pendingReveals.removeAll()
+            for (streamID, entry) in dropped { refuse(streamID, deviceID: entry.deviceID, reason: .disabled) }
             pending.removeAll()
         }
         onSettingsChange()
@@ -216,12 +228,40 @@ final class PhoneScreen: ObservableObject {
         let previous = streams[deviceID]
         let resuming = start.resumeFrom != nil && start.resumeFrom == previous?.continuityID &&
             previous?.handoffUntil.map { clock() < $0 } == true
-        let stillRequested = previous == nil && start.requestID != nil && start.requestID == pending[deviceID]?.id
+        let matchesPending = start.requestID != nil && start.requestID == pending[deviceID]?.id
+        let stillRequested = previous == nil && matchesPending
         if start.resumeFrom != nil, !resuming, !stillRequested {
             // The viewer may have been closed during the transition. Never reopen it.
             refuse(start.streamID, deviceID: deviceID, reason: .closed)
             return
         }
+        if start.resumeFrom == nil && !matchesPending && !resuming {
+            guard !pendingReveals.values.contains(where: { $0.deviceID == deviceID }) else {
+                refuse(start.streamID, deviceID: deviceID, reason: .closed)
+                return
+            }
+            pendingReveals[start.streamID] = PendingReveal(deviceID: deviceID, key: key, startSequence: start.sequence)
+            requireReveal(deviceID, sessionID, L10n.text("revealAuth.reason.screen", fallback: "Show your device’s screen")) { [weak self] allowed in
+                guard let self, self.pendingReveals.removeValue(forKey: start.streamID) != nil else { return }
+                guard self.enabled, !self.isKnown(start.streamID) else { return }
+                guard allowed else {
+                    self.refuse(start.streamID, deviceID: deviceID, reason: .closed)
+                    return
+                }
+                self.openStart(start, from: deviceID, phoneName: phoneName, key: key, sessionID: sessionID, resuming: false)
+            }
+            return
+        }
+        openStart(start, from: deviceID, phoneName: phoneName, key: key, sessionID: sessionID, resuming: resuming)
+    }
+
+    private func openStart(_ start: ScreenStart, from deviceID: String, phoneName: String, key: Data, sessionID: String, resuming: Bool) {
+        let droppedReveals = pendingReveals.filter { $0.value.deviceID == deviceID }.map(\.key)
+        for streamID in droppedReveals {
+            pendingReveals.removeValue(forKey: streamID)
+            refuse(streamID, deviceID: deviceID, reason: .closed)
+        }
+        let previous = streams[deviceID]
         if let previous {
             if resuming {
                 previous.receiver.finish()
@@ -287,7 +327,25 @@ final class PhoneScreen: ObservableObject {
 
     /// `screen.frame`, `screen.stats` or `screen.stop` from `deviceID`, still encrypted.
     func receiveStream(kind: String, nonce: String, ciphertext: String, from deviceID: String) {
-        guard enabled, let stream = streams[deviceID], stream.handoffUntil == nil else { return }
+        guard enabled else { return }
+        if kind == "screen.stop", pendingReveals.values.contains(where: { $0.deviceID == deviceID }) {
+            var triedKeys = Set<Data>()
+            for entry in pendingReveals.values where entry.deviceID == deviceID && triedKeys.insert(entry.key).inserted {
+                guard let plaintext = try? ContinoidMac.decrypt(nonce: nonce, ciphertext: ciphertext, key: entry.key),
+                      let stop = ScreenStop.decode(plaintext),
+                      let pendingEntry = pendingReveals[stop.streamID],
+                      pendingEntry.deviceID == deviceID,
+                      pendingEntry.key == entry.key,
+                      stop.streamID != streams[deviceID]?.streamID else { continue }
+                var sequence = ScreenSequence(after: pendingEntry.startSequence)
+                if sequence.accept(stop.sequence) {
+                    pendingReveals.removeValue(forKey: stop.streamID)
+                    remember(stop.streamID)
+                    return
+                }
+            }
+        }
+        guard let stream = streams[deviceID], stream.handoffUntil == nil else { return }
         stream.receiver.receive(kind: kind, nonce: nonce, ciphertext: ciphertext)
     }
 
@@ -309,6 +367,11 @@ final class PhoneScreen: ObservableObject {
 
     func disconnected(_ deviceID: String) {
         pending.removeValue(forKey: deviceID)
+        let dropped = pendingReveals.filter { $0.value.deviceID == deviceID }.map(\.key)
+        for streamID in dropped {
+            pendingReveals.removeValue(forKey: streamID)
+            remember(streamID)
+        }
         if let stream = streams[deviceID] {
             end(stream, message: String(format: L10n.text("screen.ended.disconnected", fallback: "%@ disconnected"), stream.phoneName))
         }
@@ -537,7 +600,7 @@ final class PhoneScreen: ObservableObject {
     }
 
     private func isKnown(_ streamID: String) -> Bool {
-        endedStreamIDs.contains(streamID) || streams.values.contains { $0.streamID == streamID }
+        endedStreamIDs.contains(streamID) || pendingReveals[streamID] != nil || streams.values.contains { $0.streamID == streamID }
     }
 
     private func remember(_ streamID: String) {
