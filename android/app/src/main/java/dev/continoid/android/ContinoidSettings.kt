@@ -72,6 +72,12 @@ enum class ContinoidFeature(val key: String, val title: String) {
     PHONE_QUIET("phone_quiet_draft1", "Quiet phone from Mac"),
 }
 
+/** These switches grant permission to receive alerts on this device. */
+val ContinoidFeature.incomingAlert: Boolean get() = this == ContinoidFeature.FIND_DEVICE || this == ContinoidFeature.PING
+
+internal fun ContinoidFeature.canSend(localEnabled: Boolean, remoteEnabled: Boolean): Boolean =
+    effectiveFeatureAvailable(incomingAlert || localEnabled, remoteEnabled)
+
 /** Client capabilities whose access is controlled by the Mac. */
 val ContinoidFeature.controlledByMac: Boolean get() =
     this == ContinoidFeature.REMOTE_INPUT || this == ContinoidFeature.MAC_ACTIONS ||

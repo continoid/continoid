@@ -43,7 +43,7 @@ enum StatusText {
         "Sending call request\u{2026}": "status.sendingCall",
         "Reconnect before retrying": "status.reconnectFirst",
         "Pinging Android\u{2026}": "status.pinging",
-        "Ping requires Continoid 0.6 on both devices": "status.pingNeedsVersion",
+        "Ping is unavailable on the other device": "status.pingUnavailable",
         "Ping delivered": "status.pingDelivered",
         "Ping could not be encrypted": "status.pingEncryption",
         "Phone link does not contain a valid number": "status.linkNoNumber",

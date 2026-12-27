@@ -19,7 +19,7 @@
     <string name="clip_status_sent_to_mac">Clipboard sent to Mac</string>
     <string name="clip_status_mac_no_ack">Your Mac did not confirm delivery</string>
     <string name="ping_status_not_connected">Mac is not connected</string>
-    <string name="ping_status_old">Ping needs Continoid 0.6 on both devices</string>
+    <string name="ping_status_unavailable">Ping is unavailable on the other device</string>
     <string name="ping_status_pinging">Pinging %1$s…</string>
     <string name="ping_status_failed">Ping could not be sent</string>
     <string name="ping_status_no_ack">No answer to the ping from %1$s</string>

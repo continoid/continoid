@@ -121,6 +121,9 @@ enum SyncKey: String, CaseIterable, Comparable {
         }
     }
 
+    /// Keep old records readable, but never copy receive permissions between devices.
+    static let localOnly: Set<SyncKey> = [.featureFindDevice, .featurePing]
+
     /// The Mac's global switch this key mirrors (never a per-phone grant or override).
     var feature: ContinoidFeature? {
         switch self {
@@ -128,8 +131,6 @@ enum SyncKey: String, CaseIterable, Comparable {
         case .featureFiles: .files
         case .featureNotifications: .notifications
         case .featureBattery: .battery
-        case .featureFindDevice: .findDevice
-        case .featurePing: .ping
         case .featureLinks: .links
         case .featureMedia: .media
         case .featureCalls: .calls
@@ -669,11 +670,12 @@ final class SettingsSyncEngine {
     }
 
     /// The waiting list as it goes on the wire.
-    var waitingList: [SyncKey] { Set(localWaiting()).subtracting(excluded).sorted() }
+    var waitingList: [SyncKey] { Set(localWaiting()).subtracting(excluded).subtracting(SyncKey.localOnly).sorted() }
 
     /// What is never sent to or taken from `peer`: the excluded keys, and the Mac-only keys for a phone.
     private func skipped(_ peer: String) -> Set<SyncKey> {
-        peerIsMac(peer) ? excluded : excluded.union(SyncKey.onlyBetweenMacs)
+        let hidden = excluded.union(SyncKey.localOnly)
+        return peerIsMac(peer) ? hidden : hidden.union(SyncKey.onlyBetweenMacs)
     }
 
     private func shared(_ peer: String) -> [SyncKey: SyncRecord] {
@@ -1248,7 +1250,7 @@ final class SettingsSyncController: ObservableObject {
 
     /// Choose what syncs: an unchecked setting stays on this Mac.
     func setSyncs(_ key: SyncKey, _ syncs: Bool) {
-        guard syncs == excluded.contains(key) else { return }
+        guard !SyncKey.localOnly.contains(key), syncs == excluded.contains(key) else { return }
         var next = excluded
         if syncs { next.remove(key) } else { next.insert(key) }
         applyExcluded(next)

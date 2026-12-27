@@ -3,7 +3,7 @@ import SwiftUI
 
 extension SyncKey {
     /// The settings Choose what syncs lists on this Mac: every key with a setting here, in schema order.
-    static var listedOnMac: [SyncKey] { allCases.filter { !storeOnlyOnMac.contains($0) } }
+    static var listedOnMac: [SyncKey] { allCases.filter { !storeOnlyOnMac.contains($0) && !localOnly.contains($0) && $0 != .connectAway } }
 
     /// The key that syncs a feature's global switch on this Mac.
     static func key(for feature: ContinoidFeature) -> SyncKey? { allCases.first { $0.feature == feature } }
@@ -59,11 +59,10 @@ struct SyncChoicesView: View {
     }
 
     static let groups: [(SettingsGroup, [SyncKey])] = [
-        (.devices, [.connectAway]),
         (.sharing, [.featureClipboard, .autoClipboard, .clipboardFiles, .featureFiles, .folderDestination,
                                .folderConflict, .folderIncludeHidden, .folderIncludeSystem, .featureMedia, .featureLinks, .handoffTakeover]),
         (.phone, [.featureNotifications, .featureSms, .featureCalls, .codesEnabled, .codesEmail, .focusShare,
-                             .focusFollow, .featureBattery, .featureFindDevice, .featurePing, .featureCamera]),
+                             .focusFollow, .featureBattery, .featureCamera]),
         (.control, [.featureRemoteInput, .featureMacActions]),
         (.privacy, [.activityPreviews]),
         (.app, [.reduceMotion, .updatesAutoAll])

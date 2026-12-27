@@ -197,8 +197,8 @@
     <string name="settings_notifications_detail">Показывать уведомления этого устройства на других устройствах</string>
     <string name="settings_calls_detail">Разрешить сопряжённому устройству начинать, принимать и завершать звонки</string>
     <string name="settings_media_detail">Управляйте отсюда музыкой на других устройствах</string>
-    <string name="settings_find_detail">Вызвать звонок на этом устройстве с другого устройства</string>
-    <string name="settings_ping_detail">Вызвать звук на другом устройстве для проверки связи</string>
+    <string name="settings_find_detail">Разрешить сопряжённым устройствам включать звонок на этом устройстве до его остановки. Даже если выключить эту настройку, можно звонить на другие устройства.</string>
+    <string name="settings_ping_detail">Разрешить сопряжённым устройствам подавать короткий сигнал на этом устройстве. Даже если выключить эту настройку, можно отправлять сигналы на другие устройства.</string>
     <string name="settings_battery_detail">Показывать заряд этого устройства на других устройствах</string>
     <string name="settings_turn_off_detail">Прекратить обмен и закрыть Continoid на этом устройстве</string>
     <string name="settings_connection_notification">Уведомление о подключении</string>

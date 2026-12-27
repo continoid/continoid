@@ -17,8 +17,6 @@ internal val SyncFeatureKeys: Map<SyncKey, ContinoidFeature> = mapOf(
     SyncKey.FILES to ContinoidFeature.FILES,
     SyncKey.NOTIFICATIONS to ContinoidFeature.NOTIFICATIONS,
     SyncKey.BATTERY to ContinoidFeature.BATTERY,
-    SyncKey.FIND_DEVICE to ContinoidFeature.FIND_DEVICE,
-    SyncKey.PING to ContinoidFeature.PING,
     SyncKey.LINKS to ContinoidFeature.LINKS,
     SyncKey.CALLS to ContinoidFeature.CALLS,
     SyncKey.CAMERA to ContinoidFeature.CAMERA,

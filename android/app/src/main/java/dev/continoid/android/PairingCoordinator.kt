@@ -961,7 +961,13 @@ class PairingCoordinator(
                 registry.connectedIds().forEach { id ->
                     if (!settings.isEnabled(ContinoidFeature.BATTERY, id)) registry.update(id) { it.copy(battery = null) }
                 }
-                if (!featureEnabled(ContinoidFeature.PING)) clearPingStatus()
+                // Changing a receive permission must never stop a ring on another device.
+                phoneRingingFrom?.let { id ->
+                    if (!settings.isEnabled(ContinoidFeature.FIND_DEVICE, id)) {
+                        stopPhoneRinging()
+                        registry.session(id)?.let { session -> sendFindCommand(session, "find.stopped") }
+                    }
+                }
                 publish()
                 quickActions.policyChanged()
                 // Mac actions turned off here for a Mac: its list goes, so controls stop offering it.
@@ -1743,7 +1749,7 @@ class PairingCoordinator(
      */
     private fun featureEnabled(feature: ContinoidFeature, current: Session? = sessionFor(null)): Boolean {
         val id = current?.remoteDeviceId?.takeIf(String::isNotEmpty)
-        if (id != null && isAgent(id)) return agentFeatureOn(id, feature)
+        if (id != null && isAgent(id)) return agentFeatureOn(id, feature) && (!feature.incomingAlert || settings.isEnabled(feature, id))
         return settings.isEnabled(feature, id)
     }
 
@@ -1767,7 +1773,7 @@ class PairingCoordinator(
         if (current != null && current.remoteDeviceId.isNotEmpty() && isAgent(current.remoteDeviceId)) return false
         val remote = current?.let { registry.state(it.remoteDeviceId)?.remoteFeatures?.get(feature) }
             ?: defaultFeatureState()[feature]
-        return effectiveFeatureAvailable(featureEnabled(feature, current), remote != false)
+        return feature.canSend(featureEnabled(feature, current), remote != false)
     }
 
     /**
@@ -2641,7 +2647,7 @@ class PairingCoordinator(
             return
         }
         if (!isFeatureAvailable(ContinoidFeature.PING, current.remoteDeviceId)) {
-            mutablePingStatus.value = appContext.getString(R.string.ping_status_old)
+            mutablePingStatus.value = appContext.getString(R.string.ping_status_unavailable)
             return
         }
         val messageId = UUID.randomUUID().toString()
@@ -3417,7 +3423,10 @@ class PairingCoordinator(
 
     private fun receiveFindCommand(current: Session, message: Message, start: Boolean) {
         // An agent's ring was admitted by its Ring this phone grant (receive).
-        if (start && !current.agent && !settings.isEnabled(ContinoidFeature.FIND_DEVICE, current.remoteDeviceId)) return
+        if (start && !featureEnabled(ContinoidFeature.FIND_DEVICE, current)) {
+            sendFeatureState(current)
+            return
+        }
         if (!registry.isActive(current) || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
@@ -6390,7 +6399,6 @@ class PairingCoordinator(
         presenceChanged()
         if (!clipboardOffersAvailable(deviceId)) clipboardOutbox.disconnected(deviceId)
         if (received[ContinoidFeature.FILES] == false) stopFileQueue(deviceId, appContext.getString(R.string.file_status_off_on, current.peerName))
-        if (received[ContinoidFeature.FIND_DEVICE] == false && phoneRingingFrom == deviceId) stopPhoneRinging()
         val isTarget = registry.target(selectedDeviceId) == deviceId
         scope.launch(Dispatchers.Main.immediate) { callQuietHub.peersChanged() }
         if (isTarget && received[ContinoidFeature.CLIPBOARD] == false) mutableClipboardStatus.value = null
@@ -7219,6 +7227,9 @@ class PairingCoordinator(
         val values = JSONObject()
         ContinoidFeature.entries.forEach { values.put(it.key, false) }
         agents.featureValues(current.remoteDeviceId).forEach { (key, value) -> values.put(key, value) }
+        for (feature in ContinoidFeature.entries.filter { it.incomingAlert }) {
+            if (!settings.isEnabled(feature, current.remoteDeviceId)) values.put(feature.key, false)
+        }
         // Capabilities the session needs: Connect anywhere for the pair secret, binary frames for its files, and LAN
         // first, which the duplicate rule on both ends reads.
         values.put(dev.continoid.android.connect.CONNECT_FEATURE_KEY, connectAdvertised())

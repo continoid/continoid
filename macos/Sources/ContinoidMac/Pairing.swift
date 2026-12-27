@@ -984,7 +984,13 @@ final class PairingCoordinator: ObservableObject {
                     }
                     self.macScreen.policyChanged()
                     self.publish()
-                    if !self.featureEnabled(.ping) { self.clearPingStatus() }
+                    // Revoking permission stops only the incoming ring, never a ring we started elsewhere.
+                    if let id = self.macRingingFrom, !self.settings.isEnabled(.findDevice, for: id) {
+                        self.stopMacSound()
+                        if let sender = self.registry.session(for: id) {
+                            _ = self.sendFindCommand(kind: "find.stopped", to: sender)
+                        }
+                    }
                     if !self.isFeatureAvailable(.links) { self.quickActions.reset() }
                     self.mediaController.reset()
                     if !self.featureEnabled(.clipboard) { self.clearClipboardSendStatus() }
@@ -1803,16 +1809,17 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func isFeatureAvailable(_ feature: ContinoidFeature) -> Bool {
-        effectiveFeatureAvailable(
+        guard !settings.isAgent(session?.remoteDeviceID) else { return false }
+        return feature.canSend(
             localEnabled: featureEnabled(feature),
             remoteEnabled: remoteFeatures[feature] != false
         )
     }
 
-    /// `feature` is on here for the phone and on the phone itself.
+    /// Outgoing actions use the target's receive permission for Find Device and Ping.
     func isFeatureAvailable(_ feature: ContinoidFeature, for id: String) -> Bool {
-        guard let link = registry.state(for: id) else { return false }
-        return effectiveFeatureAvailable(
+        guard !settings.isAgent(id), let link = registry.state(for: id) else { return false }
+        return feature.canSend(
             localEnabled: settings.isEnabled(feature, for: id),
             remoteEnabled: link.remoteFeatures[feature] != false
         )
@@ -2316,7 +2323,7 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         guard isFeatureAvailable(.ping) else {
-            setTransientPingStatus("Ping requires Continoid 0.6 on both devices")
+            setTransientPingStatus("Ping is unavailable on the other device")
             return
         }
         guard let plaintext = try? JSONEncoder().encode(PingPayload(version: 1)),
@@ -2812,7 +2819,10 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func receiveFindCommand(_ message: PairingMessage, in current: Session, start: Bool) throws {
-        if start && !featureEnabled(.findDevice, current: current) { return }
+        if start && !featureEnabled(.findDevice, current: current) {
+            sendFeatureState(to: current)
+            return
+        }
         guard registry.isActive(current),
               message.sessionId == current.id,
               let messageID = message.messageId,
@@ -2823,7 +2833,7 @@ final class PairingCoordinator: ObservableObject {
               let payload = try? JSONDecoder().decode(FindDevicePayload.self, from: plaintext),
               payload.alertId == "active" else { throw PairingError.invalidMessage }
         if start {
-            if !macRinging && featureEnabled(.findDevice, current: current) { recordActivity(.findMac, in: current) }
+            if !macRinging { recordActivity(.findMac, in: current) }
             startMacSound()
             if macRinging { macRingingFrom = current.remoteDeviceID }
             _ = sendFindCommand(kind: macRinging ? "find.started" : "find.stopped", to: current)
@@ -3947,7 +3957,6 @@ final class PairingCoordinator: ObservableObject {
                 mediaController.reset()
                 mediaController.refresh()
                 if features[.notifications] == false { clearRemoteCall(for: phoneID, reason: "notifications_off_phone") }
-                if features[.findDevice] == false && macRingingFrom == phoneID { stopMacSound() }
                 flushPendingCallIfPossible()
                 publishLocalBattery(force: true)
                 refreshAutoClipboard()

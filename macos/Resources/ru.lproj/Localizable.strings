@@ -164,11 +164,11 @@
 "feature.calls.detail" = "Начинать звонки на устройстве с этого Mac";
 "feature.clipboard.detail" = "Скопируйте здесь, вставьте там";
 "feature.files.detail" = "Отправка и получение файлов";
-"feature.find.detail" = "Найти устройство отсюда и наоборот";
+"feature.find.detail" = "Разрешить сопряжённым устройствам включать звонок на этом Mac до его остановки. Даже если выключить эту настройку, можно звонить на другие устройства.";
 "feature.links.detail" = "Открывать ссылки в обе стороны";
 "feature.media.detail" = "Управлять музыкой на этом Mac с устройства";
 "feature.notifications.detail" = "Показывать уведомления устройства на этом Mac";
-"feature.ping.detail" = "Короткий сигнал в обе стороны";
+"feature.ping.detail" = "Разрешить сопряжённым устройствам подавать короткий сигнал на этом Mac. Даже если выключить эту настройку, можно отправлять сигналы на другие устройства.";
 "feature.remoteInput.detail" = "Разрешённое устройство двигает указатель, печатает и листает слайды";
 "files.panel.title" = "Отправить файлы или папки";
 "files.queued" = "В очереди";
@@ -1312,6 +1312,7 @@
 "intent.clipboard.description" = "Отправляет содержимое буфера обмена этого Mac на сопряжённое устройство.";
 "intent.clipboard.title" = "Отправить буфер на устройство";
 "intent.error.failed" = "Continoid не удалось это сделать.";
+"intent.error.alertUnavailable" = "На другом устройстве недоступна функция «%@».";
 "intent.error.featureOff" = "«%@» выключено на этом Mac или на устройстве.";
 "intent.error.notConnected" = "К этому Mac не подключено ни одно устройство.";
 "intent.error.notConnectedNamed" = "%@ не подключён к этому Mac.";
@@ -2051,7 +2052,7 @@
 "status.sendingCall" = "Отправляем запрос на звонок…";
 "status.reconnectFirst" = "Подключитесь снова, чтобы повторить";
 "status.pinging" = "Пингуем Android…";
-"status.pingNeedsVersion" = "Для пинга нужен Continoid 0.6 на обоих устройствах";
+"status.pingUnavailable" = "Пинг недоступен на другом устройстве";
 "status.pingDelivered" = "Пинг доставлен";
 "status.pingEncryption" = "Не удалось зашифровать пинг";
 "status.linkNoNumber" = "В ссылке нет правильного номера телефона";

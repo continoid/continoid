@@ -19,6 +19,17 @@ class ContinoidSettingsTest {
     }
 
     @Test
+    fun sendingAlertsOnlyRequiresTheReceiverToAllowThem() {
+        for (feature in listOf(ContinoidFeature.FIND_DEVICE, ContinoidFeature.PING)) {
+            for (local in listOf(true, false)) {
+                assertTrue(feature.canSend(local, true))
+                assertFalse(feature.canSend(local, false))
+            }
+        }
+        assertFalse(ContinoidFeature.FILES.canSend(false, true))
+    }
+
+    @Test
     fun featureRequiresBothDevicesToOfferIt() {
         assertTrue(effectiveFeatureAvailable(localEnabled = true, remoteEnabled = true))
         assertFalse(effectiveFeatureAvailable(localEnabled = true, remoteEnabled = false))

@@ -77,6 +77,16 @@ final class ContinoidSettingsTests: XCTestCase {
         XCTAssertTrue(effectiveFeatureEnabled(globalEnabled: true, deviceEnabled: nil))
     }
 
+    func testSendingAnAlertOnlyRequiresTheReceiverToAllowIt() {
+        for feature in [ContinoidFeature.findDevice, .ping] {
+            for local in [false, true] {
+                XCTAssertTrue(feature.canSend(localEnabled: local, remoteEnabled: true))
+                XCTAssertFalse(feature.canSend(localEnabled: local, remoteEnabled: false))
+            }
+        }
+        XCTAssertFalse(ContinoidFeature.files.canSend(localEnabled: false, remoteEnabled: true))
+    }
+
     func testFeatureRequiresBothDevicesToOfferIt() {
         XCTAssertTrue(effectiveFeatureAvailable(localEnabled: true, remoteEnabled: true))
         XCTAssertFalse(effectiveFeatureAvailable(localEnabled: true, remoteEnabled: false))

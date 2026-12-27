@@ -43,7 +43,7 @@ data class SyncUiState(
     val offOn: Set<String> = emptySet(),
 ) {
     /** The sync mark shows on rows that sync. */
-    fun syncs(key: SyncKey): Boolean = switches.enabled && key !in switches.excluded
+    fun syncs(key: SyncKey): Boolean = switches.enabled && key !in SyncKey.localOnly && key !in switches.excluded
     fun row(key: SyncKey): SyncRowStatus? = rows[key]?.takeIf { syncs(key) }
 }
 
@@ -131,6 +131,7 @@ class SettingsSyncController(
 
     /** Choose what syncs: [sync] false keeps [key] on this phone. */
     fun setSyncs(key: SyncKey, sync: Boolean) {
+        if (key in SyncKey.localOnly) return
         val excluded = if (sync) mutableSwitches.value.excluded - key else mutableSwitches.value.excluded + key
         preferences.edit().putStringSet(KEY_EXCLUDED, excluded.mapTo(HashSet()) { it.key }).apply()
         mutableSwitches.value = mutableSwitches.value.copy(excluded = excluded)

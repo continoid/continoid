@@ -103,6 +103,8 @@ enum class SyncKey(val key: String, val token: String, val default: Any, val val
     fun valueAt(index: Int): Any? = if (values != null) values.getOrNull(index) else when (index) { 0 -> false; 1 -> true; else -> null }
 
     companion object {
+        // Retain historical wire keys and activity tokens, but never share receive permissions.
+        val localOnly = setOf(FIND_DEVICE, PING)
         private val byKey = entries.associateBy { it.key }
         fun from(key: String): SyncKey? = byKey[key]
         fun fromToken(token: String): SyncKey? = entries.firstOrNull { it.token == token }
@@ -465,9 +467,11 @@ class SettingsSyncEngine(
         if (setting?.followsDefault() == true) setting.write(value)
     }
 
+    private fun hiddenKeys() = excluded() + SyncKey.localOnly
+
     /** Keys that are on here but wait for a permission (never the excluded ones). */
     @Synchronized fun waitingHere(): List<SyncKey> {
-        val hidden = excluded()
+        val hidden = hiddenKeys()
         return SyncKey.entries.filter { it !in hidden && settings[it]?.waitingForPermission() == true }
     }
 
@@ -480,7 +484,7 @@ class SettingsSyncEngine(
     /** Sync became available with [peerId]: its snapshot, sent as [messageId] (its ack says what the peer adopted). */
     @Synchronized fun start(peerId: String, messageId: String): SyncOutgoing {
         val peer = Peer().also { peers[peerId] = it }
-        val hidden = excluded()
+        val hidden = hiddenKeys()
         val out = SyncKey.entries.filter { it !in hidden }.associateWith { records.getValue(it) }
         out.forEach { (key, record) -> peer.sent[key] = record.stamp }
         peer.inflight[messageId] = out
@@ -505,7 +509,7 @@ class SettingsSyncEngine(
     ): SyncReceipt? {
         val peer = peers[peerId] ?: return null
         peer.waiting = waiting
-        val hidden = excluded()
+        val hidden = hiddenKeys()
         val asker = settingsAsker(peer.sentFirst, peer.sentNew, isPhone, remoteFirst, remoteNew)
         if (asker == SyncAsker.NONE) {
             if (peerId !in answered) remember(peerId, SyncAnswers.AUTO)
@@ -606,7 +610,7 @@ class SettingsSyncEngine(
 
     /** Non-excluded keys whose value on [peer] does something else here. */
     private fun differing(peer: Peer): List<SyncKey> {
-        val hidden = excluded()
+        val hidden = hiddenKeys()
         return SyncKey.entries.filter { key ->
             key !in hidden && peer.known[key]?.let { !bothFollow(key, it) && !sameHere(key, localValue(key), it.value) } == true
         }
@@ -620,7 +624,7 @@ class SettingsSyncEngine(
     ): SyncReceipt? {
         val peer = peers[peerId] ?: return null
         peer.waiting = waiting
-        val hidden = excluded()
+        val hidden = hiddenKeys()
         if (peer.waitingForAnswer && answeredThere) {
             // The other device's person answered: from now on sync runs, and this side never pushes over the answer.
             differing(peer).forEach { key -> pinKept(peer, key) }
@@ -669,7 +673,7 @@ class SettingsSyncEngine(
      * when it changed. Marks them sent under [messageIds] (one new ID per peer).
      */
     @Synchronized fun flush(messageId: () -> String): Map<String, Pair<String, SyncOutgoing>> {
-        val hidden = excluded()
+        val hidden = hiddenKeys()
         val waiting = waitingHere()
         val out = LinkedHashMap<String, Pair<String, SyncOutgoing>>()
         peers.forEach { (id, peer) ->
@@ -694,7 +698,7 @@ class SettingsSyncEngine(
 
     /** Per key, what the ready peers say (only keys with something to show). */
     @Synchronized fun status(): Map<SyncKey, SyncKeyStatus> {
-        val hidden = excluded()
+        val hidden = hiddenKeys()
         val waitingHere = waitingHere().toSet()
         return SyncKey.entries.filter { it !in hidden }.mapNotNull { key ->
             val local = localValue(key)

@@ -352,6 +352,20 @@ class SettingsSyncTest {
         assertEquals(listOf("Home Mac"), phone.sync.ui.value.row(SyncKey.MEDIA)!!.differentOn)
     }
 
+    @Test fun alertPermissionsStayLocalEvenWithSyncEnabled() {
+        val (net, phone, mac) = pair()
+        net.link(phone, mac)
+        net.pump()
+        for (key in listOf(SyncKey.FIND_DEVICE, SyncKey.PING)) {
+            phone.sync.setSyncs(key, true)
+            phone.edit(key, true)
+            net.pump()
+            assertFalse(phone.sync.ui.value.syncs(key))
+            assertEquals(false, mac[key])
+            assertTrue(net.log.none { it.payload.optJSONObject("records")?.has(key.key) == true })
+        }
+    }
+
     @Test fun anUncheckedSettingIsNeitherSentNorApplied() {
         val (net, phone, mac) = pair()
         phone.sync.setSyncs(SyncKey.LINKS, false)
@@ -371,23 +385,23 @@ class SettingsSyncTest {
         val (net, phone, mac) = pair()
         net.link(phone, mac)
         net.pump()
-        mac.edit(SyncKey.PING, true)
+        mac.edit(SyncKey.BATTERY, true)
         net.pump()
         phone.sync.setEnabled(false)
         mac.sync.peerChanged("phone")
-        assertEquals(true, phone[SyncKey.PING])
-        mac.edit(SyncKey.PING, false)
+        assertEquals(true, phone[SyncKey.BATTERY])
+        mac.edit(SyncKey.BATTERY, false)
         now += 1
         net.pump()
-        assertEquals(true, phone[SyncKey.PING])
+        assertEquals(true, phone[SyncKey.BATTERY])
         net.log.clear()
         phone.sync.setEnabled(true)
         mac.sync.peerChanged("phone")
         net.pump()
         assertEquals(2, net.kinds().count { it == SettingsSyncKinds.SNAPSHOT })
         // Both chose differently while sync was off: shown, not overwritten.
-        assertEquals(true, phone[SyncKey.PING])
-        assertEquals(listOf("Work Mac"), phone.sync.ui.value.row(SyncKey.PING)!!.differentOn)
+        assertEquals(true, phone[SyncKey.BATTERY])
+        assertEquals(listOf("Work Mac"), phone.sync.ui.value.row(SyncKey.BATTERY)!!.differentOn)
     }
 
     @Test fun messagesAreIgnoredUnlessBothSidesSync() {
@@ -551,9 +565,9 @@ class SettingsSyncTest {
         assertEquals(false, mac[SyncKey.CALLS])
         assertNull(phone.sync.ui.value.row(SyncKey.CALLS))
         // Live edits sync as usual after the answer.
-        phone.edit(SyncKey.PING, true)
+        phone.edit(SyncKey.BATTERY, true)
         net.pump()
-        assertEquals(true, mac[SyncKey.PING])
+        assertEquals(true, mac[SyncKey.BATTERY])
     }
 
     @Test fun nothingToAskWhenNothingDiffers() {

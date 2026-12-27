@@ -208,8 +208,8 @@ diagnostics.
 ### 3.6 Settings placement
 
 In the agreed order (This device, Devices and permissions, Clipboard, Notifications, Calls,
-Files, Media and quick actions, Privacy, Updates, General, About). Synced rows carry a small
-sync mark, so it is clear they change the other device too.
+Files, Media and quick actions, Privacy, Updates, General, About). On the Mac, **Choose what syncs** lists
+shared settings. Rows still show permission issues and differences between devices.
 
 **Files** (after the existing File transfer switch):
 
@@ -993,7 +993,8 @@ Macs.
 | `files.folder_include_system` | Files > Include system files when sending folders | Files > Include system files when sending folders | |
 | `activity.previews` | Privacy > Show previews in activity | Privacy > Show previews | |
 | `display.reduce_motion` | General > Reduce motion | General > Reduce motion | |
-| `feature.clipboard`, `feature.files`, `feature.battery`, `feature.find_device`, `feature.ping`, `feature.links` | The feature's switch | The feature's switch | |
+| `feature.clipboard`, `feature.files`, `feature.battery`, `feature.links` | The feature's switch | The feature's switch | |
+| `feature.find_device`, `feature.ping` | Local incoming permissions only | Local incoming permissions only | Legacy sync keys are ignored |
 | `feature.media` | Stored and relayed | Media controls | Mac: Automation for scripted players |
 | `feature.notifications` | Notification forwarding | Android notifications | Android: notification access. Mac: notification permission |
 | `feature.calls` | Calls | Calls from Mac | Android: phone permissions |

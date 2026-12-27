@@ -41,6 +41,13 @@ enum ContinoidFeature: String, CaseIterable, Identifiable {
         }
     }
 
+    /// These switches describe permission to receive alerts, independently on each device.
+    var incomingAlert: Bool { self == .findDevice || self == .ping }
+
+    func canSend(localEnabled: Bool, remoteEnabled: Bool) -> Bool {
+        effectiveFeatureAvailable(localEnabled: incomingAlert || localEnabled, remoteEnabled: remoteEnabled)
+    }
+
     /// Off by default and granted per device: the global switch alone allows nothing.
     var needsDeviceGrant: Bool { self == .remoteInput || self == .macActions || self == .callQuiet }
 }

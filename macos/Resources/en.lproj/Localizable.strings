@@ -164,11 +164,11 @@
 "feature.calls.detail" = "Start calls on the device from this Mac";
 "feature.clipboard.detail" = "Copy here, paste there";
 "feature.files.detail" = "Send and receive files";
-"feature.find.detail" = "Ring the device from here, and back";
+"feature.find.detail" = "Allow paired devices to ring this Mac until stopped. You can still ring other devices when this is off.";
 "feature.links.detail" = "Open links in either direction";
 "feature.media.detail" = "Control this Mac’s music from the device";
 "feature.notifications.detail" = "Show the device’s notifications on this Mac";
-"feature.ping.detail" = "A short alert, both ways";
+"feature.ping.detail" = "Allow paired devices to play a short sound on this Mac. You can still ping other devices when this is off.";
 "feature.remoteInput.detail" = "Let a device you allow move the pointer, type and change slides";
 "files.panel.title" = "Send Files or Folders";
 "files.queued" = "Queued";
@@ -1312,6 +1312,7 @@
 "intent.clipboard.description" = "Sends what is on this Mac’s clipboard to a paired device.";
 "intent.clipboard.title" = "Send Clipboard to Device";
 "intent.error.failed" = "Continoid could not do that.";
+"intent.error.alertUnavailable" = "%@ is unavailable on the other device.";
 "intent.error.featureOff" = "%@ is turned off on this Mac or the device.";
 "intent.error.notConnected" = "No device is connected to this Mac.";
 "intent.error.notConnectedNamed" = "%@ is not connected to this Mac.";
@@ -2051,7 +2052,7 @@
 "status.sendingCall" = "Sending call request…";
 "status.reconnectFirst" = "Reconnect before retrying";
 "status.pinging" = "Pinging Android…";
-"status.pingNeedsVersion" = "Ping requires Continoid 0.6 on both devices";
+"status.pingUnavailable" = "Ping is unavailable on the other device";
 "status.pingDelivered" = "Ping delivered";
 "status.pingEncryption" = "Ping could not be encrypted";
 "status.linkNoNumber" = "Phone link does not contain a valid number";

@@ -122,8 +122,11 @@ optional details. Error text must not disclose secrets.
 The current native clients also exchange an authenticated, encrypted
 `features.update` message after pairing and whenever local policy changes. Its
 version 1 payload contains a complete boolean map for `clipboard`, `files`,
-`notifications`, `battery`, `find_device`, `ping`, `calls`, `links`, and `media`. A UI action is
-available only when both peers report the corresponding feature as enabled. Clients
+`notifications`, `battery`, `find_device`, `ping`, `calls`, `links`, and `media`. For
+`find_device` and `ping`, the flags describe whether this device accepts rings and
+pings from that peer. Sending depends on the destination's permission, independently
+of the sender's own setting. Agent grants still apply. Other actions require both
+peers to report the corresponding feature as enabled. Clients
 predating this message are treated as enabling the original v1 features for
 compatibility; the later `calls`, `ping`, `links`, and `media` features are disabled unless a peer
 advertises them explicitly. Draft keys (`clipboard_files_draft1`, `remote_input_draft1`,
@@ -819,11 +822,11 @@ older one replaced. `preview` and codes are never logged.
 ### Find device (`find-device.v1`)
 
 Either connected peer can send an encrypted `find.start` payload containing an
-opaque `alertId`. The receiver plays a repeating local alert until either user
-stops it. An encrypted `find.stop` with the same logical alert scope stops the
+opaque `alertId` when the destination allows it to ring. Turning off Find device
+stops an incoming ring on that device and leaves outgoing rings alone. An encrypted `find.stop` with the same logical alert scope stops the
 local sound. The receiver answers with encrypted `find.started` or
-`find.stopped`, and only that acknowledgement changes the sender's displayed
-state. All messages use unique message IDs and are accepted only inside an
+`find.stopped`. Revoking the permission also clears the sender's ringing
+indicator when it receives the updated feature map. All messages use unique message IDs and are accepted only inside an
 authenticated paired session.
 
 Android presents a separate ongoing find-device notification with a Stop
@@ -835,8 +838,8 @@ across sessions.
 
 `ping.request` is a lightweight, one-shot presence alert and is intentionally
 separate from Find Device. It carries an encrypted `{ "version": 1 }` payload,
-uses a unique replay-protected message ID, and causes the receiving device to
-play one short system sound. Android also shows a short local toast. The
+uses a unique replay-protected message ID, and plays one short system sound
+if the receiving device allows pings from that peer. Android also shows a short local toast. The
 receiver returns `ping.ack` with the request message ID, so the sender reports
 delivery or a bounded five-second timeout instead of leaving an indefinite
 status. Ping never starts a repeating sound and has no state to restore after a

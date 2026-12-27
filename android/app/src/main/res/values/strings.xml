@@ -189,8 +189,8 @@
     <string name="settings_notifications_detail">Show this device\'s notifications on your other devices</string>
     <string name="settings_calls_detail">Let a paired device start, answer and end calls</string>
     <string name="settings_media_detail">Control music on your other devices from here</string>
-    <string name="settings_find_detail">Ring this device from another device</string>
-    <string name="settings_ping_detail">Ring another device to check the link</string>
+    <string name="settings_find_detail">Allow paired devices to ring this device until stopped. You can still ring other devices when this is off.</string>
+    <string name="settings_ping_detail">Allow paired devices to play a short sound on this device. You can still ping other devices when this is off.</string>
     <string name="settings_battery_detail">Show this device\'s battery on your other devices</string>
     <string name="settings_turn_off_detail">Stop sharing and close Continoid on this device</string>
     <string name="settings_connection_notification">Connection notification</string>

@@ -106,7 +106,7 @@ final class SettingsSyncTests: XCTestCase {
                        ["screen", "sms", "auto_update_all", "connect_away", "folder_include_hidden", "folder_include_system", "codes_email",
                         "handoff_takeover"])
         // Update all devices automatically is a setting on the Mac too; Photos for the Mac is only stored and relayed.
-        XCTAssertEqual(SyncKey.listedOnMac.count, 27)
+        XCTAssertEqual(SyncKey.listedOnMac.count, 24)
         XCTAssertTrue(SyncKey.allCases.allSatisfy { $0.token.count <= 24 })
         XCTAssertNil(SettingsSyncDetail.clean("reduce motion on"))
         let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
@@ -146,6 +146,23 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertEqual(net.controllers[macA]!.engine.observeLocal(), [])
         XCTAssertEqual(net.controllers[phone]!.engine.differentOn(.reduceMotion), [])
         XCTAssertEqual(net.controllers[macA]!.engine.differentOn(.reduceMotion), [])
+    }
+
+    func testAlertPermissionsStayLocalEvenWithSyncEnabled() {
+        let net = Net(self)
+        net.add(phone)
+        net.add(macA)
+        net.connect(phone, macA)
+        net.deliverAll()
+        for key in [SyncKey.featurePing, .featureFindDevice] {
+            XCTAssertFalse(SyncKey.listedOnMac.contains(key))
+            net.controllers[macA]!.setSyncs(key, true)
+            net.edit(macA, key, .bool(true))
+            net.controllers[macA]!.flush()
+            net.deliverAll()
+            XCTAssertEqual(net.values[phone]![key], .bool(false))
+            XCTAssertFalse(net.log.contains { ($0.payload["records"] as? [String: Any])?[key.rawValue] != nil })
+        }
     }
 
     /// The Mac chose, the phone never did: the phone adopts on connect, and its ack of the Mac's snapshot (recorded in
@@ -839,10 +856,10 @@ final class SettingsSyncTests: XCTestCase {
             XCTAssertEqual(net.controllers[phone]!.engine.differentOn(key), [], key.rawValue)
         }
         // From then on sync runs as usual.
-        net.edit(phone, .featurePing, .bool(true))
+        net.edit(phone, .featureBattery, .bool(true))
         net.controllers[phone]!.flush()
         net.deliverAll()
-        XCTAssertEqual(net.values[macA]![.featurePing], .bool(true))
+        XCTAssertEqual(net.values[macA]![.featureBattery], .bool(true))
     }
 
     /// Keep mine keeps this Mac's values; both sides show "Different on", and Apply to all settles it.
@@ -881,7 +898,7 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertTrue(mac.engine.isAwaitingAnswer(phone))
         // An edit on the Mac meanwhile goes nowhere.
         net.log.removeAll()
-        net.edit(macA, .featurePing, .bool(true))
+        net.edit(macA, .featureBattery, .bool(true))
         mac.flush()
         net.deliverAll()
         XCTAssertTrue(net.log.isEmpty)
@@ -891,9 +908,9 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertEqual(mac.answers[phone], "peer")
         // Keep mine there: nothing is pushed over it, and both sides show the differences.
         XCTAssertEqual(net.values[phone]![.reduceMotion], .bool(false))
-        XCTAssertEqual(net.values[phone]![.featurePing], .bool(false))
+        XCTAssertEqual(net.values[phone]![.featureBattery], .bool(false))
         XCTAssertEqual(net.values[macA]![.featureCalls], .bool(false))
-        XCTAssertEqual(Set(mac.status(.reduceMotion).differentOn + mac.status(.featurePing).differentOn + mac.status(.featureCalls).differentOn), ["Device a"])
+        XCTAssertEqual(Set(mac.status(.reduceMotion).differentOn + mac.status(.featureBattery).differentOn + mac.status(.featureCalls).differentOn), ["Device a"])
         // New edits sync again.
         net.edit(macA, .featureLinks, .bool(true))
         mac.flush()

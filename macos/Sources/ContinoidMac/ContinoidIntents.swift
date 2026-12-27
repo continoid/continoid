@@ -30,6 +30,7 @@ enum IntentHost {
 enum IntentFailure: Error, CustomLocalizedStringResourceConvertible {
     case notConnected(String?)
     case featureOff(String)
+    case alertUnavailable(String)
     case nothingToSend
     case failed
 
@@ -38,6 +39,8 @@ enum IntentFailure: Error, CustomLocalizedStringResourceConvertible {
         case let .notConnected(name):
             if let name { return LocalizedStringResource("intent.error.notConnectedNamed", defaultValue: "\(name) is not connected to this Mac.") }
             return LocalizedStringResource("intent.error.notConnected", defaultValue: "No device is connected to this Mac.")
+        case let .alertUnavailable(feature):
+            return LocalizedStringResource("intent.error.alertUnavailable", defaultValue: "\(feature) is unavailable on the other device.")
         case let .featureOff(feature):
             return LocalizedStringResource("intent.error.featureOff", defaultValue: "\(feature) is turned off on this Mac or the device.")
         case .nothingToSend:
@@ -222,7 +225,7 @@ struct RingPhoneIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let (pairing, id) = try await IntentHost.connected(phone)
-        guard pairing.isFeatureAvailable(.findDevice, for: id) else { throw IntentFailure.featureOff(ContinoidFeature.findDevice.title) }
+        guard pairing.isFeatureAvailable(.findDevice, for: id) else { throw IntentFailure.alertUnavailable(ContinoidFeature.findDevice.title) }
         pairing.withIntentTarget(id) { pairing.findAndroid() }
         return .result(dialog: IntentDialog(LocalizedStringResource("intent.ring.done", defaultValue: "Ringing \(pairing.intentName(id)).")))
     }
@@ -237,7 +240,7 @@ struct PingPhoneIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let (pairing, id) = try await IntentHost.connected(phone)
-        guard pairing.isFeatureAvailable(.ping, for: id) else { throw IntentFailure.featureOff(ContinoidFeature.ping.title) }
+        guard pairing.isFeatureAvailable(.ping, for: id) else { throw IntentFailure.alertUnavailable(ContinoidFeature.ping.title) }
         pairing.withIntentTarget(id) { pairing.sendPing() }
         return .result(dialog: IntentDialog(LocalizedStringResource("intent.ping.done", defaultValue: "Pinged \(pairing.intentName(id)).")))
     }
@@ -340,8 +343,10 @@ enum IntentFileStaging {
         let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         return try files.enumerated().map { index, file in
+            let itemFolder = folder.appendingPathComponent("\(index)-\(UUID().uuidString.lowercased())", isDirectory: true)
+            try manager.createDirectory(at: itemFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let name = safeFileName(file.filename, fallback: "file-\(index + 1)")
-            let target = folder.appendingPathComponent(name)
+            let target = itemFolder.appendingPathComponent(name)
             if let source = file.fileURL {
                 let scoped = source.startAccessingSecurityScopedResource()
                 defer { if scoped { source.stopAccessingSecurityScopedResource() } }

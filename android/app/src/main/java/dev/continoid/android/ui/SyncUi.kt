@@ -52,7 +52,7 @@ class SyncSettingsActions(
  * Choose what syncs offers the settings this phone controls. Mac-owned settings are stored and
  * relayed for compatibility with other peers.
  */
-val ChoosableSyncKeys: List<SyncKey> = SyncKey.entries - setOf(SyncKey.CODES, SyncKey.REMOTE_INPUT, SyncKey.MAC_ACTIONS, SyncKey.MEDIA)
+val ChoosableSyncKeys: List<SyncKey> = SyncKey.entries - SyncKey.localOnly - setOf(SyncKey.CONNECT_AWAY, SyncKey.CODES, SyncKey.REMOTE_INPUT, SyncKey.MAC_ACTIONS, SyncKey.MEDIA)
 
 /** The sync key behind a feature's global switch. */
 fun syncKeyFor(feature: ContinoidFeature): SyncKey? = SyncFeatureKeys.entries.firstOrNull { it.value == feature }?.key
