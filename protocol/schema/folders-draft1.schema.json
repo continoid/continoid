@@ -15,7 +15,7 @@
     "code": {
       "enum": ["unsupported", "unsupported_schema", "policy", "busy", "invalid_message", "invalid_manifest", "limit_exceeded",
         "insufficient_space", "place_unavailable", "not_found", "exists", "invalid_name", "timeout", "declined", "io_error",
-        "verification_failed", "source_changed", "unreadable", "resume_unavailable", "too_many_failures", "cancelled"]
+        "verification_failed", "source_changed", "unreadable", "resume_unavailable", "too_many_failures", "cancelled", "read_only"]
     },
     "choice": { "enum": ["none", "merge", "replace", "new_folder", "cancel"] },
     "failedList": {
@@ -24,7 +24,11 @@
     },
     "places.list": {
       "type": "object", "required": ["version", "requestId"],
-      "properties": { "version": { "$ref": "#/$defs/version" }, "requestId": { "$ref": "#/$defs/uuid" } }
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "requestId": { "$ref": "#/$defs/uuid" },
+        "purpose": { "enum": ["browse", null] }
+      }
     },
     "places.listed": {
       "type": "object", "required": ["version", "requestId", "mode", "places"],
@@ -44,7 +48,11 @@
             }
           }
         },
-        "fixedLabel": { "type": ["string", "null"], "maxLength": 128 }
+        "fixedLabel": { "type": ["string", "null"], "maxLength": 128 },
+        "defaultFreeBytes": { "type": ["integer", "null"], "minimum": 0 },
+        "writable": { "type": ["boolean", "null"] },
+        "media": { "enum": ["full", "partial", "none", null] },
+        "documents": { "type": ["boolean", "null"] }
       }
     },
     "places.browse": {
@@ -93,6 +101,8 @@
           "properties": { "placeId": { "$ref": "#/$defs/placeId" }, "path": { "$ref": "#/$defs/existingPath" } }
         },
         "resume": { "type": "boolean", "default": false },
+        "into": { "type": ["boolean", "null"], "default": false },
+        "downloadRequestId": { "type": ["string", "null"], "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
         "skipped": {
           "type": "object",
           "properties": {
@@ -141,7 +151,7 @@
         "existing": { "enum": ["folder", "file"] },
         "clashingFiles": { "type": ["integer", "null"], "minimum": 0 }, "clashingFolders": { "type": ["integer", "null"], "minimum": 0 },
         "newFolderName": { "type": "string", "minLength": 1, "maxLength": 255 },
-        "choices": { "type": "array", "minItems": 1, "items": { "enum": ["merge", "replace", "new_folder"] } },
+        "choices": { "type": "array", "minItems": 1, "items": { "enum": ["merge", "replace", "new_folder", "cancel"] } },
         "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 180 }
       }
     },
@@ -157,7 +167,8 @@
       "properties": {
         "version": { "$ref": "#/$defs/version" }, "folderTransferId": { "$ref": "#/$defs/uuid" },
         "rootName": { "type": "string", "minLength": 1, "maxLength": 255 }, "destinationLabel": { "type": "string", "maxLength": 128 },
-        "choice": { "enum": ["none", "merge", "replace", "new_folder"] }, "completedBitmap": { "type": ["string", "null"] }
+        "choice": { "enum": ["none", "merge", "replace", "new_folder"] }, "completedBitmap": { "type": ["string", "null"] },
+        "freeBytes": { "type": ["integer", "null"], "minimum": 0 }
       }
     },
     "folders.rejected": {
@@ -204,7 +215,11 @@
       "properties": {
         "transferId": { "$ref": "#/$defs/uuid" }, "name": { "$ref": "#/$defs/portableName" }, "mimeType": { "type": "string" },
         "size": { "type": "integer", "minimum": 0, "maximum": 10737418240 }, "sha256": { "$ref": "#/$defs/sha256" },
-        "folderTransferId": { "$ref": "#/$defs/uuid" }, "entry": { "$ref": "#/$defs/count" }, "path": { "$ref": "#/$defs/manifestPath" }
+        "folderTransferId": { "$ref": "#/$defs/uuid" }, "entry": { "$ref": "#/$defs/count" }, "path": { "$ref": "#/$defs/manifestPath" },
+        "purpose": { "type": ["string", "null"] },
+        "cameraRequestId": { "anyOf": [{ "$ref": "#/$defs/uuid" }, { "type": "null" }] },
+        "resumable": { "type": ["boolean", "null"] },
+        "galleryScreenshot": { "enum": [true, null] }
       }
     }
   }

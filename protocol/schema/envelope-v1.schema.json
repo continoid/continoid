@@ -1,17 +1,29 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://continoid.dev/schema/envelope-v1.schema.json",
-  "title": "Continoid protocol envelope v1",
+  "title": "Continoid protocol envelope v1/v2",
+  "description": "Outer newline-delimited JSON envelope matching protocol/messages.json (transport + envelope). Unknown fields are ignored by receivers unless covered by the protocol 2 envelope tag.",
   "type": "object",
   "additionalProperties": true,
-  "required": ["version", "id", "type", "timestamp", "payload"],
+  "required": ["kind", "sessionId"],
   "properties": {
-    "version": { "const": 1 },
-    "id": { "type": "string", "format": "uuid" },
-    "type": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$", "maxLength": 96 },
-    "timestamp": { "type": "integer", "minimum": 0 },
-    "replyTo": { "type": ["string", "null"], "format": "uuid" },
-    "expectsReply": { "type": "boolean", "default": false },
-    "payload": { "type": "object" }
+    "kind": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Protocol limit in messages.json is 1 to 64 UTF-8 bytes; JSON Schema maxLength checks Unicode code points (ASCII kinds match both)." },
+    "sessionId": { "type": "string", "maxLength": 128, "description": "Protocol limit in messages.json is at most 128 UTF-8 bytes; JSON Schema maxLength checks Unicode code points." },
+    "messageId": { "type": "string" },
+    "deviceId": { "type": "string" },
+    "deviceName": { "type": "string" },
+    "publicKey": { "type": "string" },
+    "identityKey": { "type": "string" },
+    "proof": { "type": "string" },
+    "signature": { "type": "string" },
+    "nonce": { "type": "string" },
+    "ciphertext": { "type": "string" },
+    "transferId": { "type": "string" },
+    "sequence": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+    "targetDeviceId": { "type": "string" },
+    "commitment": { "type": "string" },
+    "protocolVersion": { "type": "integer" },
+    "reason": { "type": "string", "maxLength": 32, "description": "Protocol limit in messages.json is at most 32 UTF-8 bytes; JSON Schema maxLength checks Unicode code points." },
+    "tag": { "type": "string" }
   }
 }
