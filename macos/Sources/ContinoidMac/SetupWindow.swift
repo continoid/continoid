@@ -71,7 +71,7 @@ struct SetupWindowView: View {
 
     var body: some View {
         ZStack {
-            SetupBackdrop()
+            Color.clear.macWindowBackdrop()
             screen
                 .id(screenKey)
                 .transition(reduce ? .opacity : .asymmetric(insertion: .offset(x: 24).combined(with: .opacity), removal: .opacity))
@@ -147,20 +147,6 @@ struct SetupWindowView: View {
         case .askLeave: send(.askLeave)
         case .leave: setup.leave()
         }
-    }
-}
-
-private struct SetupBackdrop: View {
-    @Environment(\.brand) private var c
-
-    var body: some View {
-        ZStack {
-            RadialGradient(colors: [BrandPalette.auroraPurple.opacity(c.isDark ? 0.14 : 0.08), .clear],
-                           center: .topLeading, startRadius: 0, endRadius: 420)
-            RadialGradient(colors: [BrandPalette.auroraBlue.opacity(c.isDark ? 0.10 : 0.06), .clear],
-                           center: .bottomTrailing, startRadius: 0, endRadius: 420)
-        }
-        .macWindowBackdrop()
     }
 }
 
@@ -766,7 +752,7 @@ private struct SetupAnswerButton: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(c.s1))
+            .background(selected ? c.selection : c.s1, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(selected ? c.pri : c.ol, lineWidth: selected ? 1.5 : 1))
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -797,6 +783,35 @@ private struct SetupLink: View {
 }
 
 // MARK: - Intro
+
+struct SetupBundleToggle: View {
+    let bundle: SetupBundle
+    @Binding var picked: Set<String>
+    @Binding var ignored: Set<String>
+    @Environment(\.snapshotRendering) private var snapshot
+
+    var body: some View {
+        let on = picked.contains(bundle.id) && bundle.answers.contains { !ignored.contains($0.id) }
+        let selection = Binding(get: { on }, set: { selected in
+            if selected { picked.insert(bundle.id) } else { picked.remove(bundle.id) }
+            ignored.subtract(bundle.answers.map(\.id))
+        })
+        Group {
+            if snapshot {
+                Toggle(bundle.title, isOn: selection).toggleStyle(BrandCheckboxStyle())
+            } else {
+                Toggle(isOn: selection) {
+                    Label(bundle.title, systemImage: on ? "checkmark" : "plus")
+                        .labelStyle(.titleAndIcon)
+                }
+                .toggleStyle(.button)
+                .macClickPointer()
+            }
+        }
+        .help(bundle.detail)
+        .accessibilityHint(bundle.detail)
+    }
+}
 
 /// The question path's start: one-click bundles, Type what you want (keyword rules, shown for
 /// confirmation before anything changes), or straight on.
@@ -854,27 +869,7 @@ private struct SetupIntroView: View {
                 .foregroundStyle(c.on2)
             SetupWrap(spacing: 8, lineSpacing: 8) {
                 ForEach(SetupBundles.all) { bundle in
-                    let on = picked.contains(bundle.id) && bundle.answers.contains { !ignored.contains($0.id) }
-                    Button {
-                        if on { picked.remove(bundle.id) } else { picked.insert(bundle.id) }
-                        ignored.subtract(bundle.answers.map(\.id))
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: on ? "checkmark" : "plus").font(.system(size: 10, weight: .bold))
-                            Text(bundle.title)
-                        }
-                        .font(BrandFont.body(13, .semibold))
-                        .foregroundStyle(on ? c.tbi : c.on)
-                        .padding(.horizontal, 12)
-                        .frame(height: 30)
-                        .background(Capsule().fill(on ? c.tb : c.s1))
-                        .overlay(Capsule().strokeBorder(on ? Color.clear : c.ol, lineWidth: 1))
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(MacActionStyle(radius: 100))
-                    .help(bundle.detail)
-                    .accessibilityHint(bundle.detail)
-                    .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                    SetupBundleToggle(bundle: bundle, picked: $picked, ignored: $ignored)
                 }
             }
         }
@@ -1203,7 +1198,7 @@ private struct SetupPermissionsView: View {
             .foregroundStyle(status == .allowed ? c.tgi : status == .refused ? c.warn : c.on2)
             .padding(.horizontal, 9)
             .frame(height: 22)
-            .background(Capsule().fill(status == .allowed ? c.tg : status == .refused ? c.warn.opacity(c.isDark ? 0.16 : 0.1) : c.s3))
+            .background(Capsule().fill(status == .allowed ? c.tg : status == .refused ? c.warningBackground : c.s3))
             .fixedSize()
     }
 }
