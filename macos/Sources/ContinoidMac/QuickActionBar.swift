@@ -39,7 +39,6 @@ struct QuickActionBar: View {
                         .frame(height: 25)
                         .contentShape(Rectangle())
                     }
-                    .panelHover()
                 }
                 Spacer(minLength: 4)
                 Button(action: edit) {
@@ -48,9 +47,8 @@ struct QuickActionBar: View {
                         .frame(height: 25)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MacActionStyle())
                 .foregroundStyle(.tint)
-                .panelHover()
                 .accessibilityLabel(L10n.text("shortcuts.edit.title", fallback: "Edit Quick Actions"))
             }
             .font(.system(size: 12))
@@ -134,9 +132,7 @@ private struct ShortcutButton: View {
     var editMenu: (() -> [PopUpMenuItem])?
     @State private var anchor = MenuAnchor()
     @State private var hovering = false
-    @Environment(\.brand) private var c
     @Environment(\.snapshotRendering) private var snapshot
-    @Environment(\.accessibilityReduceTransparency) private var opaque
 
     private var title: String {
         switch shortcut {
@@ -170,18 +166,17 @@ private struct ShortcutButton: View {
                 .padding(.horizontal, 7)
                 .frame(height: 28)
                 .contentShape(Rectangle())
-                .panelHover()
             } else {
                 verticalLabel
             }
         }
-        .buttonStyle(PressScaleStyle())
+        .buttonStyle(ShortcutStyle(inline: inline, showsPointer: editMenu == nil, hovering: hovering && enabled))
+        .onHover { hovering = $0 }
         .background {
             if !snapshot && (editMenu != nil || item.submenu != nil) { MenuAnchorView(anchor: anchor) }
         }
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.45)
-        .onHover { hovering = $0 && enabled }
         .help(editMenu == nil ? item.help ?? item.title : reorderHint)
         .accessibilityLabel(title)
         .accessibilityHint(editMenu == nil ? item.help ?? "" : reorderHint)
@@ -207,7 +202,8 @@ private struct ShortcutButton: View {
 
     private var verticalLabel: some View {
         VStack(spacing: 6) {
-            icon.overlay(alignment: .topTrailing) { badge.offset(x: 8, y: -3) }
+            ShortcutIcon(symbol: item.symbol ?? shortcut.symbol, checked: item.checked)
+                .overlay(alignment: .topTrailing) { badge.offset(x: 8, y: -3) }
             HStack(spacing: 3) {
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
@@ -224,35 +220,77 @@ private struct ShortcutButton: View {
         .frame(minWidth: 0, maxWidth: .infinity)
         .contentShape(Rectangle())
     }
+}
 
-    @ViewBuilder private var icon: some View {
-        let image = Image(systemName: item.symbol ?? shortcut.symbol)
-            .font(.system(size: 19, weight: .medium))
-            .foregroundStyle(item.checked ? Color.white : Color.primary)
-            .frame(width: 44, height: 44)
-        if #available(macOS 26, *), !snapshot, !opaque {
-            image.glassEffect(.regular.tint(item.checked ? .accentColor : nil).interactive(), in: Circle())
+/// The whole tile is clickable. Only its circle changes appearance, keeping the badge and caption stationary.
+private struct ShortcutStyle: ButtonStyle {
+    let inline: Bool
+    let showsPointer: Bool
+    let hovering: Bool
+
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if inline {
+            MacActionStyle(showsPointer: showsPointer).makeBody(configuration: configuration)
         } else {
-            image.background(Circle().fill(item.checked ? Color.accentColor : c.s1))
-                .overlay(Circle().fill(hovering ? c.s3 : .clear))
-                .overlay(Circle().strokeBorder(c.olv, lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.08), radius: 1, y: 1)
+            configuration.label
+                .environment(\.shortcutFeedback, configuration.isPressed ? .pressed : hovering ? .hovered : .idle)
+                .macClickPointer(showsPointer)
         }
     }
 }
 
-/// Keep the menu's quiet text buttons visible on hover and keyboard navigable.
-private struct PanelHover: ViewModifier {
-    @State private var hovering = false
-    func body(content: Content) -> some View {
-        content
-            .background(.primary.opacity(hovering ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 7))
-            .onHover { hovering = $0 }
+enum ShortcutFeedback: EnvironmentKey {
+    case idle, hovered, pressed
+    static let defaultValue = Self.idle
+}
+
+extension EnvironmentValues {
+    var shortcutFeedback: ShortcutFeedback {
+        get { self[ShortcutFeedback.self] }
+        set { self[ShortcutFeedback.self] = newValue }
     }
 }
 
-extension View {
-    func panelHover() -> some View { modifier(PanelHover()) }
+struct ShortcutIcon: View {
+    let symbol: String
+    let checked: Bool
+    @Environment(\.shortcutFeedback) private var feedback
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.brandReduceMotion) private var reduce
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.snapshotRendering) private var snapshot
+    @Environment(\.brand) private var c
+
+    var body: some View {
+        let active = feedback != .idle
+        let pressed = feedback == .pressed
+        let still = reduce || reduceMotion
+        let highlight = checked ? Color.white : Color.primary
+        let image = Image(systemName: symbol)
+            .font(.system(size: 19, weight: .medium))
+            .foregroundStyle(highlight)
+            .frame(width: 44, height: 44)
+        Group {
+            if #available(macOS 26, *), !snapshot, !opaque {
+                image.glassEffect(.regular.tint(checked ? .accentColor : nil), in: Circle())
+            } else {
+                image.background(Circle().fill(checked ? Color.accentColor : c.s1))
+                    .overlay(Circle().strokeBorder(c.olv, lineWidth: 0.5))
+                    .shadow(color: .black.opacity(0.08), radius: 1, y: 1)
+            }
+        }
+        .overlay {
+            if active {
+                Circle()
+                    .fill(pressed ? Color.black.opacity(0.20) : highlight.opacity(0.13))
+                    .overlay(Circle().strokeBorder(highlight.opacity(contrast == .increased ? 0.75 : 0.32), lineWidth: 1))
+                    .allowsHitTesting(false)
+            }
+        }
+        .scaleEffect(still ? 1 : pressed ? 0.94 : active ? 1.05 : 1)
+        .animation(still || pressed ? nil : .easeOut(duration: 0.12), value: feedback)
+    }
 }
 
 /// The editor is inside a scroll view in a non-activating panel. Track the press locally:
@@ -279,12 +317,7 @@ final class ShortcutMouseView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func resetCursorRects() {
-        // A fully scrolled-out bubble intersects the viewport at CGRect.null,
-        // whose infinite origin causes AppKit to abort in addCursorRect.
-        let region = bounds.intersection(visibleRect)
-        guard !region.isEmpty, region.origin.x.isFinite, region.origin.y.isFinite,
-              region.width.isFinite, region.height.isFinite else { return }
-        addCursorRect(region, cursor: .openHand)
+        registerVisibleCursor(.openHand)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -391,7 +424,7 @@ private struct EditableShortcut: View {
                         .frame(width: 24, height: 24)
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MacActionStyle(radius: 100))
                 .accessibilityLabel(unpin)
                 .help(unpin)
                 .offset(x: -18, y: -8)
@@ -491,10 +524,9 @@ struct PanelShortcutEditor: View {
                     .padding(.horizontal, 8)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MacActionStyle())
                 .accessibilityLabel(label)
                 .help(label)
-                .panelHover()
             }
             Divider().padding(.top, 6)
         }
@@ -517,9 +549,9 @@ struct PanelDialogButton: ViewModifier {
                 .background(prominent && enabled ? Color.accentColor : c.s3, in: Capsule())
                 .opacity(enabled ? 1 : 0.5)
         } else if prominent {
-            content.buttonStyle(.borderedProminent)
+            content.buttonStyle(.borderedProminent).macClickPointer()
         } else {
-            content.buttonStyle(.bordered)
+            content.buttonStyle(.bordered).macClickPointer()
         }
     }
 }

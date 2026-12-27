@@ -216,6 +216,7 @@ final class MenuBarStatusController: NSObject, NSWindowDelegate {
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         super.init()
         panel.isFloatingPanel = true
+        panel.acceptsMouseMovedEvents = true
         panel.level = .popUpMenu
         panel.hasShadow = true
         panel.backgroundColor = .clear

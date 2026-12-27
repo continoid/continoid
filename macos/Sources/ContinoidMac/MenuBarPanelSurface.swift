@@ -31,6 +31,6 @@ struct FileTransfersSummaryButton: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MacActionStyle())
     }
 }
