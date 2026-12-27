@@ -161,6 +161,9 @@ class PhoneControlHub(
     /** Set the moment Stop is pressed, so input already queued behind it on [executor] is dropped. */
     @Volatile private var localStopPending = false
 
+    /** Guards controllingNow transitions together with grant raises so UI and executor cannot race. */
+    private val policyLock = Any()
+
     /** Raised to Ask or Allow without asking: refused while a Mac controls this phone, so it cannot grant itself. */
     @Volatile var controllingNow = false
         private set
@@ -198,10 +201,12 @@ class PhoneControlHub(
      */
     fun setGrant(deviceId: String, mode: PhoneControlGrantMode?): Boolean {
         val subject = subject(deviceId)
-        val before = this.mode(deviceId)
-        val after = PhoneControlGrants.resolve(mode, grants.unattended, subject.agent, !subject.identityKey.isNullOrEmpty())
-        if (before.raises(after) && controllingNow) return false
-        if (!grants.set(subject, mode)) return false
+        synchronized(policyLock) {
+            val before = this.mode(deviceId)
+            val after = PhoneControlGrants.resolve(mode, grants.unattended, subject.agent, !subject.identityKey.isNullOrEmpty())
+            if (before.raises(after) && controllingNow) return false
+            if (!grants.set(subject, mode)) return false
+        }
         environment.grantsChanged(deviceId)
         environment.record("phone_control_grant", deviceId, mode?.wire ?: "default")
         policyChanged()
@@ -213,9 +218,11 @@ class PhoneControlHub(
      * turning it off always works and ends control by a Mac on Default at once.
      */
     fun setUnattended(on: Boolean): Boolean {
-        if (on == grants.unattended) return true
-        if (on && controllingNow) return false
-        grants.setUnattended(on)
+        synchronized(policyLock) {
+            if (on == grants.unattended) return true
+            if (on && controllingNow) return false
+            grants.setUnattended(on)
+        }
         environment.unattendedChanged()
         environment.record("phone_control_unattended", "", if (on) "on" else "off")
         policyChanged()
@@ -521,10 +528,25 @@ class PhoneControlHub(
             publish(current)
             return
         }
+        val stillGranted = synchronized(policyLock) {
+            val activeMode = mode(current.deviceId)
+            if (activeMode == PhoneControlGrantMode.OFF || (activeMode == PhoneControlGrantMode.ASK && !current.sessionAllowed)) {
+                false
+            } else {
+                controllingNow = true
+                true
+            }
+        }
+        if (!stillGranted) {
+            host.stop(ControlStopReason.REVOKED)
+            current.phase = Phase.OFF
+            send(current, PhoneControlUpdate.Refused(PhoneControlReason.DISABLED))
+            publish(current)
+            return
+        }
         val input = Capabilities.negotiatedInput(authority.host, authority.controller) ?: InputCapabilities()
         current.info = info
         current.phase = Phase.ACTIVE
-        controllingNow = true
         executorFor(service)
         service.showIndicator(current.macName) { stopLocally() }
         environment.controlling(current.macName)
@@ -553,7 +575,7 @@ class PhoneControlHub(
         current.info = null
         current.sessionAllowed = false
         current.cancelTick()
-        controllingNow = false
+        synchronized(policyLock) { controllingNow = false }
         if (wasActive) {
             gesturesService?.hideIndicator()
             environment.controlling(null)
@@ -573,7 +595,7 @@ class PhoneControlHub(
             current.phase = Phase.OFF
             current.info = null
             current.cancelTick()
-            controllingNow = false
+            synchronized(policyLock) { controllingNow = false }
             gesturesService?.hideIndicator()
             environment.controlling(null)
             if (tell) send(current, PhoneControlUpdate.Ended(PhoneControlReason.FAILED))

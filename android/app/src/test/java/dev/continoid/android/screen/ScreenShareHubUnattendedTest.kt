@@ -287,6 +287,14 @@ class ScreenShareHubUnattendedTest {
         assertEquals(ScreenAnswer.Waiting(null), hub.requested(request))
     }
 
+    @Test
+    fun consentGrantedWithNullDataDoesNotStartServiceAndResetsState() {
+        hub.markAsking(mac, "MacBook Air")
+        hub.consentGranted(context, mac, "MacBook Air", null, android.app.Activity.RESULT_OK, null)
+        assertNull(shadowOf(context as Application).nextStartedService)
+        assertEquals(ScreenShareState(), hub.state.value)
+    }
+
     private object NoGestures : GestureSink {
         override fun dispatch(gesture: dev.continoid.android.control.PlannedGesture, done: (Boolean) -> Unit) = false
         override fun navigate(action: dev.continoid.android.display.ControlNavigation) = false

@@ -98,7 +98,17 @@ class ScreenCapture(
             codec = created.first
             surface = created.second
             size = target
-            this.source.attach(created.second, target.first, target.second, context.resources.displayMetrics.densityDpi, handler)
+            try {
+                this.source.attach(created.second, target.first, target.second, context.resources.displayMetrics.densityDpi, handler)
+            } catch (error: Exception) {
+                ContinoidLogging.w(LogCategory.REMOTE_CONTROL, "SCREEN attach failed", error)
+                runCatching { created.first.release() }
+                runCatching { created.second.release() }
+                codec = null
+                surface = null
+                size = null
+                return fail("could not attach display source")
+            }
             attached = true
             startDrain(created.first)
         }
@@ -307,11 +317,15 @@ class ScreenCapture(
             }
             if (index < 0) continue
             val bytes = try {
-                val buffer = codec.getOutputBuffer(index)
-                ByteArray(info.size).also { out ->
-                    buffer?.position(info.offset)
-                    buffer?.limit(info.offset + info.size)
-                    buffer?.get(out)
+                val buffer = codec.getOutputBuffer(index) ?: continue
+                if (info.size <= 0) {
+                    ByteArray(0)
+                } else {
+                    ByteArray(info.size).also { out ->
+                        buffer.position(info.offset)
+                        buffer.limit(info.offset + info.size)
+                        buffer.get(out)
+                    }
                 }
             } catch (_: IllegalStateException) {
                 break

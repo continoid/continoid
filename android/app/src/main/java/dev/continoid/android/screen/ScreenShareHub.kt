@@ -111,9 +111,15 @@ class ScreenShareHub(
      * The person allowed capture: the service starts in the foreground and takes the projection. A screenshot share
      * (Use video) keeps running and keeps its state until the video stream replaces it.
      */
-    fun consentGranted(from: Context, deviceId: String, macName: String, requestId: String?, resultCode: Int, data: Intent, control: Boolean = false) {
+    fun consentGranted(from: Context, deviceId: String, macName: String, requestId: String?, resultCode: Int, data: Intent?, control: Boolean = false) {
         requestId?.let { pairing.finishScreenRequest(deviceId, it) }
         ScreenNotifier.dismissAsk(context, deviceId)
+        if (data == null) {
+            ContinoidLogging.w(LogCategory.REMOTE_CONTROL, "SCREEN consent intent missing data")
+            requestId?.let { pairing.sendScreenStatus(deviceId, it, ScreenStatus.FAILED) }
+            if (stream?.mode != ScreenMode.SCREENSHOTS) mutableState.value = ScreenShareState()
+            return
+        }
         if (stream?.mode != ScreenMode.SCREENSHOTS) mutableState.value = ScreenShareState(ScreenShareState.Phase.STARTING, deviceId, macName)
         val started = runCatching {
             ContextCompat.startForegroundService(from, ScreenShareService.startIntent(from, deviceId, macName, requestId, resultCode, data, control))

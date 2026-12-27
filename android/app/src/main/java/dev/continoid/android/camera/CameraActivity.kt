@@ -127,6 +127,7 @@ class CameraActivity : ComponentActivity() {
         ui = ui.copy(phase = CameraPhase.STARTING, problem = null)
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
+            if (isDestroyed || isFinishing) return@addListener
             val started = runCatching {
                 val provider = future.get()
                 val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
@@ -231,8 +232,25 @@ class CameraActivity : ComponentActivity() {
 /** The notifications that lead to the camera: one per Mac, gone when the request ends. */
 object CameraNotifier {
     private const val CHANNEL_ID = "continoid_camera_v1"
+    private const val ID_BASE = 80_000
+    private const val POOL_SIZE = 4_000
+    private val ids = linkedMapOf<String, Int>()
+    private var nextSlot = 0
 
-    private fun id(deviceId: String) = 68_000 + (deviceId.hashCode() and 0xFFF)
+    @Synchronized
+    private fun id(deviceId: String): Int {
+        ids[deviceId]?.let { return it }
+        val allocated = if (ids.size >= POOL_SIZE) {
+            val iterator = ids.entries.iterator()
+            val oldest = iterator.next()
+            iterator.remove()
+            oldest.value
+        } else {
+            ID_BASE + nextSlot++
+        }
+        ids[deviceId] = allocated
+        return allocated
+    }
 
     private fun channel(context: Context, manager: NotificationManager) {
         manager.createNotificationChannel(

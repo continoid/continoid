@@ -63,9 +63,17 @@ class AgentAskBook(private val file: File?, private val clock: () -> Long = Syst
         save()
     }
 
-    /** Ends an open ask; returns the ended record, or null when it was not open. */
-    @Synchronized fun end(deviceId: String, askId: String, state: AskState, option: String? = null, text: String? = null): AskRecord? {
+    /** Ends an open ask; returns the ended record, or null when it was not open (or already expired when [checkExpiry] is set). */
+    @Synchronized fun end(
+        deviceId: String,
+        askId: String,
+        state: AskState,
+        option: String? = null,
+        text: String? = null,
+        checkExpiry: Boolean = false,
+    ): AskRecord? {
         val current = asks[key(deviceId, askId)]?.takeIf { it.state == AskState.OPEN } ?: return null
+        if (checkExpiry && clock() >= current.expiresAt) return null
         val ended = current.copy(state = state, option = option, text = text, endedAt = clock())
         asks[key(deviceId, askId)] = ended
         save()

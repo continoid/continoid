@@ -1,6 +1,7 @@
 package dev.continoid.android.display
 
 import dev.continoid.android.screen.ScreenFrameHeader
+import dev.continoid.android.screen.ScreenLimits
 import java.io.ByteArrayOutputStream
 
 /** One whole access unit, ready to decode. */
@@ -39,9 +40,10 @@ class DisplayFrameAssembler {
         if (header.frame <= newestFrame) return Event.Ignored
         var lostOne = false
         partial?.let { if (it.frame != header.frame) { partial = null; lostOne = true } }
+        if (header.part !in 0 until ScreenLimits.MAX_PARTS || payload.size > MAX_FRAME_BYTES) return giveUp(header.frame)
         val current = partial
         if (current != null) {
-            if (header.part != current.nextPart) return giveUp(header.frame)
+            if (header.part != current.nextPart || current.data.size() + payload.size > MAX_FRAME_BYTES) return giveUp(header.frame)
             current.data.write(payload)
             current.nextPart += 1
         } else {
@@ -67,6 +69,10 @@ class DisplayFrameAssembler {
         partial = null
         newestFrame = maxOf(newestFrame, frame)
         return Event.Lost(frame)
+    }
+
+    private companion object {
+        const val MAX_FRAME_BYTES = ScreenLimits.PART_MAX_BYTES * ScreenLimits.MAX_PARTS
     }
 }
 

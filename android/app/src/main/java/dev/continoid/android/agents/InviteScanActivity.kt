@@ -60,6 +60,10 @@ class InviteScanActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if ((application as? dev.continoid.android.ContinoidApplication)?.isPrimaryUser == false) {
+            finish()
+            return
+        }
         val view = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
         previewView = view
         setContent {
@@ -106,16 +110,28 @@ class InviteScanActivity : ComponentActivity() {
             if (found.get()) return
             val plane = image.planes[0]
             val buffer = plane.buffer
+            val rowStride = plane.rowStride
+            val width = image.width
+            val height = image.height
+            if (rowStride <= 0 || width <= 0 || height <= 0 || width > rowStride) return
             val data = ByteArray(buffer.remaining()).also(buffer::get)
-            val source = PlanarYUVLuminanceSource(data, plane.rowStride, image.height, 0, 0, image.width, image.height, false)
+            val needed = (height - 1).toLong() * rowStride + width
+            val fullSize = rowStride.toLong() * height
+            if (data.size.toLong() < needed || fullSize > Int.MAX_VALUE) return
+            val sourceData = if (data.size.toLong() >= fullSize) data else data.copyOf(fullSize.toInt())
+            val source = PlanarYUVLuminanceSource(sourceData, rowStride, height, 0, 0, width, height, false)
             val text = runCatching { reader.decode(BinaryBitmap(HybridBinarizer(source)), HINTS).text }.getOrNull()
             reader.reset()
             if (text != null && text.startsWith(INVITE_SCHEME_PREFIX, ignoreCase = true) && found.compareAndSet(false, true)) {
                 runOnUiThread {
-                    startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse(text), this, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                    )
+                    if (!isFinishing && !isDestroyed) {
+                        runCatching {
+                            startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(text), this, MainActivity::class.java)
+                                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                            )
+                        }
+                    }
                     finish()
                 }
             }

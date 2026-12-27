@@ -24,6 +24,7 @@
     <string name="control_mode_off">Off</string>
     <string name="control_mode_ask">Ask each time</string>
     <string name="control_mode_always">Allow without asking</string>
+    <string name="control_access">Screen access</string>
     <string name="control_mode_title">Access from %1$s</string>
     <string name="control_mode_off_detail">Asks you before every share. Cannot control this device.</string>
     <string name="control_mode_ask_detail">Asks you before every share and before control.</string>

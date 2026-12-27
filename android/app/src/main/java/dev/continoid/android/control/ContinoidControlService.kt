@@ -202,12 +202,32 @@ class ContinoidControlService : AccessibilityService(), ControlService, dev.cont
 
     override fun text(text: String): Typed {
         if (Build.VERSION.SDK_INT < PhoneControlLimits.TYPING_SDK) return Typed.FAILED
-        return typeText(text)
+        return onMainThread { typeText(text) }
     }
 
     override fun key(key: ControlKey, down: Boolean, shift: Boolean): Typed {
         if (Build.VERSION.SDK_INT < PhoneControlLimits.TYPING_SDK) return Typed.FAILED
-        return typeKey(key, down, shift)
+        return onMainThread { typeKey(key, down, shift) }
+    }
+
+    private fun onMainThread(block: () -> Typed): Typed {
+        if (Looper.myLooper() == Looper.getMainLooper()) return block()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        var result = Typed.FAILED
+        if (!main.post {
+                if (!cancelled.get()) {
+                    result = runCatching(block).getOrDefault(Typed.FAILED)
+                }
+                latch.countDown()
+            }
+        ) return Typed.FAILED
+        return if (runCatching { latch.await(500L, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrDefault(false)) {
+            result
+        } else {
+            cancelled.set(true)
+            Typed.FAILED
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)

@@ -471,7 +471,10 @@ class AgentHub(
         val cleanText = text?.trim()?.takeIf { it.isNotEmpty() }?.let { if (it.codePointCount(0, it.length) > ASK_TEXT_MAX_CHARS) it.take(ASK_TEXT_MAX_CHARS) else it }
         val chosen = option?.takeIf { id -> record.options.any { it.id == id } }
         if (chosen == null && (cleanText == null || !record.allowText)) return
-        val ended = asks.end(deviceId, askId, AskState.ANSWERED, option = chosen, text = if (chosen == null) cleanText else null) ?: return
+        val ended = asks.end(deviceId, askId, AskState.ANSWERED, option = chosen, text = if (chosen == null) cleanText else null, checkExpiry = true) ?: run {
+            if (clock() >= record.expiresAt) expireAsks()
+            return
+        }
         notifier.cancelAsk(deviceId, askId)
         // The answer's text never goes in the activity list.
         audit.record(deviceId, AuditAction.ANSWER, AuditOutcome.answered(chosen ?: "text"), record.title)
@@ -483,7 +486,10 @@ class AgentHub(
     fun dismissed(deviceId: String, askId: String) {
         val record = asks.get(deviceId, askId)?.takeIf { it.state == AskState.OPEN } ?: return
         if (clock() >= record.expiresAt) return expireAsks()
-        val ended = asks.end(deviceId, askId, AskState.DISMISSED) ?: return
+        val ended = asks.end(deviceId, askId, AskState.DISMISSED, checkExpiry = true) ?: run {
+            if (clock() >= record.expiresAt) expireAsks()
+            return
+        }
         audit.record(deviceId, AuditAction.ANSWER, AuditOutcome.DISMISSED, record.title)
         sendEnding(ended)
         changed()
@@ -548,8 +554,9 @@ class AgentHub(
     }
 
     /** Validate before touching the clipboard; revalidate on the IO scope at the serialized send boundary. */
-    @Synchronized fun clipboardReadAndSend(deviceId: String, actionId: String, read: () -> Pair<String, String?>) {
-        if (validClipboardRequest(deviceId, actionId) == null) return
+    fun clipboardReadAndSend(deviceId: String, actionId: String, read: () -> Pair<String, String?>) {
+        val valid = synchronized(this) { validClipboardRequest(deviceId, actionId) != null }
+        if (!valid) return
         val (text, html) = read()
         val bounded = boundedClip(text, html)
         scope.launch {

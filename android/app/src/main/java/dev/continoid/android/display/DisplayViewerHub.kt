@@ -504,6 +504,20 @@ class DisplayViewerHub(
         close(DisplayStopReason.LEFT_SCREEN)
         decoder.release()
         timer?.shutdownNow()
+        val executor = sender as? java.util.concurrent.ExecutorService ?: return
+        executor.shutdown()
+        try {
+            if (!executor.awaitTermination(RELEASE_FLUSH_TIMEOUT_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                executor.shutdownNow()
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            executor.shutdownNow()
+        }
+    }
+
+    private companion object {
+        const val RELEASE_FLUSH_TIMEOUT_MILLIS = 500L
     }
 
     // MARK: Private

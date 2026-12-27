@@ -47,15 +47,34 @@ class AgentActionReceiver : BroadcastReceiver() {
  */
 class AgentClipboardActivity : Activity() {
     private var done = false
+    private var gate: dev.continoid.android.FocusGatedRun? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setDimAmount(0f)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (done) return
+        gate = (gate ?: dev.continoid.android.FocusGatedRun(Handler(Looper.getMainLooper())) {
+            readAndFinish()
+        }).also { it.arm() }
+        if (hasWindowFocus()) gate?.onWindowFocusChanged(true)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus || done) return
+        gate?.onWindowFocusChanged(hasFocus)
+    }
+
+    override fun onDestroy() {
+        gate?.cancel()
+        super.onDestroy()
+    }
+
+    private fun readAndFinish() {
+        if (done) return
         done = true
         val deviceId = intent.getStringExtra(AgentNotifier.EXTRA_DEVICE_ID)
         val requestId = intent.getStringExtra(AgentNotifier.EXTRA_ID)

@@ -69,12 +69,18 @@ class ScreenShareService : Service() {
         val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
         @Suppress("DEPRECATION")
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java) else intent.getParcelableExtra(EXTRA_RESULT_DATA)
+        if (data == null) {
+            requestId?.let { app.pairing.sendScreenStatus(deviceId, it, ScreenStatus.FAILED) }
+            stopSelf()
+            app.screenShare.projectionFailed()
+            return START_NOT_STICKY
+        }
         val notification = ScreenNotifier.sharing(this, macName, sharing = false)
         // Foreground with the mediaProjection type before the projection is taken (Android 14 rule).
         val foreground = runCatching {
             AppNotifications.startForeground(this, ScreenNotifier.SHARING_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         }.onFailure { ContinoidLogging.w(LogCategory.REMOTE_CONTROL, "SCREEN foreground refused", it) }.isSuccess
-        val taken = if (foreground && data != null) {
+        val taken = if (foreground) {
             runCatching { getSystemService(MediaProjectionManager::class.java).getMediaProjection(resultCode, data) }
                 .onFailure { ContinoidLogging.w(LogCategory.REMOTE_CONTROL, "SCREEN projection refused", it) }.getOrNull()
         } else null

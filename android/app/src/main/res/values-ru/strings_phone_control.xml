@@ -23,6 +23,7 @@
     <string name="control_mode_off">Выкл.</string>
     <string name="control_mode_ask">Спрашивать каждый раз</string>
     <string name="control_mode_always">Разрешать без вопросов</string>
+    <string name="control_access">Доступ к экрану</string>
     <string name="control_mode_title">Доступ с %1$s</string>
     <string name="control_mode_off_detail">Спрашивает перед каждым показом. Не может управлять устройством.</string>
     <string name="control_mode_ask_detail">Спрашивает перед каждым показом и перед управлением.</string>

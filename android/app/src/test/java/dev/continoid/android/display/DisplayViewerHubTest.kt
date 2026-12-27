@@ -449,4 +449,50 @@ class DisplayViewerHubTest {
         assertEquals((1L..sequences.size).toList(), sequences)
         assertEquals("user", sent.last().second.getString("reason"))
     }
+
+    @Test fun releaseFlushesQueuedStopBeforeShuttingDownSender() {
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val asyncSent = java.util.concurrent.CopyOnWriteArrayList<Pair<String, JSONObject>>()
+        val asyncLink = object : DisplayLink {
+            override val connection: ByteArray get() = this@DisplayViewerHubTest.connection
+            override fun send(kind: String, payload: ByteArray): Boolean {
+                asyncSent += kind to JSONObject(String(payload))
+                return true
+            }
+        }
+        val asyncHost = object : DisplayHost {
+            override fun link(deviceId: String) = if (deviceId == mac) asyncLink else null
+            override fun available(deviceId: String) = deviceId == mac
+            override fun enabledHere(deviceId: String) = true
+        }
+        val asyncHub = DisplayViewerHub(
+            asyncHost, { now }, sender = executor, timer = null,
+            makeDecoder = { _, onResult ->
+                object : FrameDecoder {
+                    override val codecName: String? = "fake"
+                    override fun offer(frame: AssembledFrame, width: Int, height: Int): Boolean {
+                        onResult(frame, DisplayDecodeLogic.Outcome.Decoded(2))
+                        return true
+                    }
+                    override fun attach(surface: Any?) = Unit
+                    override fun clear() = Unit
+                    override fun release() = Unit
+                }
+            },
+        )
+        asyncHub.open(mac, "MacBook Pro")
+        val deadline = System.currentTimeMillis() + 2_000
+        while (asyncSent.none { it.first == DisplayKinds.REQUEST } && System.currentTimeMillis() < deadline) {
+            Thread.sleep(5)
+        }
+        val id = asyncSent.last { it.first == DisplayKinds.REQUEST }.second.getString("requestId")
+        asyncHub.onStart(mac, start(requestId = id), asyncLink)
+        // Queue work ahead of display.stop so shutdownNow() would drop the stop frame.
+        executor.execute { Thread.sleep(50) }
+        asyncHub.release()
+        assertTrue(executor.isShutdown)
+        assertTrue(executor.isTerminated)
+        val stop = asyncSent.last { it.first == DisplayKinds.STOP }.second
+        assertEquals("left_screen", stop.getString("reason"))
+    }
 }
