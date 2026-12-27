@@ -174,6 +174,7 @@ BOOL CTAOAStart(uint64_t registryID) {
     NSCondition *_condition;
     NSUInteger _activeIO;
     BOOL _closed;
+    BOOL _destroyed;
 }
 
 - (nullable instancetype)initWithRegistryID:(uint64_t)registryID {
@@ -248,7 +249,11 @@ BOOL CTAOAStart(uint64_t registryID) {
 
 - (void)close {
     [_condition lock];
-    if (_closed) { [_condition unlock]; return; }
+    if (_closed) {
+        while (!_destroyed) [_condition wait];
+        [_condition unlock];
+        return;
+    }
     _closed = YES;
     IOUSBHostPipe *input = _input, *output = _output;
     IOUSBHostInterface *interface = _interface;
@@ -263,7 +268,14 @@ BOOL CTAOAStart(uint64_t registryID) {
     _output = nil;
     _interface = nil;
     [_condition unlock];
-    [interface destroy];
+    @try {
+        [interface destroy];
+    } @finally {
+        [_condition lock];
+        _destroyed = YES;
+        [_condition broadcast];
+        [_condition unlock];
+    }
 }
 
 - (void)dealloc { [self close]; }

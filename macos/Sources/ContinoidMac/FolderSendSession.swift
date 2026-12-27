@@ -69,7 +69,20 @@ final class DiskFolderFileSource: FolderFileSource {
 
     func open(entry: Int) throws -> FolderChunkReader {
         guard sources.indices.contains(entry) else { throw PairingError.invalidMessage }
-        return DiskChunkReader(handle: try FileHandle(forReadingFrom: sources[entry]))
+        let fd = Darwin.open(sources[entry].path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+            close(fd)
+            throw PairingError.invalidMessage
+        }
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0 else {
+            let err = errno
+            close(fd)
+            throw POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO)
+        }
+        return DiskChunkReader(handle: FileHandle(fileDescriptor: fd, closeOnDealloc: true))
     }
 
     private final class DiskChunkReader: FolderChunkReader {

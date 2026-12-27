@@ -149,6 +149,7 @@ final class ClipboardOutgoingTransfer: @unchecked Sendable {
     let isFetch: Bool
     let source: ClipboardOutgoingSource
     private let lock = NSLock()
+    private var accepted = false
     private var cancelled = false
     private let acknowledgement = NSCondition()
     private var acknowledgedSequence: Int64 = -1
@@ -163,6 +164,14 @@ final class ClipboardOutgoingTransfer: @unchecked Sendable {
     }
 
     var isCancelled: Bool { lock.withLock { cancelled } }
+
+    func markAccepted() -> Bool {
+        lock.withLock {
+            guard !accepted, !cancelled else { return false }
+            accepted = true
+            return true
+        }
+    }
 
     func cancel() {
         lock.withLock { cancelled = true }
@@ -239,7 +248,11 @@ final class ClipboardOutgoingTransfer: @unchecked Sendable {
     private func streamFast(_ sender: ClipboardChunkSender) throws -> String {
         let pacer = TransferPacer(fast: true)
         self.pacer = pacer
-        defer { self.pacer = nil }
+        defer {
+            lock.withLock {
+                if fastPacer === pacer { fastPacer = nil }
+            }
+        }
         var hasher = SHA256()
         var sent: Int64 = 0
         var sequence: Int64 = 0
@@ -468,6 +481,7 @@ final class ClipboardOutbox {
 
     func handleAccept(_ transferID: String) {
         guard let transfer = transfers[transferID], let deviceID = transferDevices[transferID] else { return }
+        guard transfer.markAccepted() else { return }
         timeouts.removeValue(forKey: transferID)?.cancel()
         guard let sender = transport.chunkSender(deviceID) else {
             transport.sendCancel(transferID, deviceID)

@@ -24,7 +24,8 @@ enum DiscoveryTXTRecord {
             UUID(uuidString: $0) == nil ? nil : $0.lowercased()
         }
         let decodedName = decode(attributes["name"], limit: 64)
-        let name = decodedName?.isEmpty == false ? decodedName! : String(serviceName.prefix(64))
+            .map { sanitizedReceivedDisplayName($0) }
+        let name = decodedName?.isEmpty == false ? decodedName! : sanitizedReceivedDisplayName(String(serviceName.prefix(64)))
         let platform = decode(attributes["platform"], limit: 16).flatMap {
             $0.range(of: "^[a-z][a-z0-9-]{0,15}$", options: .regularExpression) == nil ? nil : $0
         }

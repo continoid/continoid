@@ -146,6 +146,10 @@ final class ClipboardInbox {
     private var providers: [ClipboardItemProvider] = []
     private var providing = 0
     private var deferredWrites: [() -> Void] = []
+    /// Bumped by a newer offer or a replacement of the inbox content; queued offers from older generations are dropped.
+    private var offerGeneration = 0
+    /// The newest offer waiting for a paste in progress to return.
+    private var queuedOfferID: String?
     private var watchdogScheduled = false
     private var finishedTransferIDs: [String] = []
     /// Bytes the phone pushed unasked for the current offer.
@@ -188,24 +192,58 @@ final class ClipboardInbox {
 
     // MARK: Offers
 
+    /// The offer on the pasteboard, or the newest one queued behind a paste still in progress.
+    var presentedOfferID: String? { queuedOfferID ?? current?.offer.offerId }
+
     /// Puts a validated offer on the pasteboard, superseding the previous one.
     func accept(_ offer: ClipboardOffer, deviceID: String, peerName: String) {
-        supersede()
+        offerGeneration &+= 1
+        let generation = offerGeneration
+        guard providing == 0 else {
+            queuedOfferID = offer.offerId
+            performPasteboardWrite { [weak self] in
+                self?.acceptDeferred(offer, deviceID: deviceID, peerName: peerName, generation: generation)
+            }
+            return
+        }
+        applyAccept(offer, deviceID: deviceID, peerName: peerName, generation: generation)
+    }
+
+    /// Applies an offer queued while a provider waited, unless a newer offer replaced it or another paste started.
+    private func acceptDeferred(_ offer: ClipboardOffer, deviceID: String, peerName: String, generation: Int) {
+        guard offerGeneration == generation else { return }
+        guard providing == 0 else {
+            performPasteboardWrite { [weak self] in
+                self?.acceptDeferred(offer, deviceID: deviceID, peerName: peerName, generation: generation)
+            }
+            return
+        }
+        applyAccept(offer, deviceID: deviceID, peerName: peerName, generation: generation)
+    }
+
+    private func applyAccept(_ offer: ClipboardOffer, deviceID: String, peerName: String, generation: Int) {
+        guard offerGeneration == generation else { return }
+        queuedOfferID = nil
+        dropCurrentOffer()
         pushedBytes = 0
         let received = Received(offer: offer, deviceID: deviceID, peerName: peerName)
         current = received
         acceptedAt = clock()
-        performPasteboardWrite { [weak self] in
-            guard let self, self.current?.offer.offerId == offer.offerId else { return }
-            let items = self.pasteboardItems(for: received)
-            self.pasteboard.clearContents()
-            self.pasteboard.writeObjects(items)
-            self.onPasteboardWritten(self.pasteboard.changeCount, received)
-        }
+        let items = pasteboardItems(for: received)
+        pasteboard.clearContents()
+        pasteboard.writeObjects(items)
+        onPasteboardWritten(pasteboard.changeCount, received)
     }
 
     /// A newer clip replaced the current offer: stop its transfers and drop what no app was given.
     func supersede() {
+        offerGeneration &+= 1
+        queuedOfferID = nil
+        dropCurrentOffer()
+    }
+
+    /// Drops the current offer without invalidating an offer queued behind a paste still in progress.
+    private func dropCurrentOffer() {
         for transfer in transfers.values where transfer.result == nil {
             transport.sendCancel(transfer.transferID)
             finish(transfer, .failure(.cancelled))
@@ -225,6 +263,7 @@ final class ClipboardInbox {
 
     /// Clear activity and Forget device.
     func clearAll() {
+        deferredWrites.removeAll()
         supersede()
         cache.clear()
     }
@@ -240,7 +279,15 @@ final class ClipboardInbox {
             let value = ClipboardItemProvider(inbox: self, offerID: offer.offerId, indexForType: types)
             // Kept until the pasteboard is done with them (pasteboardFinishedWithDataProvider).
             self.providers.append(value)
-            if self.providers.count > 400 { self.providers.removeFirst(self.providers.count - 400) }
+            if self.providers.count > 400 {
+                let currentOfferID = self.current?.offer.offerId
+                var toDrop = self.providers.count - 400
+                self.providers.removeAll { item in
+                    guard toDrop > 0, item.offerID != currentOfferID else { return false }
+                    toDrop -= 1
+                    return true
+                }
+            }
             return value
         }
         if offer.isText {
@@ -600,7 +647,7 @@ final class ClipboardInbox {
     func providerFinished(_ provider: ClipboardItemProvider) {
         providers.removeAll { $0 === provider }
         guard current?.offer.offerId == provider.offerID, providing == 0 else { return }
-        supersede()
+        dropCurrentOffer()
     }
 }
 

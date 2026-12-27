@@ -10,28 +10,32 @@ let maximumProtocolJSONDepth = 32
 /// True when `data` is one strict RFC 8259 JSON object nested at most `maxDepth` deep. JSONSerialization
 /// alone also takes a trailing comma, which Android's decoder rejects; both platforms check this first so
 /// they accept exactly the same frames (Android: isStrictJsonObject in ProtocolDecoding.kt).
-func isStrictJSONObject(_ data: Data, maxDepth: Int = maximumProtocolJSONDepth) -> Bool {
-    var parser = StrictJSON(bytes: [UInt8](data), maxDepth: maxDepth)
+/// When `uniqueKeys` is true, duplicate keys at any depth are also rejected in the same single scan.
+func isStrictJSONObject(_ data: Data, maxDepth: Int = maximumProtocolJSONDepth, uniqueKeys: Bool = false) -> Bool {
+    var parser = StrictJSON(bytes: [UInt8](data), maxDepth: maxDepth, checkDuplicateKeys: uniqueKeys)
     return parser.objectDocument()
 }
 
 /// True when `data` (already verified as a strict JSON object) has no duplicate keys in any JSON object.
 func hasNoDuplicateJSONKeys(_ data: Data) -> Bool {
-    enum Container {
-        case object(seen: Set<String>, expectingKey: Bool)
-        case array
+    struct Frame {
+        let keySetIndex: Int?
+        var expectingKey: Bool
     }
     let bytes = [UInt8](data)
-    var stack: [Container] = []
+    var stack: [Frame] = []
+    var keySets: [Set<String>] = []
     var index = 0
     while index < bytes.count {
         let byte = bytes[index]
         switch byte {
         case 0x22:
             let start = index
+            var hasEscape = false
             index += 1
             while index < bytes.count {
                 if bytes[index] == 0x5C {
+                    hasEscape = true
                     index += 2
                     continue
                 }
@@ -39,24 +43,33 @@ func hasNoDuplicateJSONKeys(_ data: Data) -> Bool {
                 index += 1
             }
             guard index < bytes.count else { return false }
-            if case .object(var seen, let expectingKey) = stack.last, expectingKey {
-                let token = Data(bytes[start...index])
-                guard let key = (try? JSONSerialization.jsonObject(with: token, options: .fragmentsAllowed)) as? String,
-                      seen.insert(key).inserted else {
+            if let lastIndex = stack.indices.last,
+               let keySetIndex = stack[lastIndex].keySetIndex,
+               stack[lastIndex].expectingKey {
+                let key: String?
+                if !hasEscape {
+                    key = String(bytes: bytes[(start + 1)..<index], encoding: .utf8)
+                } else {
+                    key = (try? JSONSerialization.jsonObject(with: Data(bytes[start...index]), options: .fragmentsAllowed)) as? String
+                }
+                guard let key, keySets[keySetIndex].insert(key).inserted else {
                     return false
                 }
-                stack[stack.count - 1] = .object(seen: seen, expectingKey: false)
+                stack[lastIndex].expectingKey = false
             }
         case 0x7B:
-            stack.append(.object(seen: [], expectingKey: true))
+            stack.append(Frame(keySetIndex: keySets.count, expectingKey: true))
+            keySets.append([])
         case 0x5B:
-            stack.append(.array)
+            stack.append(Frame(keySetIndex: nil, expectingKey: false))
         case 0x7D, 0x5D:
-            guard !stack.isEmpty else { return false }
-            stack.removeLast()
+            guard let frame = stack.popLast(), (byte == 0x7D) == (frame.keySetIndex != nil) else { return false }
+            if frame.keySetIndex != nil {
+                keySets.removeLast()
+            }
         case 0x2C:
-            if case let .object(seen, _) = stack.last {
-                stack[stack.count - 1] = .object(seen: seen, expectingKey: true)
+            if let lastIndex = stack.indices.last, stack[lastIndex].keySetIndex != nil {
+                stack[lastIndex].expectingKey = true
             }
         default:
             break
@@ -70,8 +83,7 @@ func hasNoDuplicateJSONKeys(_ data: Data) -> Bool {
 func decodeStrictProtocolJSONObject(_ data: Data, maxBytes: Int) -> [String: Any]? {
     guard data.count <= maxBytes,
           String(data: data, encoding: .utf8) != nil,
-          isStrictJSONObject(data),
-          hasNoDuplicateJSONKeys(data),
+          isStrictJSONObject(data, uniqueKeys: true),
           let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
         return nil
     }
@@ -95,12 +107,15 @@ func containsProtocolControlCharacters(_ text: String) -> Bool {
 private struct StrictJSON {
     let bytes: [UInt8]
     let maxDepth: Int
+    let checkDuplicateKeys: Bool
     var index = 0
     var depth = 0
+    var lastStringHadEscape = false
 
-    init(bytes: [UInt8], maxDepth: Int) {
+    init(bytes: [UInt8], maxDepth: Int, checkDuplicateKeys: Bool = false) {
         self.bytes = bytes
         self.maxDepth = maxDepth
+        self.checkDuplicateKeys = checkDuplicateKeys
     }
 
     mutating func objectDocument() -> Bool {
@@ -139,10 +154,16 @@ private struct StrictJSON {
             depth -= 1
             return true
         }
+        var seen: Set<String>? = (object && checkDuplicateKeys) ? [] : nil
         while true {
             skipSpace()
             if object {
+                let keyStart = index
                 guard string() else { return false }
+                if seen != nil {
+                    guard let key = decodeKey(from: keyStart, to: index, hasEscape: lastStringHadEscape),
+                          seen!.insert(key).inserted else { return false }
+                }
                 skipSpace()
                 guard peek == 0x3A else { return false }
                 index += 1
@@ -158,6 +179,13 @@ private struct StrictJSON {
             default: return false
             }
         }
+    }
+
+    private func decodeKey(from start: Int, to end: Int, hasEscape: Bool) -> String? {
+        if !hasEscape {
+            return String(bytes: bytes[(start + 1)..<(end - 1)], encoding: .utf8)
+        }
+        return (try? JSONSerialization.jsonObject(with: Data(bytes[start..<end]), options: .fragmentsAllowed)) as? String
     }
 
     private mutating func literal(_ word: String) -> Bool {
@@ -195,6 +223,7 @@ private struct StrictJSON {
 
     private mutating func string() -> Bool {
         guard peek == 0x22 else { return false }
+        lastStringHadEscape = false
         index += 1
         while let byte = peek {
             index += 1
@@ -202,6 +231,7 @@ private struct StrictJSON {
             case 0x22: return true
             case 0x00..<0x20: return false
             case 0x5C:
+                lastStringHadEscape = true
                 switch peek {
                 case 0x22, 0x5C, 0x2F, 0x62, 0x66, 0x6E, 0x72, 0x74: index += 1
                 case 0x75:
@@ -236,7 +266,7 @@ private struct StrictJSON {
 /// `sessionId` missing, over 128 bytes or empty (except in `pairing.cancel`), or an envelope field of the
 /// wrong type. Unknown fields are ignored; an empty optional string counts as absent.
 func decodeProtocolMessage(_ data: Data) throws -> PairingMessage {
-    guard !data.isEmpty, data.count <= maximumProtocolFrameBytes, isStrictJSONObject(data),
+    guard !data.isEmpty, data.count <= maximumProtocolFrameBytes, isStrictJSONObject(data, uniqueKeys: true),
           let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
         throw PairingError.invalidMessage
     }

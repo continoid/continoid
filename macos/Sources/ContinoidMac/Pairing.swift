@@ -723,6 +723,7 @@ final class PairingCoordinator: ObservableObject {
     private var accessibilityCancellable: AnyCancellable?
     private var alertedNotificationIdentifiers = AlertedNotificationIdentifiers()
     private var cancelledTransferIDs = Set<String>()
+    private var cancelledTransferOrder: [String] = []
     private var findDeviceSound: NSSound?
     private var lastSentBattery: LocalBatteryStatus?
     /// Kept on disk, so the night's drops and retries are still in a report exported next morning.
@@ -868,10 +869,25 @@ final class PairingCoordinator: ObservableObject {
             guard let self, let current = self.registry.session(for: id) else { return false }
             return self.sendQuickPayload(kind: "camera.request", payload: payload, to: current)
         }
+        camera.onPasteboardWritten = { [weak self] changeCount in
+            self?.autoClipboard.noteOwnWrite(changeCount: changeCount)
+            ClipboardHistory.shared.noteOwnWrite(changeCount: changeCount)
+        }
         phoneScreen.presenter = phoneScreenWindows
         phoneScreenWindows.controlling = phoneScreen
         phoneScreenWindows.reduceMotion = { [weak self] in self?.settings.reduceMotion == true }
         phoneScreen.phoneControlAvailable = { [weak self] id in self?.registry.state(for: id)?.remotePhoneControl == true }
+        phoneScreen.requireReveal = { [weak self] deviceID, sessionID, reason, completion in
+            RevealAuth.shared.require(reason, then: { [weak self] in
+                guard let self, self.registry.session(for: deviceID)?.id == sessionID else {
+                    completion(false)
+                    return
+                }
+                completion(true)
+            }, onDeny: {
+                completion(false)
+            })
+        }
         phoneScreen.send = { [weak self] id, kind, payload in
             guard let self, let current = self.registry.session(for: id) else { return false }
             return self.sendQuickPayload(kind: kind, payload: payload, to: current)
@@ -1970,6 +1986,7 @@ final class PairingCoordinator: ObservableObject {
         )
         clipboardInbox.onPasteboardWritten = { [weak self] changeCount, received in
             self?.autoClipboard.noteOwnWrite(changeCount: changeCount)
+            ClipboardHistory.shared.noteOwnWrite(changeCount: changeCount)
             ClipboardOwnWrite.record(changeCount: changeCount, offer: received.offer, peerName: received.peerName)
         }
         clipboardInbox.onPasted = { [weak self] summary, received in
@@ -2095,7 +2112,7 @@ final class PairingCoordinator: ObservableObject {
               let nonce = message.nonce, let ciphertext = message.ciphertext, let key = current.pairingKey,
               let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key),
               let offer = ClipboardOffer.decode(plaintext),
-              offer.offerId != clipboardInbox.current?.offer.offerId else { return }
+              offer.offerId != clipboardInbox.presentedOfferID else { return }
         clipboardOutbox.supersede()
         clearClipboardSendStatus()
         clipboardInbox.accept(offer, deviceID: current.remoteDeviceID, peerName: current.peerName)
@@ -2742,9 +2759,9 @@ final class PairingCoordinator: ObservableObject {
               let nonce = message.nonce, let ciphertext = message.ciphertext,
               let data = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key), data.count <= 8192,
               let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              payload["version"] as? Int == 1 else { return }
+              jsonInteger(payload["version"]) == 1 else { return }
         if message.kind == "quick.request" {
-            guard let feature = payload["feature"] as? String, let sequence = payload["sequence"] as? Int,
+            guard let feature = payload["feature"] as? String, let sequence = jsonInteger(payload["sequence"]),
                   current.quickSequence.accept(feature: feature, sequence: sequence) else { return }
         }
         if message.kind == "quick.request", payload["feature"] as? String == "media" {
@@ -3203,8 +3220,10 @@ final class PairingCoordinator: ObservableObject {
                     guard let self, self.fileSendQueues[targetID]?.currentID == transferID else { return }
                     self.filePreparationCancellations.removeValue(forKey: transferID)
                     guard let current = self.registry.session(for: targetID) else {
+                        self.galleryScreenshots.remove(transferID)
                         self.markFileTransferFinished(id: transferID, status: "Transfer interrupted; reconnect to retry")
                         self.finishQueuedFile(transferID)
+                        self.transferDevices.removeValue(forKey: transferID)
                         return
                     }
                     do {
@@ -3232,9 +3251,11 @@ final class PairingCoordinator: ObservableObject {
                         ))
                         self.fileTransferStatus = "Waiting for Android…"
                     } catch {
+                        self.galleryScreenshots.remove(transferID)
                         self.fileTransferStatus = "Could not prepare the selected file"
                         self.markFileTransferFinished(id: transferID, status: self.fileTransferStatus!)
                         self.finishQueuedFile(transferID)
+                        self.transferDevices.removeValue(forKey: transferID)
                     }
                 }
             } catch {
@@ -3242,9 +3263,11 @@ final class PairingCoordinator: ObservableObject {
                 let status = (error as? FileSendError)?.status ?? "Could not read the selected file"
                 DispatchQueue.main.async {
                     guard let self, self.fileSendQueues[targetID]?.currentID == transferID else { return }
+                    self.galleryScreenshots.remove(transferID)
                     self.fileTransferStatus = status
                     self.markFileTransferFinished(id: transferID, status: status)
                     self.finishQueuedFile(transferID)
+                    self.transferDevices.removeValue(forKey: transferID)
                 }
             }
         }
@@ -3388,8 +3411,8 @@ final class PairingCoordinator: ObservableObject {
         }
         guard let url = outgoingFileSources[transferID] else { return }
         autoResume.remove(transferID)
-        // A retry goes to the phone the file first went to.
-        guard let targetID = transferDevices[transferID] ?? session?.remoteDeviceID,
+        // A retry goes to the phone the file first went to; never fall back to a different device.
+        guard let targetID = transferDevices[transferID] ?? fileTransfers[transferID]?.deviceID,
               registry.session(for: targetID) != nil else {
             markFileTransferFinished(id: transferID, status: "Reconnect before retrying")
             return
@@ -3448,7 +3471,7 @@ final class PairingCoordinator: ObservableObject {
 
     private func startListener() {
         if !TestInstance.enabled, usbHost == nil {
-            let host = AoaHost(deviceID: deviceID) { [weak self] connection in self?.accept(connection, wired: true) }
+            let host = AoaHost(deviceID: deviceID) { [weak self] connection in self?.accept(connection, wired: true, alreadyStarted: true) }
             usbHost = host
             host.start()
         }
@@ -3472,7 +3495,7 @@ final class PairingCoordinator: ObservableObject {
 
     /// Every incoming connection is its own pending session: a pairing in its verification step
     /// and reconnects from other trusted phones run side by side.
-    private func accept(_ connection: NWConnection, wired: Bool = false) {
+    private func accept(_ connection: NWConnection, wired: Bool = false, alreadyStarted: Bool = false) {
         if testLanBlocked && !wired {
             connection.cancel()
             return
@@ -3495,10 +3518,10 @@ final class PairingCoordinator: ObservableObject {
         current.tagSender = deviceID
         registry.addPending(current, initiatedLocally: false)
         scheduleConnectionTimeout(for: current)
-        configure(current, onReady: {})
+        configure(current, alreadyStarted: alreadyStarted, onReady: {})
     }
 
-    private func configure(_ current: Session, onReady: @escaping () -> Void) {
+    private func configure(_ current: Session, alreadyStarted: Bool = false, onReady: @escaping () -> Void) {
         current.onMessage = { [weak self, weak current] message in
             guard let self, let current, !current.ended, !current.closing else { return }
             if self.admitFrame(message, in: current) {
@@ -3553,44 +3576,50 @@ final class PairingCoordinator: ObservableObject {
                                         detail: current.remoteHost.map(addressTag))
             }
         }
-        current.connection.stateUpdateHandler = { [weak self, weak current] newState in
-            DispatchQueue.main.async {
-                guard let self, let current else { return }
-                switch newState {
-                case .ready:
-                    ContinoidLog.transport.info("socket ready outbound=\(current.initiatedLocally, privacy: .public)")
-                    current.socketReady = true
-                    // Where the user's own pairing dial landed: a crossed offer from that device may come from there.
-                    if current.initiatedLocally, current.dialDeviceID == nil, self.pairingSession === current,
-                       let remote = current.connection.currentPath?.remoteEndpoint.flatMap(endpointHost) {
-                        self.crossedTarget?.note(address: remote)
-                    }
-                    current.receive()
-                    onReady()
-                case let .failed(error):
-                    if current.dropReason == nil { current.dropReason = connectionDropReason(error) }
-                    if current.failure == nil, self.pairingSession === current {
-                        current.failure = current.pairingKey == nil ? .couldNotConnect : .connectionLost
-                    }
-                    current.onFailure?()
-                case .cancelled:
-                    current.onFailure?()
-                case let .waiting(error) where localNetworkPermissionDenied(error):
-                    current.failure = .localNetworkDenied
-                    current.dropReason = "local_network_denied"
-                    current.close()
-                    self.diagnostics.record(category: "transport", event: "local_network_denied", outcome: "permission_required")
-                case let .waiting(error) where current.dialDeviceID != nil && !current.authenticated:
-                    // Network.framework would wait for a better path; the reconnect schedule owns
-                    // retries, so this dial ends here.
-                    current.dropReason = connectionDropReason(error)
-                    current.close()
-                default:
-                    break
+        let handleState: (NWConnection.State) -> Void = { [weak self, weak current] newState in
+            guard let self, let current, !current.ended else { return }
+            switch newState {
+            case .ready:
+                guard !current.socketReady else { return }
+                ContinoidLog.transport.info("socket ready outbound=\(current.initiatedLocally, privacy: .public)")
+                current.socketReady = true
+                // Where the user's own pairing dial landed: a crossed offer from that device may come from there.
+                if current.initiatedLocally, current.dialDeviceID == nil, self.pairingSession === current,
+                   let remote = current.connection.currentPath?.remoteEndpoint.flatMap(endpointHost) {
+                    self.crossedTarget?.note(address: remote)
                 }
+                current.receive()
+                onReady()
+            case let .failed(error):
+                if current.dropReason == nil { current.dropReason = connectionDropReason(error) }
+                if current.failure == nil, self.pairingSession === current {
+                    current.failure = current.pairingKey == nil ? .couldNotConnect : .connectionLost
+                }
+                current.onFailure?()
+            case .cancelled:
+                current.onFailure?()
+            case let .waiting(error) where localNetworkPermissionDenied(error):
+                current.failure = .localNetworkDenied
+                current.dropReason = "local_network_denied"
+                current.close()
+                self.diagnostics.record(category: "transport", event: "local_network_denied", outcome: "permission_required")
+            case let .waiting(error) where current.dialDeviceID != nil && !current.authenticated:
+                // Network.framework would wait for a better path; the reconnect schedule owns
+                // retries, so this dial ends here.
+                current.dropReason = connectionDropReason(error)
+                current.close()
+            default:
+                break
             }
         }
-        current.connection.start(queue: .main)
+        current.connection.stateUpdateHandler = { newState in
+            DispatchQueue.main.async { handleState(newState) }
+        }
+        if alreadyStarted {
+            handleState(current.connection.state)
+        } else {
+            current.connection.start(queue: .main)
+        }
     }
 
     private func receive(_ message: PairingMessage, in current: Session) {
@@ -3626,17 +3655,19 @@ final class PairingCoordinator: ObservableObject {
                 }
                 current.id = message.sessionId
                 current.peerName = sanitizedPeerName(message.deviceName, fallback: "Android device")
-                guard let remoteDeviceID = message.deviceId else { throw PairingError.invalidMessage }
+                guard let rawRemoteDeviceID = message.deviceId else { throw PairingError.invalidMessage }
+                let remoteDeviceID = rawRemoteDeviceID.lowercased()
                 // Tunnels carry paired phones only, as a plain protocol 2 reconnect: pairing stays on the local
                 // network, with no prompt here, and a tunnel never falls back to protocol 1.
                 // The phone the core reached must be the one that speaks (signatures still decide who it is).
-                let wrongPeer = current.tunnel?.peer.map { $0.lowercased() != remoteDeviceID.lowercased() } ?? false
+                let wrongPeer = current.tunnel?.peer.map { $0.lowercased() != remoteDeviceID } ?? false
                 if current.tunnel != nil, wrongPeer || !TunnelRules.offerAllowed(trusted: trustedIdentityKey(remoteDeviceID) != nil,
                                                                      committed: revealed == nil, protocolVersion: remoteProtocol) {
                     current.dropReason = "untrusted_tunnel"
                     current.close()
                     return
                 }
+                current.wireRemoteDeviceID = rawRemoteDeviceID
                 current.remoteDeviceID = remoteDeviceID
                 current.remoteProtocol = remoteProtocol
                 // Both ends started pairing with each other: one deterministic dial goes on (docs/protocol.md).
@@ -3752,8 +3783,10 @@ final class PairingCoordinator: ObservableObject {
                 guard message.sessionId == current.id,
                       let key = current.privateKey,
                       let publicKey = message.publicKey,
-                      let remoteDeviceID = message.deviceId else { throw PairingError.invalidMessage }
+                      let rawRemoteDeviceID = message.deviceId else { throw PairingError.invalidMessage }
+                let remoteDeviceID = rawRemoteDeviceID.lowercased()
                 current.peerName = sanitizedPeerName(message.deviceName, fallback: current.peerName)
+                current.wireRemoteDeviceID = rawRemoteDeviceID
                 current.remoteDeviceID = remoteDeviceID
                 current.remoteEphemeralKey = publicKey
                 // Allow pairing was tapped there: this retry got its answer.
@@ -3775,7 +3808,7 @@ final class PairingCoordinator: ObservableObject {
             case "pairing.confirm":
                 guard message.sessionId == current.id, current.pairingKey != nil,
                       let remoteID = message.deviceId,
-                      remoteID == current.remoteDeviceID,
+                      remoteID == current.remoteWireID,
                       let identityKey = message.identityKey,
                       let proof = message.proof,
                       let signature = message.signature else { throw PairingError.invalidMessage }
@@ -4043,11 +4076,14 @@ final class PairingCoordinator: ObservableObject {
                 ClipboardHistory.shared.recordPhone(text: text, source: current.peerName)
                 // A paste waiting for the phone must not see the pasteboard change under it.
                 clipboardInbox.performPasteboardWrite { [weak self] in
-                    AppPasteboard.current.clearContents()
-                    AppPasteboard.current.setString(text, forType: .string)
-                    if let html { AppPasteboard.current.setData(Data(html.utf8), forType: .html) }
-                    // Automatic clipboard must not send this clip back to the phone.
-                    self?.autoClipboard.noteReceived(text: text, changeCount: AppPasteboard.current.changeCount)
+                    let pasteboard = AppPasteboard.current
+                    pasteboard.clearContents()
+                    pasteboard.setString(text, forType: .string)
+                    if let html { pasteboard.setData(Data(html.utf8), forType: .html) }
+                    let changeCount = pasteboard.changeCount
+                    // Automatic clipboard and Clipboard history must not re-record this clip.
+                    self?.autoClipboard.noteReceived(text: text, changeCount: changeCount)
+                    ClipboardHistory.shared.noteOwnWrite(changeCount: changeCount)
                 }
                 if message.kind == "clipboard.share" {
                     let content = UNMutableNotificationContent()
@@ -4198,6 +4234,7 @@ final class PairingCoordinator: ObservableObject {
                 }
                 // A transfer ID already in use, or another phone's, is not taken over.
                 guard incomingFiles[offer.transferId] == nil, outgoingFiles[offer.transferId] == nil,
+                      !clipboardInbox.owns(offer.transferId), !clipboardOutbox.owns(offer.transferId),
                       transferDevices[offer.transferId].map({ $0 == current.remoteDeviceID }) ?? true else { throw PairingError.invalidMessage }
                 // A file inside a folder coming to this Mac (4.6): the folder session checks it against the manifest.
                 if (try? JSONDecoder().decode(FolderFileProbe.self, from: plaintext))?.folderTransferId != nil {
@@ -4206,6 +4243,7 @@ final class PairingCoordinator: ObservableObject {
                     }
                     return
                 }
+                guard !folderReceiver.ownsFile(offer.transferId) else { throw PairingError.invalidMessage }
                 let phoneID = current.remoteDeviceID
                 let access = settings.receiveDirectoryAccess()
                 let admission = incomingFileAdmission(
@@ -4332,6 +4370,7 @@ final class PairingCoordinator: ObservableObject {
                     FinderMetadata.finish([destination], phoneName: current.peerName, tag: settings.tagReceivedFiles)
                     fileTransferStatus = "Saved \(transfer.displayName) to \(folder)"
                     updateFileTransfer(id: completion.transferId, name: transfer.displayName, status: fileTransferStatus!, active: false, localURL: destination)
+                    transferDevices.removeValue(forKey: completion.transferId)
                     recordFileHistory(completion.transferId, direction: .received, outcome: .completed, name: destination.lastPathComponent,
                                       bytes: transfer.expectedSize, localURL: destination, phoneID: current.remoteDeviceID)
                     fileTransferActive = fileTransfers.values.contains(where: { $0.active })
@@ -4454,6 +4493,7 @@ final class PairingCoordinator: ObservableObject {
                 fileTransferActive = fileTransfers.values.contains(where: { $0.active })
                 ContinoidLog.files.notice("file sent transfer=\(String(transferID.prefix(8)), privacy: .public)")
                 finishQueuedFile(transferID)
+                transferDevices.removeValue(forKey: transferID)
             case "files.cancel":
                 guard let transferID = message.transferId else { return }
                 if clipboardInbox.owns(transferID) || clipboardOutbox.owns(transferID) {
@@ -4659,7 +4699,7 @@ final class PairingCoordinator: ObservableObject {
         current.authenticated = true
         // Fast transfers only on protocol 2: binary frames are bound to the sender's ID like envelope tags.
         if let key = current.pairingKey, current.envelopeKey != nil {
-            current.allowBinaryFrames(key: SessionSecurity.fastFrameKey(sessionKey: key), localDeviceID: current.tagSender, remoteDeviceID: current.remoteDeviceID)
+            current.allowBinaryFrames(key: SessionSecurity.fastFrameKey(sessionKey: key), localDeviceID: current.tagSender, remoteDeviceID: current.remoteWireID)
         }
         current.connectionTimeout?.cancel()
         dialFinished(current)
@@ -4859,9 +4899,11 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func markTransferCancelled(_ transferID: String) {
-        cancelledTransferIDs.insert(transferID)
-        if cancelledTransferIDs.count > 64, let first = cancelledTransferIDs.first {
-            cancelledTransferIDs.remove(first)
+        if cancelledTransferIDs.insert(transferID).inserted {
+            cancelledTransferOrder.append(transferID)
+            while cancelledTransferOrder.count > 64 {
+                cancelledTransferIDs.remove(cancelledTransferOrder.removeFirst())
+            }
         }
     }
 
@@ -5004,7 +5046,7 @@ final class PairingCoordinator: ObservableObject {
         let reason: String
         if SessionSecurity.allowedBeforeAuthentication(message.kind) {
             let tagValid = message.kind == "pairing.cancel" && current.envelopeKey.map {
-                SessionSecurity.tagMatches(envelopeKey: $0, senderDeviceID: current.remoteDeviceID, message: message)
+                SessionSecurity.tagMatches(envelopeKey: $0, senderDeviceID: current.remoteWireID, message: message)
             } == true
             if PairingRules.admitsPairingFrame(kind: message.kind, authenticated: authenticated, hasEnvelopeKey: current.envelopeKey != nil,
                                                tagged: message.tag != nil, tagValid: tagValid) {
@@ -5014,7 +5056,7 @@ final class PairingCoordinator: ObservableObject {
         } else if !authenticated || message.sessionId != current.id {
             reason = "unauthenticated"
         } else if let key = current.envelopeKey,
-                  !SessionSecurity.tagMatches(envelopeKey: key, senderDeviceID: current.remoteDeviceID, message: message) {
+                  !SessionSecurity.tagMatches(envelopeKey: key, senderDeviceID: current.remoteWireID, message: message) {
             reason = "bad_tag"
         } else {
             return true
@@ -5087,7 +5129,7 @@ final class PairingCoordinator: ObservableObject {
         // The code shows: a parked pairing does not come back after this.
         parkedPairing = nil
         current.token = UUID().uuidString.lowercased()
-        current.promptedAt = systemUptimeClock()
+        current.promptedAt = continuousClock()
         publishPrompt(current)
     }
 
@@ -5133,9 +5175,10 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func authTranscript(_ current: Session) -> Data {
+        let remote = current.remoteWireID
         let fields = current.initiatedLocally
-            ? [deviceID, current.remoteDeviceID, current.localEphemeralKey, current.remoteEphemeralKey]
-            : [current.remoteDeviceID, deviceID, current.remoteEphemeralKey, current.localEphemeralKey]
+            ? [deviceID, remote, current.localEphemeralKey, current.remoteEphemeralKey]
+            : [remote, deviceID, current.remoteEphemeralKey, current.localEphemeralKey]
         // A tunnel binds the signatures to its QUIC connection (continoid-auth-v2, docs/protocol.md).
         if let exporter = current.tunnel?.exporter {
             return ConnectCrypto.transcriptV2(sessionID: current.id, initiator: fields[0], responder: fields[1],
@@ -5452,7 +5495,7 @@ final class PairingCoordinator: ObservableObject {
         let timeout = DispatchWorkItem { [weak self, weak current] in
             guard let self, let current, !current.ended, !self.registry.isActive(current) else { return }
             if let promptedAt = current.promptedAt {
-                let left = PairingArming.duration - (systemUptimeClock() - promptedAt)
+                let left = PairingArming.duration - (continuousClock() - promptedAt)
                 if left > 0 {
                     self.scheduleConnectionTimeout(for: current, after: min(5, left))
                     return
@@ -7225,21 +7268,22 @@ final class PairingCoordinator: ObservableObject {
 
     private func saveTrust(_ current: Session) {
         guard let identityKey = current.remoteIdentityKey else { return }
-        if current.envelopeKey != nil { protocolPins.pin(current.remoteDeviceID, version: SessionSecurity.protocolVersion) }
-        let wasTrusted = trustedIdentityKey(current.remoteDeviceID) != nil
+        let remoteID = current.remoteDeviceID.lowercased()
+        if current.envelopeKey != nil { protocolPins.pin(remoteID, version: SessionSecurity.protocolVersion) }
+        let wasTrusted = trustedIdentityKey(remoteID) != nil
         // A first pairing over the tailnet starts restricted, whatever the device says it is: everything off until the
         // person taps Trust as my device (Settings > Devices). Being on the tailnet grants nothing by itself.
         // A new identity key counts too, also under a device ID this Mac already trusts (the ID is the other device's choice).
-        if trustedIdentityKey(current.remoteDeviceID) != identityKey, current.tunnel == nil, let host = current.remoteHost, TailnetStatus.isTailnet(host) {
-            settings.markAgent(current.remoteDeviceID)
+        if trustedIdentityKey(remoteID) != identityKey, current.tunnel == nil, let host = current.remoteHost, TailnetStatus.isTailnet(host) {
+            settings.markAgent(remoteID)
             sendFeatureState(to: current)
         }
         if trustRegistry.remember(
-            deviceID: current.remoteDeviceID,
+            deviceID: remoteID,
             name: current.peerName,
             identityKey: identityKey
         ) {
-            trustedDeviceIDs.insert(current.remoteDeviceID)
+            trustedDeviceIDs.insert(remoteID)
             // Every authentication saves trust again; only a pairing is an activity. Reconnects stay out of the stream.
             if ActivityRules.recordsPairing(confirmedCode: current.token != nil, wasTrusted: wasTrusted) {
                 recordActivity(.paired, in: current)
@@ -7548,6 +7592,8 @@ final class Session {
     var peerPhoneMediaDetails = false
     var peerName: String
     var remoteDeviceID = ""
+    var wireRemoteDeviceID = ""
+    var remoteWireID: String { wireRemoteDeviceID.isEmpty ? remoteDeviceID : wireRemoteDeviceID }
     var remoteIdentityKey: String?
     var initiatedLocally = false
     var localEphemeralKey = ""
@@ -7755,6 +7801,10 @@ final class Session {
 
     /// Set by `close()`: events already parsed are no longer delivered.
     private var closed = false
+    private let receiveFlowLock = NSLock()
+    private var queuedMainBytes = 0
+    private var readPaused = false
+    private static let maxQueuedMainBytes = 4 * 1024 * 1024
 
     /// On `receiveQueue`: frames are decoded (and binary ones decrypted) in arrival order and the main thread gets the
     /// batch in the same order. A bad frame ends the batch and the session.
@@ -7797,8 +7847,31 @@ final class Session {
             failure = "frame_too_large"
         }
         let readAhead = context != nil
-        if failure == nil, !ended, readAhead { receive() }
+        let batchBytes = data?.count ?? 0
+        var shouldReadNow = false
+        if failure == nil, !ended, readAhead {
+            receiveFlowLock.withLock {
+                queuedMainBytes += batchBytes
+                if queuedMainBytes < Self.maxQueuedMainBytes {
+                    shouldReadNow = true
+                } else {
+                    readPaused = true
+                }
+            }
+        }
+        if shouldReadNow { receive() }
         DispatchQueue.main.async {
+            if readAhead {
+                let resume = self.receiveFlowLock.withLock { () -> Bool in
+                    self.queuedMainBytes = max(0, self.queuedMainBytes - batchBytes)
+                    if self.readPaused, self.queuedMainBytes < Self.maxQueuedMainBytes / 2, !self.closed, !ended, failure == nil {
+                        self.readPaused = false
+                        return true
+                    }
+                    return false
+                }
+                if resume { self.receive() }
+            }
             for event in events {
                 if self.closed { break }
                 // Dropped frames do not count as signs of life.
@@ -8108,12 +8181,20 @@ let maximumReceivedNameBytes = 255 - " 10000".utf8.count - ".continoid-part".utf
 
 /// NUL and other control characters, and the marks and overrides that reorder text (a name that
 /// shows as "photo.exe.jpg" but ends in ".exe" in fact).
-private func isDroppedFromReceivedName(_ scalar: Unicode.Scalar) -> Bool {
+func isDroppedFromReceivedName(_ scalar: Unicode.Scalar) -> Bool {
     if scalar.properties.generalCategory == .control { return true }
     switch scalar.value {
     case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: return true
     default: return false
     }
+}
+
+func sanitizedReceivedDisplayName(_ raw: String) -> String {
+    var scalars = String.UnicodeScalarView()
+    for scalar in raw.unicodeScalars where !isDroppedFromReceivedName(scalar) {
+        scalars.append(scalar)
+    }
+    return String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
 /// A name from the phone made safe to create in the receive folder: the last path component only,

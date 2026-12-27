@@ -64,10 +64,23 @@ final class ConnectStore {
             guard let data = try PairingFile.readIfPresent(fileURL) else { return }
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .secondsSince1970
-            file = try decoder.decode(File.self, from: data)
+            var decoded = try decoder.decode(File.self, from: data)
+            decoded.pairSecrets = Self.lowercasedPreferringExact(decoded.pairSecrets)
+            decoded.addresses = Self.lowercasedPreferringExact(decoded.addresses)
+            file = decoded
         } catch {
             ContinoidLog.transport.error("connect store unreadable error=\(String(describing: error), privacy: .public)")
         }
+    }
+
+    private static func lowercasedPreferringExact<T>(_ values: [String: T]) -> [String: T] {
+        let sorted = values.sorted { lhs, rhs in
+            let lhsExact = lhs.key == lhs.key.lowercased()
+            let rhsExact = rhs.key == rhs.key.lowercased()
+            if lhsExact != rhsExact { return lhsExact }
+            return lhs.key < rhs.key
+        }
+        return Dictionary(sorted.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first })
     }
 
     private func save() {
@@ -102,30 +115,31 @@ final class ConnectStore {
     }
 
     func pairSecret(_ deviceID: String) -> Data? {
-        file.pairSecrets[deviceID].flatMap { Data(base64Encoded: $0) }.flatMap { $0.count == 32 ? $0 : nil }
+        file.pairSecrets[deviceID.lowercased()].flatMap { Data(base64Encoded: $0) }.flatMap { $0.count == 32 ? $0 : nil }
     }
 
     func setPairSecret(_ secret: Data, for deviceID: String) {
-        file.pairSecrets[deviceID] = secret.base64EncodedString()
+        file.pairSecrets[deviceID.lowercased()] = secret.base64EncodedString()
         save()
     }
 
     /// Newest first, unexpired, at most 16.
     func addresses(_ deviceID: String, now: Date = Date()) -> [LearnedAddress] {
-        (file.addresses[deviceID] ?? []).filter { now.timeIntervalSince($0.seen) < Self.addressLifetime }
+        (file.addresses[deviceID.lowercased()] ?? []).filter { now.timeIntervalSince($0.seen) < Self.addressLifetime }
     }
 
     /// The device reported these addresses: they replace the old ones (T3's rule), newest first.
     func learn(_ deviceID: String, port: Int, addresses: [ConnectAddress], now: Date = Date()) {
         let fresh = addresses.prefix(Self.maximumAddresses).map { LearnedAddress(a: $0.a, p: port, kind: $0.kind, vpn: $0.vpn, seen: now) }
-        file.addresses[deviceID] = Array(fresh)
+        file.addresses[deviceID.lowercased()] = Array(fresh)
         save()
     }
 
     /// Forget device: the pair secret and the learned addresses go.
     func forget(_ deviceID: String) {
-        file.pairSecrets.removeValue(forKey: deviceID)
-        file.addresses.removeValue(forKey: deviceID)
+        let id = deviceID.lowercased()
+        file.pairSecrets.removeValue(forKey: id)
+        file.addresses.removeValue(forKey: id)
         save()
     }
 

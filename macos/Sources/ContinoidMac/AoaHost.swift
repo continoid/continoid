@@ -1,6 +1,7 @@
 import CAoaHost
 import Foundation
 import Network
+import Security
 
 let usbHandoffTimeout: TimeInterval = 15
 
@@ -35,18 +36,33 @@ enum AoaPacket {
 /// The loopback endpoint is private to this process's USB bridge. The normal session listener is
 /// never marked as wired just because a local socket or a private IP address connected to it.
 final class AoaHost {
+    private static let tokenLength = 32
+    private static let maxPendingConnections = 8
+    private static let maxProbeBackoff: TimeInterval = 30
+    private static let maxProbeAttempts = 5
+
     private let queue = DispatchQueue(label: "com.continoid.app.aoa.host")
+    private let probeQueue = DispatchQueue(label: "com.continoid.app.aoa.probe")
     private let deviceID: String
+    private let bridgeToken: Data
     private let accepted: (NWConnection) -> Void
     private var listener: NWListener?
     private var timer: DispatchSourceTimer?
+    private var pendingAuth = 0
     private var probed = Set<UInt64>()
+    private var probing = Set<UInt64>()
+    private var probeRetryAt: [UInt64: Date] = [:]
+    private var probeFailures: [UInt64: Int] = [:]
     private var bridges: [UInt64: AoaBridge] = [:]
     private var retryAt: [UInt64: Date] = [:]
 
     init(deviceID: String, accepted: @escaping (NWConnection) -> Void) {
         self.deviceID = deviceID
         self.accepted = accepted
+        var bytes = [UInt8](repeating: 0, count: Self.tokenLength)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        precondition(status == errSecSuccess, "SecRandomCopyBytes failed")
+        self.bridgeToken = Data(bytes)
     }
 
     func start() {
@@ -60,8 +76,8 @@ final class AoaHost {
         let parameters = NWParameters(tls: nil, tcp: tcp)
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         guard let listener = try? NWListener(using: parameters) else { return }
-        listener.newConnectionHandler = { [accepted] connection in
-            DispatchQueue.main.async { accepted(connection) }
+        listener.newConnectionHandler = { [weak self] connection in
+            self?.authenticateBridgeConnection(connection)
         }
         listener.stateUpdateHandler = { [weak self, weak listener] state in
             guard let self, let listener else { return }
@@ -69,6 +85,44 @@ final class AoaHost {
         }
         self.listener = listener
         listener.start(queue: queue)
+    }
+
+    private func authenticateBridgeConnection(_ connection: NWConnection) {
+        guard pendingAuth < Self.maxPendingConnections else {
+            connection.cancel()
+            return
+        }
+        pendingAuth += 1
+        var settled = false
+        let finish: (Bool) -> Void = { [weak self] ok in
+            guard !settled else { return }
+            settled = true
+            self?.pendingAuth -= 1
+            if ok {
+                guard let accepted = self?.accepted else { connection.cancel(); return }
+                DispatchQueue.main.async { accepted(connection) }
+            } else {
+                connection.cancel()
+            }
+        }
+        let timeout = DispatchWorkItem { finish(false) }
+        queue.asyncAfter(deadline: .now() + 2, execute: timeout)
+        connection.start(queue: queue)
+        connection.receive(minimumIncompleteLength: Self.tokenLength, maximumLength: Self.tokenLength) { [bridgeToken] data, _, _, error in
+            timeout.cancel()
+            guard error == nil, let data, Self.tokensEqual(data, bridgeToken) else {
+                finish(false)
+                return
+            }
+            finish(true)
+        }
+    }
+
+    private static func tokensEqual(_ lhs: Data, _ rhs: Data) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        var diff: UInt8 = 0
+        for (a, b) in zip(lhs, rhs) { diff |= a ^ b }
+        return diff == 0
     }
 
     private func watch(port: NWEndpoint.Port) {
@@ -81,23 +135,49 @@ final class AoaHost {
     }
 
     private func scan(port: NWEndpoint.Port) {
+        let now = Date()
         let devices = Set(CTAOADeviceIDs().map(\.uint64Value))
         probed.formIntersection(devices)
-        for id in devices.subtracting(probed) {
-            probed.insert(id)
-            _ = CTAOAStart(id)
+        probing.formIntersection(devices)
+        probeRetryAt = probeRetryAt.filter { devices.contains($0.key) }
+        probeFailures = probeFailures.filter { devices.contains($0.key) }
+        for id in devices.subtracting(probed).subtracting(probing) where (probeRetryAt[id] ?? .distantPast) <= now {
+            probing.insert(id)
+            probeQueue.async { [weak self] in
+                let started = CTAOAStart(id)
+                self?.queue.async { [weak self] in
+                    guard let self else { return }
+                    guard self.probing.remove(id) != nil else { return }
+                    if started {
+                        self.probed.insert(id)
+                        self.probeFailures.removeValue(forKey: id)
+                        self.probeRetryAt.removeValue(forKey: id)
+                    } else {
+                        let failures = (self.probeFailures[id] ?? 0) + 1
+                        if failures >= Self.maxProbeAttempts {
+                            self.probed.insert(id)
+                            self.probeFailures.removeValue(forKey: id)
+                            self.probeRetryAt.removeValue(forKey: id)
+                        } else {
+                            self.probeFailures[id] = failures
+                            let delay = min(Self.maxProbeBackoff, 5.0 * Double(min(failures, 6)))
+                            self.probeRetryAt[id] = Date().addingTimeInterval(delay)
+                        }
+                    }
+                }
+            }
         }
         let interfaces = Set(CTAOAInterfaceIDs().map(\.uint64Value))
         for id in bridges.keys.filter({ !interfaces.contains($0) }) {
             bridges.removeValue(forKey: id)?.close()
         }
         retryAt = retryAt.filter { interfaces.contains($0.key) }
-        for id in interfaces where bridges[id] == nil && (retryAt[id] ?? .distantPast) <= Date() {
+        for id in interfaces where bridges[id] == nil && (retryAt[id] ?? .distantPast) <= now {
             guard let channel = CTAOAChannel(registryID: id) else {
                 retryAt[id] = Date().addingTimeInterval(5)
                 continue
             }
-            let bridge = AoaBridge(channel: channel, deviceID: deviceID, port: port)
+            let bridge = AoaBridge(channel: channel, deviceID: deviceID, port: port, bridgeToken: bridgeToken)
             bridges[id] = bridge
             bridge.onClose = { [weak self, weak bridge] in
                 self?.queue.async { [weak self, weak bridge] in
@@ -113,13 +193,17 @@ final class AoaHost {
     deinit {
         timer?.cancel()
         listener?.cancel()
-        bridges.values.forEach { $0.close() }
+        let toClose = Array(bridges.values)
+        if !toClose.isEmpty {
+            queue.async { toClose.forEach { $0.close() } }
+        }
     }
 }
 
 private final class AoaBridge {
     private let channel: CTAOAChannel
     private let deviceID: String
+    private let bridgeToken: Data
     private let socket: NWConnection
     private let readQueue = DispatchQueue(label: "com.continoid.app.aoa.read", qos: .userInitiated)
     private let socketQueue = DispatchQueue(label: "com.continoid.app.aoa.socket", qos: .userInitiated)
@@ -128,9 +212,10 @@ private final class AoaBridge {
     private var closed = false
     var onClose: () -> Void = {}
 
-    init(channel: CTAOAChannel, deviceID: String, port: NWEndpoint.Port) {
+    init(channel: CTAOAChannel, deviceID: String, port: NWEndpoint.Port, bridgeToken: Data) {
         self.channel = channel
         self.deviceID = deviceID
+        self.bridgeToken = bridgeToken
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         socket = NWConnection(host: "127.0.0.1", port: port, using: NWParameters(tls: nil, tcp: tcp))
@@ -151,8 +236,11 @@ private final class AoaBridge {
                 guard let self else { return }
                 switch state {
                 case .ready:
-                    self.receiveSocket()
-                    self.readQueue.async { [weak self] in self?.receiveUSB() }
+                    self.socket.send(content: self.bridgeToken, completion: .contentProcessed { [weak self] error in
+                        guard let self, error == nil else { self?.close(); return }
+                        self.receiveSocket()
+                        self.readQueue.async { [weak self] in self?.receiveUSB() }
+                    })
                 case .failed, .cancelled: self.close()
                 default: break
                 }

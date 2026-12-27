@@ -177,11 +177,14 @@ func clipboardMimeIsValid(_ mime: String) -> Bool {
     return !mime.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) || $0 == " " }
 }
 
-/// The last path component, without control characters or path separators; nil when nothing is left.
+/// The last path component, without control characters, BiDi overrides or path separators; nil when nothing is left.
 func clipboardSanitizedName(_ name: String) -> String? {
     let leaf = name.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
-    let cleaned = String(leaf.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || $0 == ":" ? "_" : Character($0) })
-        .trimmingCharacters(in: .whitespaces)
+    var scalars = String.UnicodeScalarView()
+    for scalar in leaf.unicodeScalars where !isDroppedFromReceivedName(scalar) {
+        scalars.append(scalar == ":" ? "_" : scalar)
+    }
+    let cleaned = String(scalars).trimmingCharacters(in: .whitespaces)
     guard !cleaned.isEmpty, cleaned != ".", cleaned != ".." else { return nil }
     return String(cleaned.prefix(ClipboardOfferLimits.maximumNameLength))
 }

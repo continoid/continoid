@@ -429,6 +429,50 @@ final class ClipboardTransferTests: XCTestCase {
         XCTAssertTrue(ran, "no paste in progress: immediate")
     }
 
+    @MainActor func testOfferQueuedBehindAPasteDoesNotOverwriteANewerOffer() {
+        let inbox = makeInbox()
+        let lazy = offer([ClipboardOfferItem(index: 0, kind: .file, mime: "application/pdf", name: "a.pdf", size: 5, sha256: nil, inline: nil)])
+        inbox.accept(lazy, deviceID: "phone", peerName: "OnePlus 11")
+        let later = offer([ClipboardOfferItem(index: 0, kind: .text, mime: "text/plain", name: nil, size: 5, sha256: nil,
+                                              inline: Data("later".utf8).base64EncodedString())])
+        let newest = offer([ClipboardOfferItem(index: 0, kind: .text, mime: "text/plain", name: nil, size: 6, sha256: nil,
+                                               inline: Data("newest".utf8).base64EncodedString())])
+        var queued = false
+        inbox.spin = { _ in
+            guard !queued else { return }
+            queued = true
+            inbox.accept(later, deviceID: "phone", peerName: "OnePlus 11")
+            inbox.connectionLost()
+        }
+        inbox.provide(offerID: lazy.offerId, index: 0, type: .fileURL, item: NSPasteboardItem())
+        XCTAssertEqual(inbox.presentedOfferID, later.offerId, "queued until the paste returns")
+        inbox.accept(newest, deviceID: "phone", peerName: "OnePlus 11")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(inbox.current?.offer.offerId, newest.offerId)
+        XCTAssertEqual(pasteboard.string(forType: .string), "newest")
+    }
+
+    @MainActor func testOfferQueuedBehindAPasteDoesNotSurviveClearAll() {
+        let inbox = makeInbox()
+        let lazy = offer([ClipboardOfferItem(index: 0, kind: .file, mime: "application/pdf", name: "a.pdf", size: 5, sha256: nil, inline: nil)])
+        inbox.accept(lazy, deviceID: "phone", peerName: "OnePlus 11")
+        let later = offer([ClipboardOfferItem(index: 0, kind: .text, mime: "text/plain", name: nil, size: 5, sha256: nil,
+                                              inline: Data("later".utf8).base64EncodedString())])
+        var queued = false
+        inbox.spin = { _ in
+            guard !queued else { return }
+            queued = true
+            inbox.accept(later, deviceID: "phone", peerName: "OnePlus 11")
+            inbox.connectionLost()
+        }
+        inbox.provide(offerID: lazy.offerId, index: 0, type: .fileURL, item: NSPasteboardItem())
+        XCTAssertEqual(inbox.presentedOfferID, later.offerId)
+        inbox.clearAll()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertNil(inbox.current)
+        XCTAssertNil(inbox.presentedOfferID)
+    }
+
     // MARK: Sending side
 
     @MainActor private func makeOutbox(changeCount: @escaping () -> Int = { 1 }) -> (ClipboardOutbox, () -> [String]) {

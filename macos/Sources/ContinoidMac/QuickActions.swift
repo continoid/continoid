@@ -109,25 +109,25 @@ final class QuickActions: ObservableObject {
     private var lastOpened: [String: Date] = [:]
 
     func receive(_ kind: String, payload: [String: Any], from deviceID: String = "") {
-        guard payload["version"] as? Int == 1,
+        guard jsonInteger(payload["version"]) == 1,
               let id = payload["requestId"] as? String, UUID(uuidString: id) != nil else { return }
         if kind == "quick.result", let entry = browserPending[id] {
             // Only the device the browser's link went to answers it.
             guard entry.deviceID == deviceID, payload["feature"] as? String == "links" else { return }
-            let accepted = payload["accepted"] as? Bool == true
+            let accepted = jsonBool(payload["accepted"]) == true
             if accepted { onActivity(.linkSent, deviceID) }
             let reason = payload["reason"] as? String
-            finishBrowserLink(id, accepted ? (payload["opened"] as? Bool == true ? .opened : .waiting)
+            finishBrowserLink(id, accepted ? (jsonBool(payload["opened"]) == true ? .opened : .waiting)
                 : .failed(reason == "rate_limited" ? "rate_limited" : reason == "links_disabled" ? "links_off" : "declined"))
             return
         }
         if kind == "quick.result" {
             guard id == pending, payload["feature"] as? String == "links" else { return }
             pending = nil; timeout?.cancel()
-            status = payload["accepted"] as? Bool == true
+            status = jsonBool(payload["accepted"]) == true
                 ? "Link delivered; it opens when tapped on the other device"
                 : "Link declined; check settings or dismiss the previous link"
-            if payload["accepted"] as? Bool == true { onActivity(.linkSent, deviceID) }
+            if jsonBool(payload["accepted"]) == true { onActivity(.linkSent, deviceID) }
         } else if kind == "quick.request" {
             let link = (payload["value"] as? String).flatMap(validatedWebLink)
             let action = payload["action"] as? String

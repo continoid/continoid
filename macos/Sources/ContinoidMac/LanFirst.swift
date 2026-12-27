@@ -181,7 +181,11 @@ final class LanUpgradeScheduler {
         var wake: Date?
         func wakeAt(_ date: Date) { wake = min(wake ?? date, date) }
         let ids = Set(candidates.map(\.deviceID))
-        states = states.filter { ids.contains($0.key) || $0.value.dialStartedAt != nil }
+        states = states.filter { id, state in
+            if ids.contains(id) { return true }
+            guard let started = state.dialStartedAt else { return false }
+            return now.timeIntervalSince(started) < LanUpgradePolicy.dialGiveUp
+        }
         for candidate in candidates {
             let id = candidate.deviceID
             var state = states[id] ?? State()

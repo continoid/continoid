@@ -318,11 +318,27 @@ enum FolderHasher {
                 continue
             }
             guard !isCancelled() else { return nil }
-            guard let handle = try? FileHandle(forReadingFrom: source) else {
+            let fd = open(source.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+            guard fd >= 0 else {
                 result.skipped.unreadable += 1
                 done += entry.size ?? 0
                 continue
             }
+            var info = stat()
+            guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+                close(fd)
+                result.skipped.unreadable += 1
+                done += entry.size ?? 0
+                continue
+            }
+            let flags = fcntl(fd, F_GETFL)
+            guard flags >= 0, fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0 else {
+                close(fd)
+                result.skipped.unreadable += 1
+                done += entry.size ?? 0
+                continue
+            }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             var hasher = SHA256()
             var read: Int64 = 0
             var failed = false

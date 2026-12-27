@@ -69,15 +69,21 @@ final class ConnectAnywhere: ObservableObject {
 
     let store: ConnectStore
     private let library: ConnectLibrary?
-    private var handle: UInt64?
+    private nonisolated(unsafe) var handle: UInt64?
     private(set) var udpPort: Int?
-    private var pollFlag: PollFlag?
-    private var activationObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var pollFlag: PollFlag?
+    private nonisolated(unsafe) var activationObserver: NSObjectProtocol?
     private var lastPeers: [[String: Any]] = []
 
     init(store: ConnectStore = ConnectStore(), library: ConnectLibrary? = ConnectLibrary.shared()) {
         self.store = store
         self.library = library
+    }
+
+    deinit {
+        pollFlag?.stop()
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
+        if let handle, let library { library.stop(handle) }
     }
 
     /// This build has the core.
@@ -230,7 +236,7 @@ final class ConnectAnywhere: ObservableObject {
             command(["c": "sign.result", "id": id, "sig": signature.derRepresentation.base64EncodedString()])
         case "presence":
             presence = Presence(rawValue: event["state"] as? String ?? "") ?? .connecting
-            onlinePeers = Set(event["peers"] as? [String] ?? [])
+            onlinePeers = Set((event["peers"] as? [String] ?? []).map { $0.lowercased() })
         case "tunnel":
             guard let id = event["tunnel"] as? String, let port = (event["port"] as? NSNumber)?.uint16Value,
                   let token = event["token"] as? String, token.utf8.count == 64,

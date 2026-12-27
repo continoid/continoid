@@ -307,7 +307,9 @@ final class FolderReceiver {
     /// files.offer inside a folder coming here. False when it is not one (no folderTransferId).
     func fileOffer(_ payload: Data, from phoneID: String) -> Bool {
         guard let offer = try? JSONDecoder().decode(FolderFileOfferPayload.self, from: payload) else { return false }
-        guard let item = items[offer.folderTransferId], item.phoneID == phoneID, FolderJSON.isWireID(offer.transferId) else { return false }
+        guard let item = items[offer.folderTransferId], item.phoneID == phoneID, item.session != nil,
+              FolderJSON.isWireID(offer.transferId), !endedFileSet.contains(offer.transferId) else { return false }
+        if let owner = fileOwners[offer.transferId], owner != item.id { return false }
         fileOwners[offer.transferId] = item.id
         onSession(item) { $0.fileOffer(offer) }
         return true
