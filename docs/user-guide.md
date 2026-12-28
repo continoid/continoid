@@ -179,10 +179,11 @@ is not shown in the notification or stored for these actions.
 
 ## Send from your browser
 
-The browser extension sends the page you are on, or a link, from Chrome, Edge, Firefox, Brave or Arc to
-a paired device.
+Continoid can send the current tab from Safari or Chrome without an extension. To send pages or links
+from the toolbar or right-click menu in Chrome, Edge, Firefox, Brave or Arc, use the extension.
 
-1. **On the Mac:** Settings > Sharing > Links > **Browser extensions** > **Install**.
+1. In Continoid on your Mac, choose **Settings > Sharing > Links > Browser extensions > Get the extension**.
+   This sets up the Mac connector and opens the installation guide.
 2. Add the extension to your browser from the release's `-Chrome.zip`, `-Edge.zip` or `-Firefox.zip`
    ([steps](browser-extensions.md#install-by-hand)) until it is in the browsers' stores.
 3. Click the Continoid button, choose a device and **Send**, or right-click a link. **Alt+Shift+S** sends

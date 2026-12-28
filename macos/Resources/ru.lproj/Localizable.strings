@@ -1968,15 +1968,13 @@
 
 /* Media and actions > Browser extensions (BrowserSupport.swift) */
 "browser.support" = "Расширения для браузеров";
-"browser.support.detail" = "Отправляйте страницы и ссылки на свои устройства из Chrome, Edge, Firefox, Brave и Arc";
+"browser.directTabs" = "Отправляйте вкладки из Safari и Chrome напрямую.";
+"browser.support.detail" = "Для других поддерживаемых браузеров нужно расширение.";
 "browser.support.unavailable" = "Недоступно в этой сборке";
-"browser.support.translocated" = "Переместите Continoid в «Программы», откройте снова и установите";
-"browser.support.noBrowser" = "Поддерживаемый браузер не найден. Установите его, затем выберите «Установить компонент для Mac».";
-"browser.support.notListening" = "Не удалось запустить. Закройте и снова откройте Continoid.";
-"browser.support.installed" = "Установлено для: %@. Добавьте расширение в каждом браузере.";
+"browser.support.translocated" = "Переместите Continoid в «Программы» и откройте его снова.";
+"browser.support.noBrowser" = "Откройте поддерживаемый браузер и снова нажмите «Получить расширение».";
+"browser.support.notListening" = "Не удалось завершить настройку. Снова нажмите «Получить расширение».";
 "browser.support.guide" = "Получить расширение";
-"browser.support.remove" = "Удалить";
-"browser.support.install" = "Установить";
 
 /* Settings, six groups and feature cards (26 Nov 2026) */
 "settings.group.devices" = "Устройства";
@@ -2318,7 +2316,6 @@
 "remote.accessibility.shortOff" = "Нужно для управления указателем и ввода";
 "actions.lock.accessibilityShort" = "Нужно для блокировки экрана";
 
-"browser.support.connectorReady" = "Компонент для Mac настроен для %@. Добавьте расширение отдельно в каждый браузер.";
 "calls.audio.destination" = "Звук на %@ или в подключённых к нему наушниках";
 "devices.openSettings" = "Открыть настройки устройств";
 "clipboardHistory.disable.title" = "Выключить и удалить историю буфера обмена?";
@@ -2349,8 +2346,6 @@
 "sync.choose.pending" = "Выберите настройки для синхронизации с сопряжёнными устройствами, затем нажмите «Готово».";
 "sync.choose.all" = "Выбрать все";
 "sync.choose.none" = "Снять все отметки";
-"browser.support.installConnector" = "Установить компонент для Mac";
-"browser.support.removeConnector" = "Удалить компонент";
 "devices.pair.named" = "Сопрячь с %@";
 "tray.addFiles" = "Добавить файлы…";
 "tray.preparing" = "Подготовка…";

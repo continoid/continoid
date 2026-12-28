@@ -1968,15 +1968,13 @@
 
 /* Media and actions > Browser extensions (BrowserSupport.swift) */
 "browser.support" = "Browser extensions";
-"browser.support.detail" = "Send pages and links to your devices from Chrome, Edge, Firefox, Brave and Arc";
+"browser.directTabs" = "Send tabs directly from Safari or Chrome.";
+"browser.support.detail" = "Other supported browsers need the extension.";
 "browser.support.unavailable" = "Not available in this build";
-"browser.support.translocated" = "Move Continoid to Applications, open it again, then install";
-"browser.support.noBrowser" = "No supported browser found. Install one, then select Install Mac connector.";
-"browser.support.notListening" = "Could not start. Quit and reopen Continoid.";
-"browser.support.installed" = "Installed for %@. Add the extension in each browser.";
+"browser.support.translocated" = "Move Continoid to Applications and reopen it.";
+"browser.support.noBrowser" = "Open a supported browser, then select Get the extension again.";
+"browser.support.notListening" = "Setup couldn’t finish. Try Get the extension again.";
 "browser.support.guide" = "Get the extension";
-"browser.support.remove" = "Remove";
-"browser.support.install" = "Install";
 
 /* Settings, six groups and feature cards (26 Nov 2026) */
 "settings.group.devices" = "Devices";
@@ -2318,7 +2316,6 @@
 "remote.accessibility.shortOff" = "Needed to move the pointer and type";
 "actions.lock.accessibilityShort" = "Needed for Lock screen";
 
-"browser.support.connectorReady" = "Mac connector ready for %@. Add the extension separately in each browser.";
 "calls.audio.destination" = "Audio on %@ or its earbuds";
 "devices.openSettings" = "Open Device Settings";
 "clipboardHistory.disable.title" = "Turn off and delete clipboard history?";
@@ -2349,8 +2346,6 @@
 "sync.choose.pending" = "Choose the settings to share with paired devices, then click Done.";
 "sync.choose.all" = "Select all";
 "sync.choose.none" = "Select none";
-"browser.support.installConnector" = "Install Mac connector";
-"browser.support.removeConnector" = "Remove connector";
 "devices.pair.named" = "Pair with %@";
 "tray.addFiles" = "Add files…";
 "tray.preparing" = "Preparing items…";

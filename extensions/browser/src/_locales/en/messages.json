@@ -80,7 +80,7 @@
     "description": "Heading when the native messaging host is not installed"
   },
   "errorNotInstalledDetail": {
-    "message": "In Continoid's Settings, choose Install next to Browser extensions. Continoid needs to be installed on this computer.",
+    "message": "In Continoid on your Mac, go to Settings > Sharing > Links and click Get the extension to set up the connector.",
     "description": "Detail"
   },
   "errorAppNotRunning": {

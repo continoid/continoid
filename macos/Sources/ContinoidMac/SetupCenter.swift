@@ -661,6 +661,7 @@ final class SetupCenter: ObservableObject {
             pairing?.codeModel.remove()
             reset.perform(.caches)
         case .settings, .everything:
+            pairing?.browserSupport.remove()
             // v0.9: a Focus that following a phone turned on is handed back while Continoid still knows it did.
             pairing?.focusSync.update { $0.follow = false }
             if choice == .everything, let pairing {

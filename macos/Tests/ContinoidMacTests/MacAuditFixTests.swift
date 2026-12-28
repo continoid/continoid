@@ -166,15 +166,6 @@ final class MacAuditFixTests: XCTestCase {
         XCTAssertFalse(UpdateOverviewText.current(entry(.failed, date: Date())).contains("Up to date"))
     }
 
-    func testBrowserStatusDistinguishesTheConnectorFromTheExtension() {
-        var display = BrowserSupportDisplay()
-        display.enabled = true
-        display.browsers = ["Firefox"]
-        let text = BrowserSupportText.subtitle(display)
-        XCTAssertTrue(text.contains("Mac connector ready for Firefox"))
-        XCTAssertTrue(text.contains("extension separately"))
-    }
-
     func testDiagnosticsSaveReportsAnErrorAndRetriesAtTheChosenDestination() throws {
         let folder = try temporaryFolder()
         let destination = folder.appendingPathComponent("report.json")

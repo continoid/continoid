@@ -180,7 +180,7 @@ struct SettingsModel {
     /// Media and actions > Open links from phones right away.
     var openLinksRightAway = true
     /// Media and actions > Browsers (BrowserSupport.swift).
-    var browserSupport = BrowserSupportDisplay()
+    var browserSupportProblem: BrowserSupportProblem?
     /// Devices > [phone] > Connection health.
     var health: [String: ConnectionHealthSnapshot] = [:]
     /// Each connected phone's battery, by device id.
@@ -367,9 +367,7 @@ struct SettingsActions {
     var removeMacActionShortcut: (String) -> Void = { _ in }
     var clearMacActionsAudit: () -> Void = {}
     var setOpenLinksRightAway: (Bool) -> Void = { _ in }
-    var installBrowserSupport: () -> Void = {}
-    var removeBrowserSupport: () -> Void = {}
-    var openBrowserGuide: () -> Void = {}
+    var getBrowserExtension: () -> Void = {}
     var setBatteryAlerts: (String, BatteryAlertThresholds) -> Void = { _, _ in }
     var setFocusSync: ((inout FocusSyncSettings) -> Void) -> Void = { _ in }
     var setCameraCopyToClipboard: (Bool) -> Void = { _ in }
@@ -1017,35 +1015,20 @@ func folderConflictTitle(_ policy: MacFolderConflictPolicy) -> String {
     case .newFolder: return L10n.text("settings.folders.conflict.newFolder", fallback: "Save as new folder")
     }
 }
-/// Media and actions > Browsers: install or remove browser support (docs/browser-extensions.md).
+/// Links > Browser extensions setup (docs/browser-extensions.md).
 struct BrowserSupportCard: View {
-    let display: BrowserSupportDisplay
+    let problem: BrowserSupportProblem?
     let actions: SettingsActions
 
     var body: some View {
-        let statusSubtitle = BrowserSupportText.subtitle(display)
-        let showsStatus = display.problem != nil || (display.enabled && !display.browsers.isEmpty)
         SettingsCard {
             SettingsRow(title: BrowserSupportText.title,
-                        subtitle: showsStatus ? statusSubtitle : nil,
-                        subtitleIsWarning: display.problem != nil && display.problem != .unavailable,
-                        info: BrowserSupportText.detail,
+                        subtitle: BrowserSupportText.guidance(for: problem),
+                        subtitleIsWarning: problem != nil && problem != .unavailable,
                         divider: false) {
-                if display.problem != .unavailable && display.problem != .translocated {
-                    if display.enabled {
-                        if display.problem == .noBrowser {
-                            Button(L10n.text("browser.support.installConnector", fallback: "Install Mac connector"), action: actions.installBrowserSupport)
-                                .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
-                        } else {
-                            Button(L10n.text("browser.support.guide", fallback: "Get the extension"), action: actions.openBrowserGuide)
-                                .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
-                        }
-                        Button(L10n.text("browser.support.removeConnector", fallback: "Remove connector"), action: actions.removeBrowserSupport)
-                            .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
-                    } else {
-                        Button(L10n.text("browser.support.installConnector", fallback: "Install Mac connector"), action: actions.installBrowserSupport)
-                            .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
-                    }
+                if problem != .unavailable && problem != .translocated {
+                    Button(L10n.text("browser.support.guide", fallback: "Get the extension"), action: actions.getBrowserExtension)
+                        .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
                 }
             }
         }
@@ -1943,7 +1926,7 @@ struct LiveSettingsView: View {
         model.codesEmail = settings.codesEmail
         model.codesFloat = settings.codesFloat
         model.localAgentCodeOptions = localAgentCodes.options
-        model.browserSupport = browserSupport.display
+        model.browserSupportProblem = browserSupport.problem
         model.localAgentCodesUnavailable = localAgentCodes.unavailable
 
 
@@ -2163,9 +2146,7 @@ struct LiveSettingsView: View {
         actions.setCodesEmail = { settings.setCodesEmail($0) }
         actions.setCodesFloat = { settings.setCodesFloat($0) }
         actions.setLocalAgentCodes = { localAgentCodes.set($0) }
-        actions.installBrowserSupport = { browserSupport.install() }
-        actions.removeBrowserSupport = { browserSupport.remove() }
-        actions.openBrowserGuide = { NSWorkspace.shared.open(BrowserSupport.guideURL) }
+        actions.getBrowserExtension = { browserSupport.getExtension { NSWorkspace.shared.open($0) } }
         actions.acceptAndDownloadCodeModel = {
             guard let manifest = codeModel.manifest else { return }
             settings.recordCodeModelAcceptance(manifest)

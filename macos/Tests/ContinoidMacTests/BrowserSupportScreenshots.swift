@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import ContinoidMac
 
-/// Settings > Media and actions > Browser extensions in its states, light and dark. Runs only when
+/// Settings > Links with each browser connector state, light and dark. Runs only when
 /// CONTINOID_SCREENSHOT_DIR is set:
 ///   CONTINOID_SCREENSHOT_DIR=/tmp/shots swift test --filter BrowserSupportScreenshots
 final class BrowserSupportScreenshots: XCTestCase {
@@ -18,16 +18,15 @@ final class BrowserSupportScreenshots: XCTestCase {
     }
 
     @MainActor func testBrowserExtensionsRow() throws {
-        let states: [(String, BrowserSupportDisplay)] = [
-            ("off", BrowserSupportDisplay()),
-            ("installed", BrowserSupportDisplay(enabled: true, browsers: ["Google Chrome", "Arc", "Firefox"])),
-            ("no-browser", BrowserSupportDisplay(enabled: true, problem: .noBrowser)),
+        let states: [(String, BrowserSupportProblem?)] = [
+            ("ready", nil),
+            ("no-browser", .noBrowser),
         ]
         for scheme in [ColorScheme.light, .dark] {
             let view = BrandRoot(reduceMotion: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    ForEach(states, id: \.0) { _, display in
-                        BrowserSupportCard(display: display, actions: SettingsActions())
+                    ForEach(states, id: \.0) { _, problem in
+                        LinksCard(model: SettingsModel(browserSupportProblem: problem), actions: SettingsActions())
                     }
                 }
                 .padding(32)

@@ -137,7 +137,7 @@ enum SettingsSearchRegistry {
         case .battery: battery
         case .findDevice: find
         case .ping: ping
-        case .links: ["url", "browser", "ссылки"]
+        case .links: ["url", "browser", "ссылки", BrowserSupportText.directTabs]
         case .media: media
         case .calls: calls
         case .remoteInput: remote
@@ -320,9 +320,7 @@ enum SettingsSearchRegistry {
             feature(.ping, .media, .ping, section: quickActions, ping),
             feature(.findDevice, .media, .find, section: quickActions, find),
             feature(.battery, .media, .battery, section: quickActions, battery),
-            row("media.browsers", .links, L10n.text("browser.support", fallback: "Browser extensions"),
-                L10n.text("browser.support.detail", fallback: "Send pages and links to your devices from Chrome, Edge, Firefox, Brave and Arc"),
-                browsers),
+            row("media.browsers", .links, BrowserSupportText.title, BrowserSupportText.detail, browsers),
         ]
         entries.append(feature(.macActions, .media, .macActions, section: macActionsCard, featureWords(.macActions)))
         entries += MacActionSwitch.allCases.map { item in

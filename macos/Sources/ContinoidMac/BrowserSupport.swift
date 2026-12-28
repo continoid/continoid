@@ -6,8 +6,8 @@ import Foundation
  * Browser support (docs/browser-extensions.md). Continoid's extension for Chrome, Edge, Firefox, Brave, Arc and other
  * Chromium browsers reaches this app through native messaging: the browser starts the helper this app ships
  * (Contents/Helpers/continoid-browser-host, rust/browser-host) for each message, and the helper asks this app over a
- * private Unix socket. Settings > Media and actions > Browsers installs the browsers' host manifests (per user, never
- * system-wide) and turns the socket on; Remove deletes both. Only two requests exist: the device list, and one
+ * private Unix socket. Settings > Links > Browser extensions installs the browsers' host manifests (per user, never
+ * system-wide) and starts the socket. Resetting settings removes both. Only two requests exist: the device list, and one
  * address (http, https, mailto or tel) to one device. Nothing is stored and nothing goes to the network.
  */
 
@@ -442,23 +442,12 @@ protocol BrowserSupportHost: AnyObject {
     func browserSend(_ address: BrowserAddress, to deviceID: String, completion: @escaping (BrowserSendOutcome) -> Void)
 }
 
-/// Settings > Media and actions > Browsers: the row's state.
-struct BrowserSupportDisplay: Equatable {
-    enum Problem: Equatable {
-        /// No helper in this build (a `swift run` build, or cargo was missing).
-        case unavailable
-        /// The app runs from a temporary copy macOS made (App Translocation); the manifests would point at it.
-        case translocated
-        /// Installed, but no supported browser has a profile on this Mac.
-        case noBrowser
-        /// The socket could not start.
-        case notListening
-    }
-
-    var enabled = false
-    /// The browsers whose manifest names this app's helper.
-    var browsers: [String] = []
-    var problem: Problem?
+/// Problems that can prevent the browser extension from reaching Continoid.
+enum BrowserSupportProblem: Equatable {
+    case unavailable
+    case translocated
+    case noBrowser
+    case notListening
 }
 
 @MainActor
@@ -466,21 +455,22 @@ final class BrowserSupport: ObservableObject {
     static let enabledKey = "settings.browser.support"
     static let guideURL = URL(string: "https://github.com/continoid/continoid/blob/main/docs/browser-extensions.md#install-by-hand")!
 
-    @Published private(set) var display = BrowserSupportDisplay()
+    @Published private(set) var problem: BrowserSupportProblem?
     weak var host: BrowserSupportHost?
     private let defaults: UserDefaults
     private let installer: BrowserHostInstaller?
     private let socketPath: String
-    private let translocated: Bool
+    private let availabilityProblem: BrowserSupportProblem?
     private var server: BrowserHostServer?
+    private var startupRetry: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard, installer: BrowserHostInstaller? = BrowserSupport.liveInstaller(),
          socketPath: String = BrowserHostSocket.defaultPath, translocated: Bool = Bundle.main.bundlePath.contains("/AppTranslocation/")) {
         self.defaults = defaults
         self.installer = installer
         self.socketPath = socketPath
-        self.translocated = translocated
-        refresh()
+        availabilityProblem = installer == nil ? .unavailable : (translocated ? .translocated : nil)
+        problem = availabilityProblem
     }
 
     /// This app's helper and manifest list; nil when the build has no helper. A test instance writes its manifests
@@ -496,37 +486,53 @@ final class BrowserSupport: ObservableObject {
         return BrowserHostInstaller(root: root, helperPath: helper, config: config)
     }
 
-    var enabled: Bool { defaults.bool(forKey: Self.enabledKey) }
+    private var enabled: Bool { defaults.bool(forKey: Self.enabledKey) }
 
     /// At launch: when browser support is on, the manifests are written again (the app may have moved or been
     /// updated) and the socket starts.
     func start() {
-        guard enabled, installer != nil, !translocated else { refresh(); return }
-        installer?.install()
-        startServer()
-        refresh()
+        guard enabled, availabilityProblem == nil, let installer, startupRetry == nil else { return }
+        installer.install()
+        guard !installer.installed.isEmpty, !startServer() else { return }
+
+        // The previous instance can still hold the socket while the new app is starting.
+        startupRetry = Task { [weak self] in
+            for delay in [0.25, 0.5, 1.0, 2.0, 4.0] {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard let self, self.enabled else { return }
+                if self.startServer() {
+                    if self.problem == .notListening { self.problem = nil }
+                    break
+                }
+            }
+            self?.startupRetry = nil
+        }
     }
 
-    /// Install: writes the manifests for every browser present and starts the socket.
-    func install() {
-        guard let installer, !translocated else { refresh(); return }
+    /// Refresh the connector for newly added browsers before showing the browser-side steps.
+    func getExtension(openGuide: (URL) -> Void) {
+        guard availabilityProblem == nil, let installer else { return }
         defaults.set(true, forKey: Self.enabledKey)
         installer.install()
-        startServer()
-        refresh()
+        guard !installer.installed.isEmpty else { problem = .noBrowser; return }
+        guard startServer() else { problem = .notListening; return }
+        problem = nil
+        openGuide(Self.guideURL)
     }
 
     /// Remove: deletes every Continoid host manifest and stops the socket.
     func remove() {
         defaults.set(false, forKey: Self.enabledKey)
+        startupRetry?.cancel()
+        startupRetry = nil
         installer?.remove()
         server?.stop()
         server = nil
-        refresh()
+        problem = availabilityProblem
     }
 
-    private func startServer() {
-        guard server == nil else { return }
+    private func startServer() -> Bool {
+        guard server == nil else { return true }
         let server = BrowserHostServer(path: socketPath) { [weak self] request, reply in
             guard let self else { reply(BrowserHostReply.error("failed")); return }
             self.handle(request, reply: reply)
@@ -534,8 +540,9 @@ final class BrowserSupport: ObservableObject {
         do {
             try server.start()
             self.server = server
+            return true
         } catch {
-            self.server = nil
+            return false
         }
     }
 
@@ -548,42 +555,26 @@ final class BrowserSupport: ObservableObject {
             host.browserSend(address, to: device) { reply(BrowserHostReply.sent($0)) }
         }
     }
-
-    private func refresh() {
-        var next = BrowserSupportDisplay(enabled: enabled)
-        guard let installer else {
-            next.problem = .unavailable
-            display = next
-            return
-        }
-        if translocated {
-            next.problem = .translocated
-        } else if enabled {
-            next.browsers = installer.installed.map(\.name)
-            if next.browsers.isEmpty { next.problem = .noBrowser } else if server == nil { next.problem = .notListening }
-        }
-        display = next
-    }
 }
 
 // MARK: - Settings row
 
 enum BrowserSupportText {
+    static var directTabs: String {
+        L10n.text("browser.directTabs", fallback: "Send tabs directly from Safari or Chrome.")
+    }
     static var title: String { L10n.text("browser.support", fallback: "Browser extensions") }
     static var detail: String {
-        L10n.text("browser.support.detail", fallback: "Send pages and links to your devices from Chrome, Edge, Firefox, Brave and Arc")
+        L10n.text("browser.support.detail", fallback: "Other supported browsers need the extension.")
     }
 
-    static func subtitle(_ display: BrowserSupportDisplay) -> String {
-        switch display.problem {
+    static func guidance(for problem: BrowserSupportProblem?) -> String {
+        switch problem {
         case .unavailable: return L10n.text("browser.support.unavailable", fallback: "Not available in this build")
-        case .translocated: return L10n.text("browser.support.translocated", fallback: "Move Continoid to Applications, open it again, then install")
-        case .noBrowser: return L10n.text("browser.support.noBrowser", fallback: "No supported browser found. Install one, then select Install Mac connector.")
-        case .notListening: return L10n.text("browser.support.notListening", fallback: "Could not start. Quit and reopen Continoid.")
-        case nil:
-            guard display.enabled, !display.browsers.isEmpty else { return detail }
-            return String(format: L10n.text("browser.support.connectorReady", fallback: "Mac connector ready for %@. Add the extension separately in each browser."),
-                          ListFormatter.localizedString(byJoining: display.browsers))
+        case .translocated: return L10n.text("browser.support.translocated", fallback: "Move Continoid to Applications and reopen it.")
+        case .noBrowser: return L10n.text("browser.support.noBrowser", fallback: "Open a supported browser, then select Get the extension again.")
+        case .notListening: return L10n.text("browser.support.notListening", fallback: "Setup couldn’t finish. Try Get the extension again.")
+        case nil: return detail
         }
     }
 }

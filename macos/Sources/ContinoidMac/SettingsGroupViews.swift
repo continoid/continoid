@@ -324,13 +324,13 @@ struct LinksCard: View {
     let actions: SettingsActions
 
     var body: some View {
-        FeatureCard(card: .links, toggle: featureToggle(.links, model, actions)) {
+        FeatureCard(card: .links, detail: BrowserSupportText.directTabs, toggle: featureToggle(.links, model, actions)) {
             FeatureSyncLine(feature: .links, model: model, actions: actions)
+            BrowserSupportCard(problem: model.browserSupportProblem, actions: actions)
             SettingsToggle(title: L10n.text("settings.links.openRightAway", fallback: "Open links from other devices right away"),
                            info: L10n.text("settings.links.openRightAway.detail", fallback: "Links shared from other devices open in the browser. Turn this off to keep them in Continoid's menu bar."),
                            isOn: model.openLinksRightAway, set: actions.setOpenLinksRightAway)
                 .disabled(model.globalFeatures[.links] == false)
-            BrowserSupportCard(display: model.browserSupport, actions: actions)
             if model.showsDeviceChoices {
                 DeviceChoicesRow(feature: SettingsCardID.links.title, chips: DeviceChoices.feature(.links, model, actions))
             }

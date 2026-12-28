@@ -80,7 +80,7 @@
     "description": "Heading when the native messaging host is not installed"
   },
   "errorNotInstalledDetail": {
-    "message": "В настройках Continoid нажмите «Установить» рядом с пунктом «Расширения для браузеров». Continoid должен быть установлен на этом компьютере.",
+    "message": "В настройках Continoid на Mac откройте «Обмен» → «Ссылки» и нажмите «Получить расширение», чтобы настроить компонент для Mac.",
     "description": "Detail"
   },
   "errorAppNotRunning": {

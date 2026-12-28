@@ -105,15 +105,18 @@ final class BrowserSupportTests: XCTestCase {
     /// One exchange off the main thread (the handler runs on the main actor).
     private final class Answer: @unchecked Sendable { var text: String? }
 
+    private static func socketReply(_ path: String, _ request: String) -> String? {
+        guard case let .success(fd) = UpdateControlSocket.connect(path) else { return nil }
+        defer { close(fd) }
+        LocalAgentCodesSocket.write(Data((request + "\n").utf8), to: fd)
+        return UpdateControlSocket.readLine(fd, limit: 64 * 1024).map { String(decoding: $0, as: UTF8.self) }
+    }
+
     private func exchange(_ path: String, _ request: String) -> String? {
         let done = expectation(description: "answer")
         let answer = Answer()
         DispatchQueue.global().async {
-            if case let .success(fd) = UpdateControlSocket.connect(path) {
-                LocalAgentCodesSocket.write(Data((request + "\n").utf8), to: fd)
-                answer.text = UpdateControlSocket.readLine(fd, limit: 64 * 1024).map { String(decoding: $0, as: UTF8.self) }
-                close(fd)
-            }
+            answer.text = Self.socketReply(path, request)
             done.fulfill()
         }
         wait(for: [done], timeout: 5)
@@ -167,6 +170,40 @@ final class BrowserSupportTests: XCTestCase {
         }
     }
 
+    @MainActor func testLaunchRecoversWhenThePreviousBrowserListenerExits() async throws {
+        let folder = try temporaryFolder()
+        let root = folder.appendingPathComponent("Application Support")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Google/Chrome"), withIntermediateDirectories: true)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "continoid-browser-\(UUID().uuidString)"))
+        defaults.set(true, forKey: BrowserSupport.enabledKey)
+        let installer = BrowserHostInstaller(root: root, helperPath: "/x/Continoid.app/Contents/Helpers/continoid-browser-host", config: config)
+        let socket = folder.appendingPathComponent("browser.sock").path
+        let previous = BrowserHostServer(path: socket) { _, reply in reply(BrowserHostReply.error("previous_instance")) }
+        try previous.start()
+        defer { previous.stop() }
+
+        let support = BrowserSupport(defaults: defaults, installer: installer, socketPath: socket, translocated: false)
+        defer { support.remove() }
+        let host = FakeHost()
+        support.host = host
+        XCTAssertNil(support.problem)
+        support.start()
+        XCTAssertNil(support.problem)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: socket))
+        previous.stop()
+
+        for _ in 0..<40 {
+            if FileManager.default.fileExists(atPath: socket) { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let reply = await Task.detached {
+            Self.socketReply(socket, #"{"version":1,"type":"devices"}"#)
+        }.value
+        let response = try XCTUnwrap(reply)
+        XCTAssertTrue(response.contains(#""name":"Pixel 8""#), response)
+        XCTAssertNil(support.problem)
+    }
+
     @MainActor func testInstallStartsTheSocketAndRemoveUndoesBoth() throws {
         let folder = try temporaryFolder()
         let root = folder.appendingPathComponent("Application Support")
@@ -177,11 +214,17 @@ final class BrowserSupportTests: XCTestCase {
         let support = BrowserSupport(defaults: defaults, installer: installer, socketPath: socket, translocated: false)
         let host = FakeHost()
         support.host = host
-        XCTAssertEqual(support.display, BrowserSupportDisplay(enabled: false, browsers: [], problem: nil))
-        XCTAssertEqual(BrowserSupportText.subtitle(support.display), BrowserSupportText.detail)
+        XCTAssertNil(support.problem)
+        XCTAssertEqual(BrowserSupportText.guidance(for: support.problem), BrowserSupportText.detail)
 
-        support.install()
-        XCTAssertEqual(support.display, BrowserSupportDisplay(enabled: true, browsers: ["Google Chrome"], problem: nil))
+        var opened: [URL] = []
+        support.getExtension { url in
+            XCTAssertEqual(installer.installed.map(\.name), ["Google Chrome"])
+            opened.append(url)
+        }
+        XCTAssertEqual(opened, [BrowserSupport.guideURL])
+        XCTAssertNil(support.problem)
+        XCTAssertEqual(BrowserSupportText.guidance(for: support.problem), BrowserSupportText.detail)
         XCTAssertTrue(defaults.bool(forKey: BrowserSupport.enabledKey))
         let devices = try XCTUnwrap(exchange(socket, #"{"version":1,"type":"devices"}"#))
         XCTAssertTrue(devices.contains(#""name":"Pixel 8""#), devices)
@@ -190,7 +233,7 @@ final class BrowserSupportTests: XCTestCase {
         XCTAssertEqual(host.sent.first?.0, .tel("+442079460958"))
 
         support.remove()
-        XCTAssertEqual(support.display, BrowserSupportDisplay(enabled: false, browsers: [], problem: nil))
+        XCTAssertNil(support.problem)
         XCTAssertTrue(installer.installed.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: socket))
     }
@@ -198,15 +241,20 @@ final class BrowserSupportTests: XCTestCase {
     @MainActor func testProblemsShowInTheRow() throws {
         let folder = try temporaryFolder()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "continoid-browser-\(UUID().uuidString)"))
-        XCTAssertEqual(BrowserSupport(defaults: defaults, installer: nil, socketPath: folder.appendingPathComponent("a.sock").path).display.problem, .unavailable)
+        XCTAssertEqual(BrowserSupport(defaults: defaults, installer: nil, socketPath: folder.appendingPathComponent("a.sock").path).problem, .unavailable)
         let installer = BrowserHostInstaller(root: folder.appendingPathComponent("empty"), helperPath: "/x/Contents/Helpers/continoid-browser-host", config: config)
         let moved = BrowserSupport(defaults: defaults, installer: installer, socketPath: folder.appendingPathComponent("b.sock").path, translocated: true)
-        moved.install()
-        XCTAssertEqual(moved.display.problem, .translocated)
+        moved.getExtension { _ in XCTFail("Cannot set up a translocated app") }
+        XCTAssertEqual(moved.problem, .translocated)
         XCTAssertFalse(defaults.bool(forKey: BrowserSupport.enabledKey))
         let none = BrowserSupport(defaults: defaults, installer: installer, socketPath: folder.appendingPathComponent("c.sock").path, translocated: false)
-        none.install()
-        XCTAssertEqual(none.display.problem, .noBrowser)
+        none.getExtension { _ in XCTFail("No browser profile yet") }
+        XCTAssertEqual(none.problem, .noBrowser)
+        try FileManager.default.createDirectory(at: installer.root.appendingPathComponent("Mozilla"), withIntermediateDirectories: true)
+        var guide: URL?
+        none.getExtension { guide = $0 }
+        XCTAssertEqual(guide, BrowserSupport.guideURL)
+        XCTAssertEqual(installer.installed.map(\.name), ["Firefox"])
         none.remove()
     }
 

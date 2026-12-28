@@ -24,11 +24,12 @@ extensions for link handoff" (v0.9).
 
 ## Install by hand
 
-Every beta and Stable release carries `Continoid-<version>-Chrome.zip`, `-Edge.zip` and `-Firefox.zip`, listed
-in `SHA256SUMS`. Until the extension is in the stores:
+Download the ZIP for your browser from [Continoid releases](https://github.com/continoid/continoid/releases).
+Choose the file ending in `-Chrome.zip`, `-Edge.zip` or `-Firefox.zip`.
 
-1. **Turn on browser support in Continoid.** On Mac: Settings > Media and actions > **Browser extensions** >
-   **Install**. This registers the helper with the browsers on this computer, for your user only.
+1. Open your browser at least once. On your Mac, go to **Settings > Sharing > Links > Browser extensions**
+   in Continoid and click **Get the extension**. This registers the Mac connector for your user account
+   and opens this guide. If you came here from that button, continue with your browser below.
 2. **Chrome, Brave, Arc, Vivaldi:** unzip the Chrome zip into a folder you keep (for example
    `~/Continoid extension`). Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and
    pick the folder. Chrome may remind you at start that developer mode extensions are on.
@@ -167,8 +168,9 @@ is written system-wide and no administrator password is needed.
 
 The manifests name `<app>/Contents/Helpers/continoid-browser-host`. They are written again each time Continoid starts
 with browser support on, so a moved or updated app keeps working. Continoid refuses to install while macOS runs it
-from a temporary copy (App Translocation) and asks to move it to Applications first. **Remove** deletes every
-Continoid manifest (other apps' files stay). A test instance writes its manifests to `/tmp/<bundle ID>-browsers`
+from a temporary copy (App Translocation) and asks to move it to Applications first. To stop using the extension,
+disable or remove it in your browser. Resetting Continoid's settings clears its connector registration.
+A test instance writes its manifests to `/tmp/<bundle ID>-browsers`
 and never touches the browsers.
 
 ## Safari
