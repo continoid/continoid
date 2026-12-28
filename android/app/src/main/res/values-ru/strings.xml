@@ -965,7 +965,7 @@
     <string name="tile_lock_label">Заблокировать Mac</string>
     <string name="tile_lock_unavailable">Не разрешено</string>
     <!-- Focus sync (focus_sync_draft1) -->
-    <string name="focus_section">Фокусирование</string>
+    <string name="focus_section">Синхронизация режима «Не беспокоить»</string>
     <string name="call_control_keypad_on_phone">Клавиатура на устройстве</string>
     <string name="dialer_controls_title">Управление звонками Continoid</string>
     <string name="dialer_controls_description">Позволяет связанным Mac включать и выключать громкую связь во время звонка, считывая распознанные подписи кнопок приложения «Телефон». Некоторые банковские и платёжные приложения могут перестать работать, пока эта служба специальных возможностей включена. В таком случае отключите эту службу в настройках специальных возможностей Android.</string>
@@ -988,13 +988,15 @@
     <string name="dialer_control_swap">Переключить вызов</string>
     <string name="dialer_control_video">Перейти к видеозвонку</string>
     <string name="dialer_control_more">Другие параметры звонка</string>
-    <string name="focus_share_title">Передавать «Не беспокоить» на Mac</string>
-    <string name="focus_share_detail">Mac, которые следуют за устройством, включают фокусирование, пока здесь включён режим «Не беспокоить»</string>
-    <string name="focus_follow_title">Следовать за фокусированием Mac</string>
-    <string name="focus_follow_detail">Режим «Не беспокоить» включается здесь, пока на Mac включено фокусирование</string>
+    <string name="focus_share_title">Mac следует режиму «Не беспокоить» телефона</string>
+    <string name="focus_share_detail">Телефон передаёт состояние режима «Не беспокоить», чтобы Mac мог включать и выключать выбранный фокус.</string>
+    <string name="focus_share_mac_setup">На Mac откройте Continoid → «Настройки → Устройство → Синхронизация режима „Не беспокоить“». Включите «Mac следует режиму „Не беспокоить“ телефона» и выберите быстрые команды.</string>
+    <string name="focus_follow_title">Телефон следует фокусированию Mac</string>
+    <string name="focus_follow_detail">Телефон включает режим «Не беспокоить», когда на связанном Mac включается выбранный для синхронизации фокус.</string>
+    <string name="focus_follow_mac_setup">На Mac включите «Телефон следует фокусированию Mac» в Continoid. Затем в разделе «Системные настройки → Фокусирование» добавьте фильтр Continoid для каждого нужного фокуса.</string>
     <string name="focus_access_title">Доступ к режиму «Не беспокоить»</string>
     <string name="focus_access_on">Разрешён. Continoid выключает только тот режим «Не беспокоить», который включил сам.</string>
-    <string name="focus_access_off">Нужен, чтобы следовать за Mac. Включите Continoid в доступе к режиму «Не беспокоить».</string>
+    <string name="focus_access_off">Разрешите Continoid менять режим «Не беспокоить» на телефоне, когда он следует за Mac.</string>
     <string name="phone_quiet_access_off">Нужен для режима «Не беспокоить» и беззвучного режима с Mac. Разрешите доступ в настройках Android.</string>
     <string name="phone_quiet_title">Управление тишиной с Mac</string>
     <string name="phone_quiet_detail">Подключённые Mac могут включать и выключать «Не беспокоить» или беззвучный режим, в том числе по таймеру</string>
@@ -1009,7 +1011,7 @@
     <string name="phone_quiet_turn_off">Выключить</string>
     <string name="phone_quiet_remaining_minutes">%1$d мин</string>
     <string name="phone_quiet_remaining_seconds">%1$d с</string>
-    <string name="focus_note">Каждое направление включается отдельно, а на Mac нужен такой же переключатель в настройках. Если вы включили «Не беспокоить» сами, окончание фокусирования на Mac его не выключит.</string>
+    <string name="focus_note">Свяжите режим «Не беспокоить» на телефоне с фокусированием на Mac. Можно настроить одно направление или оба.</string>
     <!-- Phone camera to Mac (camera_draft1) -->
     <string name="feature_camera">Сделать фото для другого устройства</string>
     <string name="feature_camera_detail">%1$s может попросить снимок, а вы снимаете здесь</string>

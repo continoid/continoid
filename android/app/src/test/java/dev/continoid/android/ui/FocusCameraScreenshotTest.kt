@@ -31,7 +31,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Focus sync rows on Settings > Notifications and the camera screen's chrome (a plain surface
+ * Do Not Disturb Sync in Device settings and the camera screen's chrome (a plain surface
  * stands in for the live preview), light and dark, at the design's phone size.
  * Always rendered; PNGs only with -Pscreenshots=<dir>.
  */
@@ -78,11 +78,12 @@ class FocusCameraScreenshotTest {
 
     /** Follow on without Do Not Disturb access, so the access row and its warning show. */
     private fun focusSettings() = capture("focus-settings-notifications") {
-        SettingsScreen(
+        SettingsGroupPage(
+            group = SettingsGroup.PHONE,
             state = sampleSettingsState(now).copy(focus = FocusSettingsState(share = true, follow = true, access = false)),
             actions = SettingsActions(),
-            listState = rememberLazyListState(initialFirstVisibleItemIndex = 2),
-            section = SettingsSection.NOTIFICATIONS,
+            listState = rememberLazyListState(),
+            focus = SettingsCard.FOCUS,
         )
     }
 

@@ -217,7 +217,7 @@ object SettingsSearchRegistry {
         SettingsSearchEntry("notifications.focusShare", SettingsCard.FOCUS.place, R.string.focus_section, R.string.focus_share_title, R.string.focus_share_detail, FOCUS_WORDS, syncKey = SyncKey.FOCUS_SHARE),
         SettingsSearchEntry("notifications.focusFollow", SettingsCard.FOCUS.place, R.string.focus_section, R.string.focus_follow_title, R.string.focus_follow_detail, FOCUS_WORDS, syncKey = SyncKey.FOCUS_FOLLOW),
         SettingsSearchEntry("notifications.phoneQuiet", SettingsCard.FOCUS.place, R.string.focus_section, R.string.phone_quiet_title, R.string.phone_quiet_detail, FOCUS_WORDS + PHONE_QUIET_WORDS),
-        SettingsSearchEntry("notifications.focusAccess", SettingsCard.FOCUS.place, R.string.focus_section, R.string.focus_access_title, null, FOCUS_WORDS + PHONE_QUIET_WORDS, revealedBy = R.string.focus_share_title),
+            SettingsSearchEntry("notifications.focusAccess", SettingsCard.FOCUS.place, R.string.focus_section, R.string.focus_access_title, null, FOCUS_WORDS + PHONE_QUIET_WORDS, revealedBy = R.string.focus_follow_title),
 
         // Text messages
         feature("messages.switch", SettingsCard.MESSAGES.place, R.string.feature_sms, R.string.feature_sms_detail, ContinoidFeature.SMS, SMS_WORDS),

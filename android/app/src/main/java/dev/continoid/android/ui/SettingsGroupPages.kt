@@ -118,7 +118,7 @@ private fun CardContent(card: SettingsCard, state: SettingsState, actions: Setti
             footer = { CodesFootnote(state.codes, actions.codes) },
         )
         SettingsCard.FOCUS -> FeatureCard(
-            SettingsCard.FOCUS, titleHeader(R.string.focus_section), CardGap,
+            SettingsCard.FOCUS, titleHeader(R.string.focus_section, stringResource(R.string.focus_note)), CardGap,
             rows = {
                 focusRows(
                     state = state.focus,
@@ -130,7 +130,6 @@ private fun CardContent(card: SettingsCard, state: SettingsState, actions: Setti
                     deviceChips = { choiceChips(R.string.phone_quiet_title, state, actions) },
                 )
             },
-            footer = { Note(stringResource(R.string.focus_note), Modifier.padding(start = 32.dp, end = 32.dp, top = 8.dp)) },
         )
         SettingsCard.MESSAGES -> MessagesCard(state, actions)
         SettingsCard.CALLS -> CallsCard(state, actions)

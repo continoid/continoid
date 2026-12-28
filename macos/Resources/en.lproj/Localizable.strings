@@ -1335,15 +1335,27 @@
 "battery.alerts.off" = "Off";
 
 /* Focus and Do Not Disturb sync */
-"focus.follow" = "Follow the device’s Do Not Disturb";
-"focus.follow.detail" = "Runs your Shortcut when Do Not Disturb turns on or off on a device that shares it";
+"focus.title" = "Do Not Disturb Sync";
+"focus.detail" = "Link this Mac’s Focus with Do Not Disturb on your phone. You can set up either direction.";
+"focus.share" = "Phone follows Mac Focus";
+"focus.share.detail" = "When a Focus you share starts, your phone turns on Do Not Disturb.";
+"focus.share.setup" = "Choose which Mac Focus modes to share";
+"focus.share.filters" = "In System Settings → Focus, pick a mode such as Do Not Disturb. Under Focus Filters, add Continoid and switch on sharing. Repeat for each mode you want to share.";
+"focus.share.openSettings" = "Open Focus Settings";
+"focus.phone.setup" = "On your phone";
+"focus.share.phone.detail" = "In Continoid → Settings → Device → Do Not Disturb Sync, turn on Phone follows Mac Focus and allow Do Not Disturb access.";
+"focus.follow" = "Mac follows phone Do Not Disturb";
+"focus.follow.detail" = "When your phone’s Do Not Disturb changes, this Mac can turn a Focus such as Do Not Disturb or Work on or off.";
+"focus.follow.setup" = "Set up Apple Shortcuts";
+"focus.follow.setup.detail" = "Continoid uses Shortcuts to change Focus. Create two shortcuts with the Set Focus action. Set one to turn your chosen Focus on until turned off, and the other to turn that same Focus off. Then select them below.";
+"focus.follow.create" = "New Shortcut";
+"focus.follow.on" = "When phone Do Not Disturb turns on";
+"focus.follow.off" = "When phone Do Not Disturb turns off";
+"focus.follow.select" = "Choose Shortcut";
 "focus.follow.none" = "Choose a Shortcut";
-"focus.follow.off" = "When it turns off, run";
-"focus.follow.on" = "When it turns on, run";
-"focus.footnote" = "To share, add Continoid to a Focus in System Settings > Focus > Focus filters, or use the Share Focus with Devices action in a Shortcuts automation. To follow, pick Shortcuts that use the Set Focus action. macOS does not let apps read or change a Focus directly.";
-"focus.share" = "Share Focus with devices";
-"focus.share.detail" = "Devices that follow this Mac turn on Do Not Disturb with your Focus";
-"focus.title" = "Focus";
+"focus.follow.noAction" = "Run Nothing";
+"focus.follow.missing" = "This shortcut could not be found. Choose another.";
+"focus.follow.phone.detail" = "In Continoid → Settings → Device → Do Not Disturb Sync, turn on Mac follows phone Do Not Disturb.";
 
 /* Focus filter and Shortcuts action */
 "focus.filter.description" = "Tell your devices when this Focus is on, if Share Focus with devices is on in Continoid.";

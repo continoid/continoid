@@ -86,6 +86,7 @@ class FocusSync(
 
     /** Each followed Mac's latest Focus state. */
     private val remoteActive = mutableMapOf<String, Boolean>()
+    private var waitingForAccess = false
 
     /** Continoid turned Do Not Disturb on and has not handed it back. */
     var ownsQuiet = false
@@ -131,6 +132,13 @@ class FocusSync(
         return handBack()
     }
 
+    /** The user returned from Android settings. Retry a pending change from a connected Mac. */
+    @Synchronized fun permissionsChanged(): FocusApply {
+        if (!waitingForAccess || !quiet.canChange() || !followOn()) return FocusApply.NO_CHANGE
+        if (peers().none { remoteActive[it] == true }) return FocusApply.NO_CHANGE
+        return turnOn()
+    }
+
     /** A Mac's focus.state; only a connected Mac that advertised focus_sync_draft1 ([peers]) counts. */
     @Synchronized fun remote(deviceId: String, active: Boolean): FocusApply {
         if (!followOn() || deviceId !in peers()) return FocusApply.IGNORED
@@ -161,10 +169,14 @@ class FocusSync(
     }
 
     private fun turnOn(): FocusApply {
+        waitingForAccess = false
         if (ownsQuiet) return FocusApply.NO_CHANGE
         // Already quiet by the person's own choice: leave it, and never turn it off later.
         if (quiet.isActive()) return FocusApply.NO_CHANGE
-        if (!quiet.canChange()) return FocusApply.NEEDS_ACCESS
+        if (!quiet.canChange()) {
+            waitingForAccess = true
+            return FocusApply.NEEDS_ACCESS
+        }
         if (!quiet.set(true)) return FocusApply.FAILED
         ownsQuiet = true
         applied = true to clock()
@@ -172,6 +184,7 @@ class FocusSync(
     }
 
     private fun handBack(): FocusApply {
+        waitingForAccess = false
         if (!ownsQuiet) return FocusApply.NO_CHANGE
         ownsQuiet = false
         if (!quiet.isActive()) return FocusApply.NO_CHANGE

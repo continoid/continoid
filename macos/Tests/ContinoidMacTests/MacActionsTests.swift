@@ -580,6 +580,15 @@ final class FocusSyncTests: XCTestCase {
         XCTAssertEqual(ran, [])
         XCTAssertNil(sync.applied)
     }
+
+    func testChoosingAShortcutAppliesPhoneDoNotDisturbAlreadyOn() {
+        let sync = make(FocusSyncSettings(follow: true))
+        sync.received(active: true, from: "a")
+        sync.update { $0.offShortcut = "Off" }
+        XCTAssertEqual(ran, [])
+        sync.update { $0.onShortcut = "On" }
+        XCTAssertEqual(ran, ["On"])
+    }
 }
 
 @MainActor

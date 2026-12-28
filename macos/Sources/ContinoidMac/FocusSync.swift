@@ -81,10 +81,10 @@ final class FocusSync: ObservableObject {
         var next = settings
         change(&next)
         guard next != settings else { return }
-        let wasFollowing = settings.follow
+        let previous = settings
         settings = next
         if let data = try? JSONEncoder().encode(next) { defaults?.set(data, forKey: "settings.focusSync") }
-        if wasFollowing && !next.follow {
+        if previous.follow && !next.follow {
             // Hand the Focus back: undo what Continoid turned on.
             if applied == true, let off = next.offShortcut { runShortcut(off) {} }
             applied = nil
@@ -92,6 +92,11 @@ final class FocusSync: ObservableObject {
         }
         onSettingsChange()
         if next.share, let localActive { broadcast(localActive) }
+        // A phone can already be in DND when the user finishes choosing a Shortcut.
+        if next.follow, next.onShortcut != nil, next.onShortcut != previous.onShortcut,
+           phoneStates.values.contains(true) {
+            applyLatest()
+        }
     }
 
     /// The Focus filter or the Shortcuts action reported the Mac's Focus.
@@ -196,33 +201,65 @@ struct FocusSyncCard: View {
     var body: some View {
         let focus = model.focusSync
         FeatureCard(card: .focus,
-                    info: L10n.text("focus.footnote", fallback: "To share, add Continoid to a Focus in System Settings > Focus > Focus filters, or use the Share Focus with Devices action in a Shortcuts automation. To follow, pick Shortcuts that use the Set Focus action. macOS does not let apps read or change a Focus directly.")) {
-            SettingsToggle(title: L10n.text("focus.share", fallback: "Share Focus with devices"),
-                           info: L10n.text("focus.share.detail", fallback: "Devices that follow this Mac turn on Do Not Disturb with your Focus"),
+                    detail: L10n.text("focus.detail", fallback: "Link this Mac’s Focus with Do Not Disturb on your phone. You can set up either direction.")) {
+            SettingsToggle(title: L10n.text("focus.share", fallback: "Phone follows Mac Focus"),
+                           subtitle: L10n.text("focus.share.detail", fallback: "When a Focus you share starts, your phone turns on Do Not Disturb."),
                            isOn: focus.share, set: { value in actions.setFocusSync { $0.share = value } })
             SyncStatusLine(key: .focusShare, model: model, actions: actions)
-            SettingsToggle(title: L10n.text("focus.follow", fallback: "Follow the device’s Do Not Disturb"),
-                           info: L10n.text("focus.follow.detail", fallback: "Runs your Shortcut when Do Not Disturb turns on or off on a device that shares it"),
+            if focus.share {
+                SettingsRow(title: L10n.text("focus.share.setup", fallback: "Choose which Mac Focus modes to share"),
+                            subtitle: L10n.text("focus.share.filters", fallback: "In System Settings → Focus, pick a mode such as Do Not Disturb. Under Focus Filters, add Continoid and switch on sharing. Repeat for each mode you want to share."),
+                            stackWhenNarrow: true) {
+                    Button(L10n.text("focus.share.openSettings", fallback: "Open Focus Settings")) {
+                        actions.openURL(URL(string: "x-apple.systempreferences:com.apple.Focus-Settings.extension")!)
+                    }
+                }
+                RowText(title: L10n.text("focus.phone.setup", fallback: "On your phone"),
+                        subtitle: L10n.text("focus.share.phone.detail", fallback: "In Continoid → Settings → Device → Do Not Disturb Sync, turn on Phone follows Mac Focus and allow Do Not Disturb access."))
+                    .padding(.vertical, 8)
+            }
+            SettingsToggle(title: L10n.text("focus.follow", fallback: "Mac follows phone Do Not Disturb"),
+                           subtitle: L10n.text("focus.follow.detail", fallback: "When your phone’s Do Not Disturb changes, this Mac can turn a Focus such as Do Not Disturb or Work on or off."),
                            isOn: focus.follow, set: { value in actions.setFocusSync { $0.follow = value } })
             SyncStatusLine(key: .focusFollow, model: model, actions: actions)
             if focus.follow {
-                shortcutRow(L10n.text("focus.follow.on", fallback: "When it turns on, run"), focus.onShortcut) { name in actions.setFocusSync { $0.onShortcut = name } }
-                shortcutRow(L10n.text("focus.follow.off", fallback: "When it turns off, run"), focus.offShortcut) { name in actions.setFocusSync { $0.offShortcut = name } }
+                SettingsRow(title: L10n.text("focus.follow.setup", fallback: "Set up Apple Shortcuts"),
+                            subtitle: L10n.text("focus.follow.setup.detail", fallback: "Continoid uses Shortcuts to change Focus. Create two shortcuts with the Set Focus action. Set one to turn your chosen Focus on until turned off, and the other to turn that same Focus off. Then select them below."),
+                            stackWhenNarrow: true) {
+                    Button(L10n.text("focus.follow.create", fallback: "New Shortcut")) {
+                        actions.openURL(URL(string: "shortcuts://create-shortcut")!)
+                    }
+                }
+                shortcutRow(L10n.text("focus.follow.on", fallback: "When phone Do Not Disturb turns on"), focus.onShortcut) { name in
+                    actions.setFocusSync { $0.onShortcut = name }
+                }
+                shortcutRow(L10n.text("focus.follow.off", fallback: "When phone Do Not Disturb turns off"), focus.offShortcut) { name in
+                    actions.setFocusSync { $0.offShortcut = name }
+                }
+                RowText(title: L10n.text("focus.phone.setup", fallback: "On your phone"),
+                        subtitle: L10n.text("focus.follow.phone.detail", fallback: "In Continoid → Settings → Device → Do Not Disturb Sync, turn on Mac follows phone Do Not Disturb."))
+                    .padding(.vertical, 8)
             }
         }
     }
 
     private func shortcutRow(_ title: String, _ value: String?, set: @escaping (String?) -> Void) -> some View {
-        SettingsRow(title: title, subtitle: value == nil ? L10n.text("focus.follow.none", fallback: "Choose a Shortcut") : nil, subtitleIsWarning: value == nil) {
-            ChoiceButton(value: value ?? L10n.text("shortcut.off", fallback: "Off")) {
-                var items = [PopUpMenuItem(title: L10n.text("shortcut.off", fallback: "Off"), checked: value == nil) { set(nil) }]
+        let missing = value.map { model.availableShortcuts?.contains($0) == false } ?? false
+        let status = missing ? L10n.text("focus.follow.missing", fallback: "This shortcut could not be found. Choose another.") : nil
+        return SettingsRow(title: title, subtitle: status, subtitleIsWarning: missing, stackWhenNarrow: true) {
+            ChoiceButton(value: value ?? L10n.text("focus.follow.select", fallback: "Choose Shortcut")) {
+                var items: [PopUpMenuItem] = []
                 if let names = model.availableShortcuts {
                     items += names.prefix(200).map { name in PopUpMenuItem(title: name, checked: name == value) { set(name) } }
                 } else {
                     items.append(PopUpMenuItem(title: L10n.text("actions.shortcuts.loading", fallback: "Loading Shortcuts\u{2026}"), enabled: false) {})
                 }
+                if !items.isEmpty { items.append(.separator) }
+                items.append(PopUpMenuItem(title: L10n.text("focus.follow.noAction", fallback: "Run Nothing"), checked: value == nil) { set(nil) })
                 return items
             }
+            .accessibilityLabel(title)
+            .accessibilityValue(value ?? L10n.text("focus.follow.noAction", fallback: "Run Nothing"))
         }
     }
 }

@@ -1870,6 +1870,7 @@ struct LiveSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             codeModel.refreshSystemAvailability()
             settings.refreshLoginItemStatus()
+            if (group == .phone || inSetup), focusSync.settings.follow { loadShortcuts() }
         }
         .onReceive(accessibilityTicker) { _ in
             if group == .control { remoteInput.refreshAccessibility() }

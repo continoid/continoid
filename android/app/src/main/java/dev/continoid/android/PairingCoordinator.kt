@@ -2812,7 +2812,10 @@ class PairingCoordinator(
     }
 
     /** Policy access or Focus screen returned to foreground. */
-    fun phoneQuietPermissionsChanged() = phoneQuiet.refreshFromSystem()
+    fun phoneQuietPermissionsChanged() {
+        recordFocus(focusSync.permissionsChanged())
+        phoneQuiet.refreshFromSystem()
+    }
 
     /** focus.state to one Mac, only while its latest map shows focus_sync_draft1. */
     private fun sendFocusState(deviceId: String, active: Boolean): Boolean {

@@ -142,9 +142,29 @@ memory only, so restarting Continoid may show a current alert once more.
 
 ## Focus and Do Not Disturb sync
 
-Both directions are off by default and set on the device that changes: the phone in Settings >
-Notifications > Focus, the Mac in Settings > Notifications > Focus. Wire contract: protocol.md,
-"Focus and Do Not Disturb sync".
+Open **Settings → Device → Do Not Disturb Sync** in Continoid on both devices. Each
+direction has its own switch and is off by default.
+
+- **Phone follows Mac Focus.** Turn on the switch on both devices. On the Mac, open Focus
+  Settings and add the Continoid filter to every Focus mode you want to share. Enable
+  **Share this Focus with my devices** in each filter. On the phone, grant Continoid
+  **Do Not Disturb access** when Android asks.
+- **Mac follows phone Do Not Disturb.** Turn on the switch on both devices. On the Mac,
+  use **New Shortcut** to open Apple's shortcut editor. Create one shortcut with a
+  **Set Focus** action that turns your chosen Focus on until turned off. Create a second
+  shortcut that turns the same Focus off. Return to Continoid and select one shortcut for
+  each event. The phone can share its current state without Do Not Disturb access.
+
+The Mac uses Apple's documented
+[Shortcuts URL scheme](https://support.apple.com/guide/shortcuts-mac/open-create-and-run-a-shortcut-apda283236d7/mac)
+to open the editor and refreshes the saved shortcuts when you return. The editor URL creates a
+blank shortcut. Apple's supported interfaces do not expose the list of system Focus modes or
+let Continoid preconfigure a Set Focus action. Apple supports
+[importing shared shortcuts](https://support.apple.com/guide/shortcuts-mac/apd02bffbaac/mac)
+with user involvement, which could support a template if its Focus parameters can be
+configured at import.
+
+The wire format is described in [Focus and Do Not Disturb sync](protocol.md).
 
 With **Quiet device from Mac** enabled for a connected Mac, the menu bar panel shows Do Not
 Disturb, Silent, and Vibrate directly above the controls, including changes made on the phone.

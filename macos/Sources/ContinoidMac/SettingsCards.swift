@@ -94,7 +94,7 @@ enum SettingsCardID: String, CaseIterable, Identifiable {
         case .links: L10n.text("settings.card.links", fallback: "Links")
         case .notifications: L10n.text("settings.notifications", fallback: "Notifications")
         case .codes: L10n.text("codes.title", fallback: "Codes from messages")
-        case .focus: L10n.text("focus.title", fallback: "Focus")
+        case .focus: L10n.text("focus.title", fallback: "Do Not Disturb Sync")
         case .messages: L10n.text("sms.title", fallback: "Text messages")
         case .calls: L10n.text("settings.calls", fallback: "Calls")
         case .callsWindow: L10n.text("calls.window.title", fallback: "Calls window")

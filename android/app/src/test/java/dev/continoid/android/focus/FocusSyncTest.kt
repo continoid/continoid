@@ -157,6 +157,18 @@ class FocusSyncTest {
         assertTrue(quiet.sets.isEmpty())
     }
 
+    @Test fun grantingAccessAppliesAnActiveMacFocus() {
+        follow = true
+        quiet.access = false
+        assertEquals(FocusApply.NEEDS_ACCESS, sync.remote("mac-a", true))
+        assertEquals(FocusApply.NO_CHANGE, sync.permissionsChanged())
+
+        quiet.access = true
+        assertEquals(FocusApply.TURNED_ON, sync.permissionsChanged())
+        assertEquals(FocusApply.NO_CHANGE, sync.permissionsChanged())
+        assertEquals(listOf(true), quiet.sets)
+    }
+
     @Test fun turningFollowOffHandsBack() {
         follow = true
         sync.remote("mac-a", true)

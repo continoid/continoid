@@ -908,7 +908,7 @@
     <string name="tile_lock_label">Lock Mac</string>
     <string name="tile_lock_unavailable">Not allowed</string>
     <!-- Focus sync (focus_sync_draft1) -->
-    <string name="focus_section">Focus</string>
+    <string name="focus_section">Do Not Disturb Sync</string>
     <string name="call_control_keypad_on_phone">Keypad on device</string>
     <string name="dialer_controls_title">Continoid dialer controls</string>
     <string name="dialer_controls_description">Allows paired Macs to switch the speaker on or off during a call by reading recognised button labels in the phone dialer. Some banking and payment apps may stop working while this accessibility service is enabled. If that happens, turn off this service in Android Accessibility settings.</string>
@@ -931,13 +931,15 @@
     <string name="dialer_control_swap">Swap calls</string>
     <string name="dialer_control_video">Switch to video</string>
     <string name="dialer_control_more">More call options</string>
-    <string name="focus_share_title">Share Do Not Disturb with Macs</string>
-    <string name="focus_share_detail">Macs that follow it turn on Focus while Do Not Disturb is on here</string>
-    <string name="focus_follow_title">Follow the Mac\'s Focus</string>
-    <string name="focus_follow_detail">Do Not Disturb turns on here while a Mac is in Focus</string>
+    <string name="focus_share_title">Mac follows phone Do Not Disturb</string>
+    <string name="focus_share_detail">Share this phone’s Do Not Disturb state so your Mac can turn a Focus on or off.</string>
+    <string name="focus_share_mac_setup">On your Mac, open Continoid → Settings → Device → Do Not Disturb Sync. Turn on Mac follows phone Do Not Disturb and choose its Shortcuts there.</string>
+    <string name="focus_follow_title">Phone follows Mac Focus</string>
+    <string name="focus_follow_detail">Turn on Do Not Disturb here when a paired Mac starts a Focus you chose to share.</string>
+    <string name="focus_follow_mac_setup">On your Mac, turn on Phone follows Mac Focus in Continoid. In macOS System Settings → Focus, add the Continoid filter to each Focus you want to share.</string>
     <string name="focus_access_title">Do Not Disturb access</string>
     <string name="focus_access_on">Allowed. Continoid only turns off the Do Not Disturb it turned on.</string>
-    <string name="focus_access_off">Needed to follow the Mac. Turn on Continoid in Do Not Disturb access.</string>
+    <string name="focus_access_off">Allow Continoid to change this phone’s Do Not Disturb when it follows your Mac.</string>
     <string name="phone_quiet_access_off">Needed to control Do Not Disturb or Silent mode from a Mac. Enable access in Android Settings.</string>
     <string name="phone_quiet_title">Quiet device from Mac</string>
     <string name="phone_quiet_detail">Paired Macs can turn Do Not Disturb or ringer silence on and off, with an optional timer</string>
@@ -952,7 +954,7 @@
     <string name="phone_quiet_turn_off">Turn off</string>
     <string name="phone_quiet_remaining_minutes">%1$dm</string>
     <string name="phone_quiet_remaining_seconds">%1$ds</string>
-    <string name="focus_note">Each direction is its own switch, and the Mac needs the matching one in its Settings. If you turned Do Not Disturb on yourself, a Mac\'s Focus ending leaves it on.</string>
+    <string name="focus_note">Link Do Not Disturb on this phone with Focus on your Mac. Set up either direction or both.</string>
     <!-- Phone camera to Mac (camera_draft1) -->
     <string name="feature_camera">Take photos for another device</string>
     <string name="feature_camera_detail">%1$s can ask for a photo; you take it here</string>

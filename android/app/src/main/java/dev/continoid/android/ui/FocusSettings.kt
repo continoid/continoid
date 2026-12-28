@@ -1,7 +1,10 @@
 package dev.continoid.android.ui
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import dev.continoid.android.R
 import dev.continoid.android.focus.PhoneQuietStatus
 import dev.continoid.android.focus.RingerMode
@@ -38,20 +41,27 @@ internal fun GroupScope.focusRows(
 ) {
     row { shape ->
         SwitchRow(
-            shape, stringResource(R.string.focus_share_title), stringResource(R.string.focus_share_detail),
-            ContinoidIcons.Bedtime, if (state.share) Tint.PURPLE else Tint.NEUTRAL, state.share, actions.setShare,
-            synced = sync.syncs(dev.continoid.android.sync.SyncKey.FOCUS_SHARE),
-        )
-    }
-    syncRows(dev.continoid.android.sync.SyncKey.FOCUS_SHARE, sync, syncActions)
-    row { shape ->
-        SwitchRow(
             shape, stringResource(R.string.focus_follow_title), stringResource(R.string.focus_follow_detail),
             ContinoidIcons.Bedtime, if (state.follow) Tint.PURPLE else Tint.NEUTRAL, state.follow, actions.setFollow,
             synced = sync.syncs(dev.continoid.android.sync.SyncKey.FOCUS_FOLLOW),
         )
     }
     syncRows(dev.continoid.android.sync.SyncKey.FOCUS_FOLLOW, sync, syncActions)
+    if (state.follow) {
+        row { shape -> FocusAccessRow(shape, state, actions) }
+        row { Note(stringResource(R.string.focus_follow_mac_setup), Modifier.padding(12.dp)) }
+    }
+    row { shape ->
+        SwitchRow(
+            shape, stringResource(R.string.focus_share_title), stringResource(R.string.focus_share_detail),
+            ContinoidIcons.LaptopMac, if (state.share) Tint.PURPLE else Tint.NEUTRAL, state.share, actions.setShare,
+            synced = sync.syncs(dev.continoid.android.sync.SyncKey.FOCUS_SHARE),
+        )
+    }
+    syncRows(dev.continoid.android.sync.SyncKey.FOCUS_SHARE, sync, syncActions)
+    if (state.share) {
+        row { Note(stringResource(R.string.focus_share_mac_setup), Modifier.padding(12.dp)) }
+    }
     row { shape ->
         SwitchRow(
             shape, stringResource(R.string.phone_quiet_title), stringResource(R.string.phone_quiet_detail),
@@ -62,8 +72,8 @@ internal fun GroupScope.focusRows(
     if (phoneQuietOn && quietStatus != null) {
         row { shape -> PhoneQuietStatusRow(shape, quietStatus, actions.turnOffPhoneQuiet) }
     }
-    if (state.follow || phoneQuietOn) {
-        row { shape -> FocusAccessRow(shape, state, phoneQuietOn, actions) }
+    if (phoneQuietOn && !state.follow) {
+        row { shape -> FocusAccessRow(shape, state, actions) }
     }
     deviceChips?.invoke(this)
 }
@@ -118,14 +128,12 @@ private fun formatRemainingDuration(remainingMs: Long): String {
 private fun FocusAccessRow(
     shape: androidx.compose.ui.graphics.Shape,
     state: FocusSettingsState,
-    phoneQuietOn: Boolean,
     actions: FocusSettingsActions,
 ) {
     val detailRes = when {
         state.access -> R.string.focus_access_on
         state.follow -> R.string.focus_access_off
-        phoneQuietOn -> R.string.phone_quiet_access_off
-        else -> R.string.focus_access_off
+        else -> R.string.phone_quiet_access_off
     }
     ListRow(
         shape, stringResource(R.string.focus_access_title),
@@ -133,6 +141,7 @@ private fun FocusAccessRow(
         ContinoidIcons.Shield, if (state.access) Tint.GREEN else Tint.NEUTRAL,
         detailWarning = !state.access,
         onClick = actions.openAccess,
+        stackActionAtLargeText = true,
     ) {
         if (state.access) {
             androidx.compose.material3.Icon(ContinoidIcons.OpenInNew, null, tint = dev.continoid.android.ui.theme.ContinoidTheme.colors.onSurfaceVariant)
