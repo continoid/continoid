@@ -273,6 +273,12 @@ detection is off by default.
 3. **With more than one Mac:** the phone shows which Mac it is linked to and lets you pick which Mac
    to link.
 4. The phone shows **Code access: allowed**, **hidden by Android** or **not linked**.
+   The Mac hides this row once access is allowed.
+
+On the Mac, **Also read codes in email** and **Keep the copy button on screen for** appear
+directly under **Codes from messages**. **Copy automatically** works with local agent access off.
+Only enable [Let other apps read verification codes](local-agent-codes.md) under **More options** if you want apps
+running under your Mac account to read new codes from all senders for up to 10 minutes.
 
 If linking does not work, the phone shows a one-time ADB command to run from a computer, with a Copy
 button. Removing the link in Android settings may also turn off Continoid's notification access.

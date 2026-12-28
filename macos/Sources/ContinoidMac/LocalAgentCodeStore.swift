@@ -4,49 +4,21 @@ import Foundation
 /// Mac-only preferences. Deliberately absent from SyncKey and the phone/agent wire protocol.
 struct LocalAgentCodeOptions: Equatable {
     var enabled = false
-    var minutes = 10
-    var blockedSenders = Self.defaultBlockedSenders
-
-    // Substrings of the sender, app name or package, ignoring punctuation and case. Include
-    // common Indian DLT sender abbreviations as well as bank/payment app names.
-    static let defaultBlockedSenders = [
-        "bank", "payment", "upi", "card", "hdfc", "hdfcbk", "icici", "icicib", "sbi", "sbin",
-        "axis", "axisbk", "kotak", "kbnk", "idfc", "idfcbk", "indusind", "indusb", "yesbnk",
-        "pnb", "canara", "cnrb", "bob", "baroda", "union", "unionb", "aubank", "aubnkl",
-        "federal", "fedbnk", "rbl", "rblbnk", "idbi", "indianb", "iob", "ucobank", "ucobnk",
-        "bandhan", "bndbnk", "equitas", "equibn", "ujjivan", "ujjivn", "jupiter", "fi.money",
-        "phonepe", "paytm", "googlepay", "gpay", "com.google.android.apps.nbu.paisa", "bhim",
-        "amazonpay", "bharatpe", "cred", "mobikwik", "freecharge", "paypal", "razorpay",
-        "cashfree", "cshfre", "payu", "slice", "simpl", "lazypay", "visa", "mastercard", "amex",
-        "americanexpress", "citi", "hsbc", "standardchartered", "scbank", "chase", "wellsfargo"
-    ]
+    static let lifetime: TimeInterval = 10 * 60
     static let prefix = "settings.localAgentCodes."
+    // The old opt-in excluded some senders. Require a new choice before sharing all codes.
+    static let enabledKey = prefix + "allSendersEnabled"
 
     init() {}
     init(defaults: UserDefaults) {
-        enabled = defaults.bool(forKey: Self.prefix + "enabled")
-        let saved = defaults.object(forKey: Self.prefix + "minutes") as? Int ?? 10
-        minutes = (1...30).contains(saved) ? saved : 10
-        blockedSenders = defaults.stringArray(forKey: Self.prefix + "blockedSenders") ?? Self.defaultBlockedSenders
+        enabled = defaults.bool(forKey: Self.enabledKey)
+        for key in ["enabled", "minutes", "blockedSenders"] where defaults.object(forKey: Self.prefix + key) != nil {
+            defaults.removeObject(forKey: Self.prefix + key)
+        }
     }
 
     func save(to defaults: UserDefaults) {
-        // Only preferences, never codes, senders of received messages, or message text.
-        defaults.set(enabled, forKey: Self.prefix + "enabled")
-        defaults.set(minutes, forKey: Self.prefix + "minutes")
-        defaults.set(blockedSenders, forKey: Self.prefix + "blockedSenders")
-    }
-
-    static func normalized(_ text: String) -> String {
-        text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
-    }
-
-    func blocks(_ identities: [String]) -> Bool {
-        let identities = identities.map(Self.normalized)
-        return blockedSenders.contains { rule in
-            let rule = Self.normalized(rule)
-            return !rule.isEmpty && identities.contains { $0.contains(rule) }
-        }
+        defaults.set(enabled, forKey: Self.enabledKey)
     }
 }
 
@@ -113,17 +85,17 @@ final class LocalAgentCodeStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         guard options != self.options else { return }
         self.options = options
-        entries.removeAll() // Off, a shorter lifetime or a new block rule takes effect immediately.
+        entries.removeAll()
         scheduleLocked()
     }
 
-    func retain(code: String, sender: String, identities: [String], posted: Date, age: TimeInterval = 0) {
+    func retain(code: String, sender: String, posted: Date, age: TimeInterval = 0) {
         lock.lock(); defer { lock.unlock() }
         pruneLocked()
-        let key = LocalAgentCodeOptions.normalized(sender)
-        let lifetime = TimeInterval(max(1, min(30, options.minutes)) * 60)
-        guard options.enabled, !key.isEmpty, sender.utf8.count <= 512, !options.blocks(identities + [sender]),
-              age.isFinite, age >= 0, age < lifetime else { return }
+        guard options.enabled, sender.utf8.count <= 512 else { return }
+        let key = sender.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
+        let lifetime = LocalAgentCodeOptions.lifetime
+        guard !key.isEmpty, age.isFinite, age >= 0, age < lifetime else { return }
         if let old = entries[key] {
             // A replay or duplicate never extends retention or replaces a newer phone message.
             guard posted >= old.posted, !old.bytes.matches(code) else { return }

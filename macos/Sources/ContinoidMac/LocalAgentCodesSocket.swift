@@ -160,7 +160,7 @@ enum LocalAgentCodesCLI {
             return 2
         }
         guard case let .success(fd) = LocalAgentCodesSocket.connect(path) else {
-            output("Local codes unavailable. Open Continoid and check Settings > Notifications > Local agent codes.")
+            output("Local codes unavailable. Open Continoid and check Settings > Device > Codes from messages > More options.")
             return 1
         }
         defer { close(fd) }

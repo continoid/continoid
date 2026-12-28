@@ -117,6 +117,10 @@ struct SettingsModel {
     var codeModel = CodeModelDisplay()
     var codeAccess: CodeAccessDisplay = .noPhone
     var codeLinkStatus: String?
+    var codeAccessMessage: String? {
+        guard codesEnabled, codeAccess != .status(.allowed) else { return nil }
+        return codeLinkStatus ?? codeAccess.issue
+    }
     var shortcutKeys: [ShortcutAction: String] = [:]
     var shortcutShift = false
     var shortcutError: String?

@@ -29,7 +29,6 @@ final class LocalAgentCodes: ObservableObject {
     }
 
     func set(_ options: LocalAgentCodeOptions) {
-        guard (1...30).contains(options.minutes) else { return }
         store.configure(options)
         self.options = options
         options.save(to: defaults)

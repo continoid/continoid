@@ -5975,7 +5975,6 @@ final class PairingCoordinator: ObservableObject {
         // Separate local-only opt-in. No new wire messages, history fields or agent grants.
         let localPosted = payload.timestamp > 0 ? Date(timeIntervalSince1970: Double(payload.timestamp) / 1000) : now
         localAgentCodes.store.retain(code: code, sender: sender,
-                                    identities: [payload.title, payload.applicationName, payload.packageName],
                                     posted: posted, age: max(0, now.timeIntervalSince(localPosted)))
         let source = CodeSource(channel: channel, app: payload.applicationName)
         switch CodeCards.arrival(code: code, serviceKey: codeServiceKey(sender), posted: posted, arrival: codeArrivals,

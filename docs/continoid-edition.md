@@ -317,8 +317,8 @@ When a one-time code arrives by SMS, the Mac can show it as "Code 482913 from HD
   switched off.
 - **Code access (Android 15 and later):** Android hides the text of notifications it thinks hold a
   code from notification readers it does not trust. Settings > Notifications on the phone shows
-  "Code access: allowed / hidden by Android / not linked" (the Mac shows the same for the selected
-  phone). **Link this device to the Mac** (on the phone, or from the Mac, which sends the phone a
+  "Code access: allowed / hidden by Android / not linked". The Mac shows the selected phone's
+  access row only for problems or linking progress. **Link this device to the Mac** (on the phone, or from the Mac, which sends the phone a
   notification to tap) has the Mac advertise over Bluetooth for a minute, Android's own dialog finds
   it, and one Allow creates a Companion Device Manager association; Continoid then reconnects its
   notification access. The fallback is the one-time command

@@ -6,15 +6,13 @@ import XCTest
 final class LocalAgentCodesTests: XCTestCase {
     private let posted = Date(timeIntervalSince1970: 1_800_000_000)
 
-    private func enabled(minutes: Int = 10, blocked: [String]? = nil) -> LocalAgentCodeOptions {
+    private func enabled() -> LocalAgentCodeOptions {
         var options = LocalAgentCodeOptions()
         options.enabled = true
-        options.minutes = minutes
-        if let blocked { options.blockedSenders = blocked }
         return options
     }
     private func put(_ store: LocalAgentCodeStore, sender: String = "Example", code: String = "123456", offset: TimeInterval = 0, age: TimeInterval = 0) {
-        store.retain(code: code, sender: sender, identities: [], posted: posted.addingTimeInterval(offset), age: age)
+        store.retain(code: code, sender: sender, posted: posted.addingTimeInterval(offset), age: age)
     }
     private func defaults() throws -> (UserDefaults, String) {
         let name = "LocalAgentCodesTests.\(UUID().uuidString)"
@@ -27,7 +25,6 @@ final class LocalAgentCodesTests: XCTestCase {
         let before = defaults.dictionaryRepresentation()
         let options = LocalAgentCodeOptions(defaults: defaults)
         XCTAssertFalse(options.enabled)
-        XCTAssertEqual(options.minutes, 10)
         XCTAssertEqual(before as NSDictionary, defaults.dictionaryRepresentation() as NSDictionary)
         let store = LocalAgentCodeStore()
         put(store)
@@ -51,8 +48,8 @@ final class LocalAgentCodesTests: XCTestCase {
 
     func testIdleExpiryErasesWithoutARead() {
         let store = LocalAgentCodeStore()
-        store.configure(enabled(minutes: 1))
-        put(store, age: 59.95)
+        store.configure(enabled())
+        put(store, age: 599.95)
         XCTAssertEqual(store.retainedCount, 1)
         let erased = expectation(description: "Expiry timer fired")
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
@@ -62,24 +59,14 @@ final class LocalAgentCodesTests: XCTestCase {
         wait(for: [erased], timeout: 2)
     }
 
-    func testConfigurableExpiryOffAndAnyPolicyChangeClearImmediately() {
-        var time: TimeInterval = 0
-        let store = LocalAgentCodeStore(now: { time })
-        store.configure(enabled(minutes: 2))
-        put(store)
-        time = 119
-        XCTAssertEqual(store.read().count, 1)
-        time = 120
-        XCTAssertTrue(store.read().isEmpty)
-        put(store, offset: 1)
-        store.configure(enabled(minutes: 1))
-        XCTAssertEqual(store.retainedCount, 0)
-        put(store, offset: 2)
-        store.configure(enabled(minutes: 1, blocked: ["example"]))
-        XCTAssertEqual(store.retainedCount, 0)
+    func testTurningOffClearsRetainedCodesImmediately() {
+        let store = LocalAgentCodeStore()
         store.configure(enabled())
         put(store)
+        XCTAssertEqual(store.retainedCount, 1)
         store.configure(LocalAgentCodeOptions())
+        XCTAssertEqual(store.retainedCount, 0)
+        store.configure(enabled())
         XCTAssertTrue(store.read().isEmpty)
     }
 
@@ -116,24 +103,24 @@ final class LocalAgentCodesTests: XCTestCase {
         XCTAssertEqual(store.retainedCount, 0)
     }
 
-    func testDefaultBankPaymentAndSmsSendersAreBlockedBeforeRetention() {
-        let options = enabled()
-        for sender in ["HDFC Bank", "AX-HDFCBK-S", "VM-ICICIB-S", "AD-SBIOTP-S", "JK-AXISBK-T", "AD-KOTAKB-S",
-                       "PhonePe", "Google Pay", "Paytm", "BHIM", "AD-cshFRE-S", "Visa", "Mastercard", "Amex"] {
-            let store = LocalAgentCodeStore()
-            store.configure(options)
-            put(store, sender: sender)
-            XCTAssertEqual(store.retainedCount, 0, sender)
-        }
+    func testOldConsentDoesNotGrantAccessToAllSenders() throws {
+        let (defaults, name) = try defaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let prefix = LocalAgentCodeOptions.prefix
+        defaults.set(true, forKey: prefix + "enabled")
+        defaults.set(["bank"], forKey: prefix + "blockedSenders")
+        defaults.set(3, forKey: prefix + "minutes")
         let store = LocalAgentCodeStore()
-        store.configure(options)
-        store.retain(code: "123456", sender: "Sign in", identities: ["com.google.android.apps.nbu.paisa.user"], posted: posted)
-        XCTAssertEqual(store.retainedCount, 0, "The package is checked even when the title is generic")
-        store.configure(enabled(blocked: ["my-service"]))
-        put(store, sender: "My Service")
-        XCTAssertEqual(store.retainedCount, 0)
-        put(store, sender: "Example")
-        XCTAssertEqual(store.retainedCount, 1)
+        store.configure(LocalAgentCodeOptions(defaults: defaults))
+        put(store, sender: "Example Bank")
+        XCTAssertTrue(store.read().isEmpty)
+        for key in ["enabled", "blockedSenders", "minutes"] {
+            XCTAssertNil(defaults.object(forKey: prefix + key))
+        }
+        enabled().save(to: defaults)
+        store.configure(LocalAgentCodeOptions(defaults: defaults))
+        put(store, sender: "Example Bank")
+        XCTAssertEqual(store.read().first?.sender, "Example Bank")
     }
 
     func testCodesAreNotPersistedAndARestartRestoresOnlyPreferences() throws {
@@ -144,7 +131,7 @@ final class LocalAgentCodesTests: XCTestCase {
         options.save(to: defaults)
         let before = defaults.dictionaryRepresentation()
         let reset = LocalDataReset(defaults: defaults)
-        XCTAssertTrue(reset.keys(.settings).contains(LocalAgentCodeOptions.prefix + "enabled"))
+        XCTAssertTrue(reset.keys(.settings).contains(LocalAgentCodeOptions.enabledKey))
         let store = LocalAgentCodeStore()
         store.configure(options)
         put(store)
@@ -156,9 +143,7 @@ final class LocalAgentCodesTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: "pairing.test"), "pairing-sentinel")
         XCTAssertFalse(SyncKey.allCases.contains { $0.rawValue.contains("localAgentCodes") })
         XCTAssertEqual(settingsSyncStoredValues(before), settingsSyncStoredValues(defaults.dictionaryRepresentation()))
-        XCTAssertTrue(settingsSyncStoredValues([LocalAgentCodeOptions.prefix + "enabled": true,
-                                               LocalAgentCodeOptions.prefix + "minutes": 3,
-                                               LocalAgentCodeOptions.prefix + "blockedSenders": ["Example"]]).isEmpty)
+        XCTAssertTrue(settingsSyncStoredValues([LocalAgentCodeOptions.enabledKey: true]).isEmpty)
     }
 
     private func socketPath() -> String { "/tmp/continoid-lc-\(UUID().uuidString.prefix(12))/codes.sock" }

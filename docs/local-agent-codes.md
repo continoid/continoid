@@ -1,6 +1,8 @@
 # Local agent codes on Mac
 
-In **Settings > Notifications > Local agent codes**, turn on **Let local agents read codes**. It starts off. It collects new codes after you enable it; it never imports history or existing copy cards. **Codes from messages** must already be enabled and working; this setting never turns it on or changes its reader.
+In **Settings > Device > Codes from messages > More options**, turn on **Let other apps read verification codes** only if you want local software to retrieve codes. **Codes from messages** must already be on. Detection, the Copy button and automatic copying all work with agent access off.
+
+Any process running under your Mac account can read new codes from all senders, including banks and payment apps, while access is on. Access starts off, including after upgrading from a version with sender filters. Turning it on never imports history or existing copy cards.
 
 With Continoid running, use its app executable:
 
@@ -10,9 +12,7 @@ With Continoid running, use its app executable:
 
 The result is a JSON array with `sender`, `code` and `expiresInSeconds`. It contains the newest unexpired code per sender. `[]` means none are available. Reading does not consume a code or extend its life. A stopped app or an endpoint that has never been enabled returns exit status 1. After switching off, an already-open endpoint returns `[]` until quit; the command never launches Continoid or changes preferences. Treat the output as a secret: capture it into the requesting process, never a file, shell trace, session transcript or log.
 
-Codes expire after 10 minutes by default, adjustable from 1 to 30 minutes. Older phone messages have their age deducted. Duplicate notifications never extend expiry; an older phone message cannot replace a newer one. Switching off or saving changed rules or duration clears all retained codes. Quitting loses them; reopening restores only the settings.
-
-The blocked-sender list starts with bank and payment app names and common Indian bank SMS sender abbreviations. Each line matches part of the notification sender, app name or package name, ignoring punctuation and case. Edit the list and save, or choose **Use defaults** and save. The list cannot identify every financial sender; add unfamiliar names before requesting their codes.
+Codes expire after 10 minutes. Older phone messages have their age deducted. Duplicate notifications never extend expiry. An older phone message cannot replace a newer one. Switching off agent access or quitting clears all retained codes. Reopening restores only the setting.
 
 The store is separate from notification history, live copy cards, phone-agent grants and settings sync. It only receives codes already accepted by the existing reader. History redaction and existing code-reader behavior stay as they were. This setting adds no phone or network messages, and it does not change existing grants.
 

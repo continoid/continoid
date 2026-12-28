@@ -748,12 +748,9 @@
 
 /* Codes from messages */
 "codes.access" = "Code access";
-"codes.access.allowed" = "Allowed: Android shows Continoid the full message";
 "codes.access.hidden" = "Hidden by Android: link this device to the Mac";
-"codes.access.noPhone" = "Connect an Android device to see this";
 "codes.access.notLinked" = "Not linked: Android may hide codes from Continoid";
 "codes.access.tooOld" = "Update Continoid on the device to use codes";
-"codes.access.waiting" = "Waiting for the device";
 "codes.autoCopy" = "Copy automatically";
 "codes.autoCopy.detail" = "Only while this Mac is unlocked and recently active. Other apps may read the clipboard. Concealed and transient markers ask cooperating clipboard managers to skip a copied code. It clears after 60 seconds if unchanged. Off by default.";
 "codes.card.detail" = "From %1$@ on %2$@";
@@ -802,6 +799,7 @@
 "codes.model.ready.detail" = "Version %1$d · %2$@ · runs on this Mac";
 "codes.model.update" = "Version %1$d is available (%2$@)";
 "codes.model.notDownloaded" = "%@, one time. Not downloaded yet.";
+"codes.model.notDownloadedWithoutSize" = "Not downloaded yet.";
 "codes.model.error.space" = "Not enough space: it needs %1$@ and %2$@ is free. Free up some space, then try again.";
 "codes.model.error.offline" = "No internet connection. The download carries on by itself when you are back online.";
 "codes.model.error.checksum" = "The file arrived damaged twice, so Continoid deleted it. Try again later.";
@@ -1905,24 +1903,9 @@
 "callMedia.audioAccess" = "Mac muting needs macOS 14.2 or later and System Audio Recording access. Audio stays in memory and is discarded; nothing is recorded or sent.";
 
 /* Local-only agent code access */
-"localCodes.title" = "Local agent codes";
-"localCodes.footnote" = "Uses Codes from messages. Codes stay in memory on this Mac and clear when switched off.";
-"localCodes.toggle" = "Let local agents read codes";
-"localCodes.detail" = "Off by default. Any process running as you can read them.";
-"localCodes.lifetime" = "Keep codes for";
-"localCodes.lifetimeDetail" = "1 to 30 minutes. Default: 10.";
-"localCodes.minutes" = "Minutes";
-"localCodes.minutesLabel" = "Code lifetime in minutes";
-"localCodes.unit" = "min";
-"localCodes.blocked" = "Blocked senders";
-"localCodes.blockedDetail" = "One name or app per line. Matches part of the name, ignoring punctuation and case.";
-"localCodes.blockedLabel" = "Blocked senders, one per line";
-"localCodes.defaults" = "Use defaults";
-"localCodes.defaultsHelp" = "Banks and payment apps";
-"localCodes.save" = "Save";
-"localCodes.invalid" = "Enter a whole number from 1 to 30.";
+"localCodes.toggle" = "Let other apps read verification codes";
+"localCodes.detail" = "An AI assistant can fill in a sign-in code for you. Any app running under your Mac account can read each new code, including bank codes, for up to 10 minutes.";
 "localCodes.unavailable" = "Local access couldn't start. Switch off, then on to retry.";
-"localCodes.clear" = "Changes clear saved codes.";
 
 "settings.presence.share" = "Share when I'm using this device";
 "settings.presence.detail" = "Helps other devices send here. Only activity status and time since input are shared.";

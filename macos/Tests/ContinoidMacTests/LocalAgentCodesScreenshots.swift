@@ -4,7 +4,6 @@ import XCTest
 @testable import ContinoidMac
 
 /// Native settings component at narrow and wide widths. No app launch, pairing or preferences.
-/// ImageRenderer cannot draw TextField/TextEditor; capture the mounted AppKit view instead.
 @MainActor
 final class LocalAgentCodesScreenshots: XCTestCase {
     private var directory: URL {

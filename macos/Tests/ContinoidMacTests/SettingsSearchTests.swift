@@ -109,6 +109,30 @@ final class SettingsSearchRegistryTests: XCTestCase {
     private let phoneID = "11111111-1111-1111-1111-111111111111"
     private let tabletID = "22222222-2222-2222-2222-222222222222"
 
+    func testCodeSettingsAndSearchOnlyShowAccessWhenNeeded() throws {
+        var model = fullModel
+        let entries = SettingsSearchRegistry.staticEntries.filter { $0.card == .codes }
+        let access = try XCTUnwrap(entries.first { $0.id == "notifications.codesAccess" })
+        let anchor = try XCTUnwrap(Self.anchor(access))
+        for status: CodeAccessDisplay in [.status(.allowed), .noPhone, .waiting, .status(.hidden), .status(.notLinked), .phoneTooOld] {
+            model.codeAccess = status
+            let shouldShow = [.status(.hidden), .status(.notLinked), .phoneTooOld].contains(status)
+            XCTAssertEqual(access.visible(model), shouldShow)
+            let rows = recorded(CodesCard(model: model, actions: SettingsActions()), expanded: false)
+            XCTAssertEqual(rows.contains(anchor), shouldShow)
+            for id in ["notifications.codesEmail", "notifications.codesFloat"] {
+                let entry = try XCTUnwrap(entries.first { $0.id == id })
+                XCTAssertNil(entry.expands(in: model))
+                XCTAssertTrue(rows.contains(try XCTUnwrap(Self.anchor(entry))))
+            }
+        }
+        model.codeAccess = .waiting
+        model.codeLinkStatus = "Linking"
+        XCTAssertTrue(access.visible(model))
+        model.codeAccess = .status(.allowed)
+        XCTAssertFalse(access.visible(model))
+    }
+
     func testReceivedFilesSearchOpensFolderDestination() throws {
         let entries = SettingsSearchRegistry.entries(fullModel)
         XCTAssertFalse(entries.contains { $0.id == "files.received" })
@@ -159,6 +183,7 @@ final class SettingsSearchRegistryTests: XCTestCase {
         model.smsEnabled = true
         model.historyEnabled = true
         model.codesEnabled = true
+        model.codeAccess = .status(.hidden)
         model.agents = AgentsDisplay(phones: [phoneID: AgentsMirrorPhoneState(agents: [
             AgentDevice(deviceId: "agent-1", name: "Contabo Europe", platform: "cli", app: "continoid 0.2.0", os: "linux x86_64",
                         pairedAt: 1, online: true, grants: [], activity: []),

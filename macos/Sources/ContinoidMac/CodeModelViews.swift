@@ -157,6 +157,9 @@ enum CodeModelText {
         if model.appleIntelligencePreparing {
             return L10n.text("codes.model.apple.preparing.detail", fallback: "The built-in model is getting ready. You can use Gemma in the meantime.")
         }
+        guard model.size > 0 else {
+            return L10n.text("codes.model.notDownloadedWithoutSize", fallback: "Not downloaded yet.")
+        }
         return String(format: L10n.text("codes.model.notDownloaded", fallback: "%@, one time. Not downloaded yet."), megabytes(model.size))
     }
 
@@ -233,28 +236,27 @@ struct CodesCard: View {
                            info: L10n.text("codes.autoCopy.detail", fallback: "Only while this Mac is unlocked and recently active. Other apps may read the clipboard. Concealed and transient markers ask cooperating clipboard managers to skip a copied code. It clears after 60 seconds if unchanged. Off by default."),
                            isOn: model.codesAutoCopy, set: actions.setCodesAutoCopy)
                 .disabled(!model.codesEnabled)
-        } more: {
             SettingsToggle(title: L10n.text("codes.email", fallback: "Also read codes in email"),
-                           info: L10n.text("codes.email.detail", fallback: "Gmail, Outlook, Proton Mail and Spark on your device. Read on this Mac."),
                            isOn: model.codesEmail, set: actions.setCodesEmail)
                 .disabled(!model.codesEnabled)
             SyncStatusLine(key: .codesEmail, model: model, actions: actions)
-            SettingsRow(title: L10n.text("codes.float.title", fallback: "Keep the copy button on screen for"),
-                        info: L10n.text("codes.float.detail", fallback: "A small card at the top right with the code and a Copy button.")) {
+            SettingsRow(title: L10n.text("codes.float.title", fallback: "Keep the copy button on screen for")) {
                 ChoiceButton(value: model.codesFloat.title) {
                     CodeFloatSetting.allCases.map { option in
                         PopUpMenuItem(title: option.title, checked: option == model.codesFloat) { actions.setCodesFloat(option) }
                     }
                 }
             }
-            SettingsRow(title: L10n.text("codes.access", fallback: "Code access"),
-                        subtitle: model.codeLinkStatus ?? model.codeAccess.text,
-                        subtitleIsWarning: model.codeLinkStatus == nil && model.codeAccess.isWarning) {
-                if model.codeAccess.offersLink {
-                    Button(L10n.text("codes.link", fallback: "Link this device to the Mac"), action: actions.linkPhone)
-                        .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
+            if let message = model.codeAccessMessage {
+                SettingsRow(title: L10n.text("codes.access", fallback: "Code access"),
+                            subtitle: message, subtitleIsWarning: model.codeLinkStatus == nil, stackWhenNarrow: true) {
+                    if model.codeAccess.offersLink {
+                        Button(L10n.text("codes.link", fallback: "Link this device to the Mac"), action: actions.linkPhone)
+                            .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
+                    }
                 }
             }
+        } more: {
             LocalAgentCodesCard(options: model.localAgentCodeOptions, unavailable: model.localAgentCodesUnavailable, set: actions.setLocalAgentCodes)
         }
         .onAppear(perform: actions.refreshCodeModel)

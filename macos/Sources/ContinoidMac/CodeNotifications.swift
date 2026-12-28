@@ -80,21 +80,12 @@ enum CodeAccessDisplay: Equatable {
     case waiting
     case status(CodeAccessStatus)
 
-    var text: String {
+    var issue: String? {
         switch self {
-        case .noPhone: L10n.text("codes.access.noPhone", fallback: "Connect an Android device to see this")
+        case .noPhone, .waiting, .status(.allowed): nil
         case .phoneTooOld: L10n.text("codes.access.tooOld", fallback: "Update Continoid on the device to use codes")
-        case .waiting: L10n.text("codes.access.waiting", fallback: "Waiting for the device")
-        case .status(.allowed): L10n.text("codes.access.allowed", fallback: "Allowed: Android shows Continoid the full message")
         case .status(.hidden): L10n.text("codes.access.hidden", fallback: "Hidden by Android: link this device to the Mac")
         case .status(.notLinked): L10n.text("codes.access.notLinked", fallback: "Not linked: Android may hide codes from Continoid")
-        }
-    }
-
-    var isWarning: Bool {
-        switch self {
-        case .status(.hidden), .status(.notLinked): true
-        default: false
         }
     }
 
