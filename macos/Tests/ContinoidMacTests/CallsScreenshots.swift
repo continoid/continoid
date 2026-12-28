@@ -66,6 +66,28 @@ final class CallsScreenshots: XCTestCase {
 
     @MainActor func testRecents() throws {
         try render(model, name: "mac-calls-recents")
+        var withoutHistory = model
+        withoutHistory.status = nil
+        withoutHistory.macContactsOn = true
+        withoutHistory.macContactsAccess = .authorized
+        withoutHistory.rows = []
+        withoutHistory.historyAvailability = .loading(withoutHistory.phoneName)
+        try render(withoutHistory, name: "mac-calls-recents-pending")
+        withoutHistory.historyAvailability = .phoneOff(withoutHistory.phoneName)
+        try render(withoutHistory, name: "mac-calls-recents-setup")
+        withoutHistory.tab = .contacts
+        withoutHistory.rows = [.local(MacContact(id: "1", name: "Anna Kapoor", numbers: [MacContactNumber(address: "+91 98765 43210")]))]
+        try render(withoutHistory, name: "mac-calls-contacts")
+    }
+
+    @MainActor func testPhoneContacts() throws {
+        var model = self.model
+        model.status?.browseContacts = true
+        model.tab = .phone
+        model.hasMoreContacts = true
+        model.rows = callsRows(query: "", contacts: contacts, recents: recents, limit: 20, tab: .phone)
+        XCTAssertEqual(model.rows.map(\.id), contacts.map { CallsRow.contact($0).id })
+        try render(model, name: "mac-calls-phone")
     }
 
     @MainActor func testContactSearch() throws {
@@ -110,7 +132,7 @@ final class CallsScreenshots: XCTestCase {
         settings.trustedDevices = [TrustedDeviceInfo(id: phoneID, name: "OnePlus 11"), TrustedDeviceInfo(id: "p2", name: "Pixel 9")]
         settings.globalFeatures = Dictionary(uniqueKeysWithValues: ContinoidFeature.allCases.map { ($0, $0 != .remoteInput) })
         settings.phoneFeatures = [phoneID: [.dialer: true]]
-        settings.callsWindow = CallsWindowSettings(sim: .ask, showWhatsApp: true, recentCount: 20, whatsAppOnMac: true)
+        settings.callsWindow = CallsWindowSettings(sim: .ask, recentCount: 20)
         for scheme in [ColorScheme.light, .dark] {
             let view = BrandRoot(reduceMotion: false) {
                 VStack(alignment: .leading, spacing: 16) {

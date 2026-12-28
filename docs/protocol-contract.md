@@ -2407,6 +2407,7 @@ Applied as if switched on the phone, recorded as changed on that Mac.
 - `contacts`: on | off | unavailable: READ_CONTACTS allowed, not allowed, or not in this build (an unknown value reads as off)
 - `recents`: on | off | unavailable: READ_CALL_LOG, as contacts
 - `whatsapp`: boolean: WhatsApp or WhatsApp Business is on the phone and contacts is on
+- `browseContacts`: optional boolean: supports paged contact browsing when contacts is on
 - `sims`: array of at most 4 {subId (integer), slot (0 to 3), label (at most 64)}, as in sms.status; empty when the phone cannot list them; an invalid entry is dropped
 
 Sent after each features.update that shows the key on both sides, and when a permission, a switch or the SIM list changes.
@@ -2415,7 +2416,8 @@ Sent after each features.update that shows the key on both sides, and when a per
 
 - `version`: integer, 1
 - `requestId`: string, UUID
-- `query`: string, 1 to 64 UTF-16 units, not only spaces: a name, or part of a number
+- `query`: string, 1 to 64 UTF-16 units, not only spaces: a name or part of a number. Empty only for browsing
+- `browseOffset`: optional integer, 0 to 100000, only with an empty query and browseContacts support. Start at 0, then use nextOffset
 - `includePhotos`: optional boolean; request small contact thumbnails
 
 Answered by `dialer.contacts_result`.
@@ -2427,6 +2429,7 @@ At most 30 in 10 seconds per Mac; more are answered with error rate_limited.
 - `version`: integer, 1
 - `requestId`: string, echoes the request
 - `contacts`: array of at most 20 {id (integer, at least 1), name (1 to 128), starred (optional boolean), numbers (at most 8 {address (1 to 64), label (optional, at most 32)}), whatsapp (optional, at most 4 {address (at most 64), voice (optional integer, the data row, at least 1), video (optional, as voice)}, each with voice or video)}; a contact with neither a number nor a WhatsApp entry, or with an invalid field, is dropped
+- `nextOffset`: optional integer for browsing, the next provider row offset, absent on the last page
 - `error`: optional: disabled | permission | unavailable | rate_limited (contacts is then empty)
 
 The phone fits contact rows before adding any optional photo fields (base64 JPEG, at most 40 by 40 pixels and 2,048 encoded bytes each), only if requested and within the same plaintext limit. Nothing is kept on the Mac beyond the open window.

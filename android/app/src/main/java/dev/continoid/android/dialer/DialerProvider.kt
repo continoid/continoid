@@ -52,9 +52,16 @@ class DialerProvider(private val context: Context) {
     }
 
     /** Contacts whose name or number matches [query], with their WhatsApp call rows. */
-    fun contacts(query: String): List<DialerContact> {
-        if (contactsAccess != Access.ON) return emptyList()
-        val uri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(query))
+    fun contacts(query: String): List<DialerContact> = readContacts(query, null).contacts
+
+    fun browseContacts(offset: Int): ContactPage = readContacts("", offset)
+
+    private fun readContacts(query: String, offset: Int?): ContactPage {
+        if (contactsAccess != Access.ON) return ContactPage(emptyList(), emptyMap(), null)
+        val uri = if (offset == null) Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(query))
+            else ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+        val order = if (offset == null) null else
+            "${ContactsContract.Contacts.SORT_KEY_PRIMARY} ASC, ${ContactsContract.Data.CONTACT_ID} ASC, ${ContactsContract.Data._ID} ASC"
         val projection = arrayOf(
             ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
@@ -63,21 +70,36 @@ class DialerProvider(private val context: Context) {
             ContactsContract.CommonDataKinds.Phone.LABEL,
             ContactsContract.CommonDataKinds.Phone.STARRED,
         )
+        val cursor = query(uri, projection, null, null, order) ?: error("Contacts unavailable")
+        return readContactPage(cursor, offset)
+    }
+
+    /** Offsets count provider rows, including multiple numbers belonging to one person. */
+    internal fun readContactPage(cursor: Cursor, offset: Int?): ContactPage {
         val rows = ArrayList<ContactRow>()
-        query(uri, projection, null, null, null)?.use { cursor ->
+        val offsets = linkedMapOf<Long, Int>()
+        var next: Int? = null
+        cursor.use {
+            if (offset != null && offset > 0) cursor.moveToPosition(offset - 1)
             var read = 0
-            while (cursor.moveToNext() && read++ < ROWS_READ_MAX) {
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(0)
+                if (read++ >= ROWS_READ_MAX || (offset != null && id !in offsets && offsets.size >= DialerLimits.CONTACTS_MAX)) {
+                    next = cursor.position
+                    break
+                }
                 val number = cursor.getString(2)?.trim().orEmpty()
                 if (number.isEmpty()) continue
+                offsets.putIfAbsent(id, cursor.position)
                 val label = runCatching {
                     ContactsContract.CommonDataKinds.Phone.getTypeLabel(context.resources, cursor.getInt(3), cursor.getString(4)).toString()
                 }.getOrNull()
-                rows += ContactRow(cursor.getLong(0), cursor.getString(1), cursor.getInt(5) == 1, number = DialerNumber(number, label))
+                rows += ContactRow(id, cursor.getString(1), cursor.getInt(5) == 1, number = DialerNumber(number, label))
             }
         }
-        val ids = rows.map { it.contactId }.distinct().take(ROWS_READ_MAX)
-        if (ids.isNotEmpty() && whatsAppInstalled()) rows += whatsAppRows(ids)
-        return groupContacts(rows)
+        if (offsets.isNotEmpty() && whatsAppInstalled()) rows += whatsAppRows(offsets.keys.toList())
+        val contacts = groupContacts(rows)
+        return ContactPage(if (offset == null) contacts else contacts.sortedBy { offsets[it.id] }, offsets, next)
     }
 
     /** A small thumbnail for an already matched contact. The body of the contact stays on Android. */

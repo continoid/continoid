@@ -118,6 +118,50 @@ final class NativeAppearanceTests: XCTestCase {
         }
     }
 
+    func testCallsTabsRemainAvailableWithoutPhoneHistory() throws {
+        _ = NSApplication.shared
+        var model = CallsModel()
+        model.availability = .ready
+        model.phoneName = "Test phone"
+        model.tab = .contacts
+        model.macContactsOn = true
+        model.macContactsAccess = .authorized
+        let host = NSHostingController(rootView: BrandRoot(reduceMotion: true) {
+            CallsView(model: model, actions: CallsActions())
+        })
+        host.sizingOptions = []
+        let window = ContinoidWindows.makeWindow(NSWindow.self, content: host, title: "Calls",
+                                                size: CallsModel.minimumSize, styleMask: ContinoidWindows.splitWindowStyle)
+        window.isReleasedWhenClosed = false
+        prepareInvisibleTestWindow(window)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.close() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        window.layoutIfNeeded()
+        XCTAssertEqual(CallsTab.allCases, [.recent, .phone, .contacts])
+        XCTAssertTrue(descendants(NSSegmentedControl.self, in: host.view).isEmpty)
+        XCTAssertFalse(try XCTUnwrap(window.standardWindowButton(.closeButton)).isHidden)
+        if #available(macOS 26, *) {
+            XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+            XCTAssertFalse(descendants(NSSplitView.self, in: host.view).isEmpty)
+        }
+        try captureWindow(window, name: "calls-tabs", dark: true)
+    }
+
+    func testCallsSplitWindowWithDualSIM() throws {
+        let model = CallsScreenshots().model
+        for dark in [true, false] {
+            try mount(CallsView(model: model, actions: CallsActions()), size: dark ? CallsModel.minimumSize : CallsModel.size,
+                      dark: dark, name: "calls-sims") { view in
+                let window = try XCTUnwrap(view.window)
+                let search = try XCTUnwrap(descendants(NSSearchField.self, in: view).first)
+                XCTAssertLessThan(search.convert(search.bounds, to: nil).maxY, window.contentLayoutRect.maxY)
+                if #available(macOS 26, *) { XCTAssertNotNil(window.toolbar) }
+            }
+        }
+    }
+
     private func checkFileWindowBackdrop(_ view: NSView) throws {
         if #available(macOS 26, *) {
             let window = try XCTUnwrap(view.window)

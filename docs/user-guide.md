@@ -236,13 +236,23 @@ Settings > Privacy > **Unlock to reveal** on the Mac.
   corresponding permission in Android Accessibility settings. Call status and controls does not ask
   for contacts or call history, and Continoid never dials emergency numbers itself.
 - **Calls window:** a keypad, your phone's contacts and recent calls on the Mac. Turn it on in
-  the **Calls window** card under Settings > Device on Android and allow the Mac there. The phone
+  the **Calls window** card under Settings > Device on Android. If several devices are paired,
+  select your Mac under **Allow on these devices**. The phone
   asks for Phone, Contacts and Call history. Open the window from the Mac's menu bar panel.
-  Each recent call appears separately, including repeat calls to the same number. Use Refresh to
-  update the history. Type digits or a name, then press Return to call; Option-Return starts a WhatsApp call through
-  the phone's WhatsApp and Shift-Option-Return a WhatsApp video call. Command-1 and Command-2 pick the
-  SIM. The phone places every call, so the call audio stays on the phone or its earbuds.
-- **Phone links:** on the Mac, Settings > Device > Calls > More options > **Phone links** > **Use Continoid** sends `tel:` links
+  Select **Recents** to see each call separately, including repeat calls to the same number.
+  Click **Recents** again to refresh call history or recheck access. On the Mac, go to
+  **Settings > Device > Calls window** to choose the last 10, 20 or 50 calls and set the **Default tab**
+  that appears when you open the window. Select **Mac contacts** to browse local contacts.
+  **Phone contacts** lists contacts with phone numbers in pages of up to 20. Select **Load more contacts**
+  for the next page. Older Android builds support contact search only. Typing a name or number searches
+  all three sources. Press Return to call.
+  If WhatsApp is installed on the Mac and the phone supports WhatsApp calls for the selected contact,
+  press Option-Return for voice or Shift-Option-Return for video. Command-1 and Command-2 pick the SIM.
+  The phone places every call, so the audio stays on the phone or its earbuds.
+- **Pause media during phone calls** pauses the selected Mac player when **Quiet media during calls**
+  is not handling that phone. Resume playback manually. Quiet media can pause or mute supported apps
+  across devices and restore sound or playback after the last call.
+- **Phone links:** on the Mac, Settings > Device > Calls > **Phone links** > **Use Continoid** sends `tel:` links
   from your browser to Continoid.
 
 ## Codes from messages

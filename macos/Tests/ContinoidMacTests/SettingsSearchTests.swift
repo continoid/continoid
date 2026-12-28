@@ -482,10 +482,14 @@ final class SettingsSearchRegistryTests: XCTestCase {
         }
         let eager = SettingsSearchRegistry.staticEntries.first { $0.id == "clipboard.eager" }!
         XCTAssertEqual(eager.expands(in: fullModel), .clipboard)
-        let macContacts = SettingsSearchRegistry.staticEntries.first { $0.id == "calls.window.macContacts" }!
-        XCTAssertEqual(macContacts.expands(in: fullModel), .callsWindow)
-        XCTAssertEqual(macContacts.expands(in: emptyModel), .callsWindow)
-        XCTAssertEqual(macContacts.anchorTitle(in: emptyModel), macContacts.title)
+        let callsWindow = SettingsSearchRegistry.staticEntries.filter { $0.card == .callsWindow }
+        XCTAssertEqual(callsWindow.map(\.id), ["calls.window.defaultTab", "calls.window.sim", "calls.window.macContacts", "calls.window.recents"])
+        for entry in callsWindow {
+            XCTAssertNil(entry.expands(in: fullModel), entry.id)
+            XCTAssertNil(entry.expands(in: emptyModel), entry.id)
+            XCTAssertEqual(entry.anchorTitle(in: emptyModel), entry.title)
+        }
+        XCTAssertFalse(SettingsSearchRegistry.staticEntries.contains { $0.id == "calls.manual" })
         let keep = SettingsSearchRegistry.staticEntries.first { $0.id == "messages.keep" }!
         XCTAssertNil(keep.expands(in: fullModel))
         XCTAssertNil(keep.expands(in: emptyModel), "with Text messages off the jump lands on its switch")

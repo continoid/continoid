@@ -34,7 +34,7 @@ struct CallMediaSettingsCard: View {
     var body: some View {
         let cardInfo = [
             ContinoidFeature.callQuiet.subtitle,
-            L10n.text("callMedia.limits", fallback: "Music and Spotify have independent controls; other apps may be limited. Call audio is protected. Mac calls without an integration use the manual mark below."),
+            L10n.text("callMedia.limits", fallback: "Music and Spotify have independent controls. Other apps may be limited. Call audio is protected. For calls Continoid can’t detect, choose “I’m on a call” in the menu bar panel."),
         ].joined(separator: "\n\n")
         FeatureCard(card: .callQuiet, toggle: featureToggle(.callQuiet, model, actions),
                     info: cardInfo) {
@@ -55,14 +55,7 @@ struct CallMediaSettingsCard: View {
             if model.showsDeviceChoices {
                 DeviceChoicesRow(feature: SettingsCardID.callQuiet.title, chips: DeviceChoices.callQuiet(model, actions))
             }
-        } more: {
-            SettingsRow(title: L10n.text("callMedia.manual", fallback: "This Mac's call status"),
-                        info: L10n.text("callMedia.manual.detail", fallback: "A manual mark for FaceTime, Zoom or browser calls. It never answers or ends an actual call.")) {
-                Button(model.callMediaManual ? L10n.text("callMedia.offCall", fallback: "I'm off the call") : L10n.text("callMedia.onCall", fallback: "I'm on a call")) {
-                    actions.setManualCall(!model.callMediaManual)
-                }.buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
-            }.disabled(!enabled)
-            if !devices.isEmpty {
+            if enabled, !devices.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(devices) { device in
                         Text(device.name + ": " + (model.callMediaStatuses[device.id] ?? L10n.text("callMedia.waiting", fallback: "Waiting for this device's playback result")))
@@ -79,6 +72,7 @@ struct CallMediaSettingsCard: View {
                             String(format: L10n.text("callMedia.recovery", fallback: "Open %@, restore its volume (previously %d%%), then check sound recovery or retry Reset Everything."),
                                      item.appName, item.originalVolume), systemImage: "exclamationmark.triangle")
                             .font(BrandFont.body(12)).foregroundStyle(c.warn)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Button(L10n.text("callMedia.recovery.check", fallback: "Check sound recovery"), action: actions.checkCallMediaRecovery)
                         .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))

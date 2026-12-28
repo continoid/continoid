@@ -54,7 +54,7 @@ object DialerLimits {
 sealed interface DialerRequest {
     val requestId: String
 
-    data class Contacts(override val requestId: String, val query: String, val includePhotos: Boolean = false) : DialerRequest
+    data class Contacts(override val requestId: String, val query: String, val includePhotos: Boolean = false, val browseOffset: Int? = null) : DialerRequest
     data class Recents(override val requestId: String, val limit: Int, val includePhotos: Boolean = false) : DialerRequest
     data class Call(override val requestId: String, val via: CallVia, val address: String?, val subId: Int?, val dataId: Long?) : DialerRequest
 }
@@ -85,8 +85,12 @@ fun decodeDialerRequest(kind: String, plaintext: ByteArray): DialerRequest? {
         DialerKinds.CONTACTS -> {
             val raw = payload.opt("query") as? String ?: return null
             if (raw.length > DialerLimits.QUERY_MAX) return null
-            val query = raw.trim().takeIf { it.isNotEmpty() } ?: return null
-            DialerRequest.Contacts(requestId, query, payload.opt("includePhotos") == true)
+            val offset = if (payload.has("browseOffset")) {
+                if (raw.isNotEmpty()) return null
+                jsonInteger(payload.opt("browseOffset"))?.takeIf { it in 0L..100_000L }?.toInt() ?: return null
+            } else null
+            if (offset == null && raw.isBlank()) return null
+            DialerRequest.Contacts(requestId, raw.trim(), payload.opt("includePhotos") == true, offset)
         }
         DialerKinds.RECENTS -> {
             val limit = jsonInteger(payload.opt("limit"))?.takeIf { it in 1..DialerLimits.RECENTS_MAX.toLong() } ?: return null
@@ -172,22 +176,30 @@ data class DialerContact(
     }
 }
 
+/** Offsets follow provider order, including skipped contacts and byte-limited pages. */
+data class ContactPage(val contacts: List<DialerContact>, val offsets: Map<Long, Int>, val nextOffset: Int?)
+
 fun dialerContactsPayload(
     requestId: String,
     contacts: List<DialerContact>,
     error: String? = null,
     photoForContact: ((Long) -> String?)? = null,
+    page: ContactPage? = null,
 ): JSONObject {
     val base = JSONObject().put("version", 1).put("requestId", requestId)
     if (error != null) return base.put("contacts", JSONArray()).put("error", error)
     val kept = JSONArray()
     val emptySize = base.toString().toByteArray().size + ""","contacts":[]""".length
-    var size = emptySize
+    var size = emptySize + if (page == null) 0 else 32
+    var next = page?.nextOffset
     for (contact in contacts.take(DialerLimits.CONTACTS_MAX)) {
         if (contact.numbers.isEmpty() && contact.whatsApp.none { it.voice != null || it.video != null }) continue
         val json = contact.toJson()
         val add = json.toString().toByteArray().size + if (kept.length() > 0) 1 else 0
-        if (size + add > DialerLimits.CONTACTS_RESULT_MAX_BYTES) break
+        if (size + add > DialerLimits.CONTACTS_RESULT_MAX_BYTES) {
+            next = page?.offsets?.get(contact.id)
+            break
+        }
         kept.put(json)
         size += add
     }
@@ -203,6 +215,7 @@ fun dialerContactsPayload(
             if (size + delta <= DialerLimits.CONTACTS_RESULT_MAX_BYTES) size += delta else entry.remove("photo")
         }
     }
+    if (next != null && next <= 100_000) base.put("nextOffset", next)
     return base.put("contacts", kept)
 }
 

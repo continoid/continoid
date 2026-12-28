@@ -34,9 +34,9 @@ final class PhoneCallsTests: XCTestCase {
 
     private func json(_ object: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: object) }
 
-    private func status(contacts: String = "on", recents: String = "on") {
+    private func status(contacts: String = "on", recents: String = "on", browse: Bool = false) {
         calls.receive(kind: DialerKinds.status, data: json(["version": 1, "place": true, "confirm": false, "contacts": contacts, "recents": recents,
-                                                             "whatsapp": true, "sims": [["subId": 1, "slot": 0, "label": "Jio"]]]), from: phone)
+                                                             "browseContacts": browse, "whatsapp": true, "sims": [["subId": 1, "slot": 0, "label": "Jio"]]]), from: phone)
     }
 
     private func runScheduled(upTo delay: TimeInterval) {
@@ -56,6 +56,58 @@ final class PhoneCallsTests: XCTestCase {
         XCTAssertNil(calls.calling)
     }
 
+    func testMissingStatusAfterGrantIsRequestedOnceBeforeReadingHistory() {
+        var checks: [String] = []
+        calls.requestStatus = { checks.append($0) }
+        calls.granted(phone)
+        calls.granted(phone)
+        runScheduled(upTo: 1)
+        calls.refreshRecents(phone)
+        XCTAssertEqual(checks, [phone])
+        XCTAssertTrue(calls.data(phone).checkingStatus)
+        XCTAssertTrue(sent.isEmpty)
+        calls.recentCount = { 50 }
+        status()
+        XCTAssertFalse(calls.data(phone).checkingStatus)
+        XCTAssertEqual(sent.map(\.kind), [DialerKinds.recents])
+        XCTAssertEqual(sent.first?.payload["limit"] as? Int, 50)
+        runScheduled(upTo: 60)
+        XCTAssertEqual(checks, [phone])
+    }
+
+    func testPromptStatusCancelsRetryAndRefreshCanRecheckOldDenial() {
+        var checks: [String] = []
+        calls.requestStatus = { checks.append($0) }
+        calls.granted(phone)
+        status(recents: "off")
+        runScheduled(upTo: 1)
+        XCTAssertTrue(checks.isEmpty)
+        calls.refreshRecents(phone)
+        XCTAssertEqual(checks, [phone])
+        XCTAssertTrue(sent.isEmpty)
+        status()
+        XCTAssertEqual(sent.map(\.kind), [DialerKinds.recents])
+    }
+
+    func testStatusTimeoutAllowsRetryAndRevocationCancelsChecks() {
+        var checks: [String] = []
+        calls.requestStatus = { checks.append($0) }
+        calls.refreshRecents(phone)
+        runScheduled(upTo: PhoneCalls.requestTimeout)
+        XCTAssertFalse(calls.data(phone).checkingStatus)
+        calls.refreshRecents(phone)
+        XCTAssertEqual(checks, [phone, phone])
+        calls.disconnected(phone)
+        calls.granted(phone)
+        calls.forget(phone)
+        available = false
+        calls.refreshRecents(phone)
+        runScheduled(upTo: 60)
+        XCTAssertEqual(checks, [phone, phone])
+        XCTAssertNil(calls.phones[phone])
+        XCTAssertTrue(sent.isEmpty)
+    }
+
     func testTheFirstStatusLoadsRecentCallsAndTheAnswerFillsThem() throws {
         status()
         XCTAssertEqual(sent.map(\.kind), [DialerKinds.recents])
@@ -72,6 +124,21 @@ final class PhoneCallsTests: XCTestCase {
         // Call history turned off on the phone: what was listed goes.
         status(recents: "off")
         XCTAssertTrue(calls.data(phone).recents.isEmpty)
+    }
+
+    func testClickingSelectedRecentsReloadsHistoryWithoutDuplicatingPendingRequests() throws {
+        let selection = CallsSelection()
+        selection.open(defaultTab: .recent)
+        selection.selectPhone(phone)
+        status()
+        let id = try XCTUnwrap(sent.first?.payload["requestId"] as? String)
+        calls.receive(kind: DialerKinds.recentsResult, data: json(["version": 1, "requestId": id, "calls": []]), from: phone)
+        XCTAssertTrue(calls.data(phone).recentsLoaded)
+        XCTAssertEqual(selection.tab, .recent)
+        selection.selectTab(.recent, calls: calls)
+        selection.selectTab(.recent, calls: calls)
+        XCTAssertEqual(sent.map(\.kind), [DialerKinds.recents, DialerKinds.recents])
+        XCTAssertTrue(calls.data(phone).loadingRecents)
     }
 
     func testCompletedPhoneCallRefreshesTheHistory() throws {
@@ -94,6 +161,56 @@ final class PhoneCallsTests: XCTestCase {
         XCTAssertFalse(calls.data(phone).loadingRecents)
         status()
         XCTAssertEqual(sent.map(\.kind), [DialerKinds.recents, DialerKinds.recents])
+    }
+
+    func testPhoneDirectoryRequiresSupportAndPagesIndependentlyOfSearch() throws {
+        status(recents: "off")
+        calls.browseContacts(phone)
+        status(contacts: "off", recents: "off", browse: true)
+        calls.browseContacts(phone)
+        XCTAssertTrue(sent.isEmpty)
+        status(recents: "off", browse: true)
+        XCTAssertTrue(sent.isEmpty)
+        calls.browseContacts(phone)
+        calls.browseContacts(phone)
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.first?.payload["browseOffset"] as? Int, 0)
+        let id = try XCTUnwrap(sent.first?.payload["requestId"] as? String)
+        let entry: [String: Any] = ["id": 8, "name": "Anna", "numbers": [["address": "100200"]]]
+        let reply = json(["version": 1, "requestId": id, "contacts": [entry], "nextOffset": 7])
+        calls.receive(kind: DialerKinds.contactsResult, data: reply, from: "other")
+        XCTAssertTrue(calls.data(phone).directory.isEmpty)
+        calls.receive(kind: DialerKinds.contactsResult, data: reply, from: phone)
+        XCTAssertEqual(calls.data(phone).directory.map(\.id), [8])
+        XCTAssertTrue(calls.contacts.isEmpty)
+        calls.browseContacts(phone, more: true)
+        XCTAssertEqual(sent.last?.payload["browseOffset"] as? Int, 7)
+        let second = try XCTUnwrap(sent.last?.payload["requestId"] as? String)
+        let page = json(["version": 1, "requestId": second, "contacts": [entry], "nextOffset": 7])
+        calls.receive(kind: DialerKinds.contactsResult, data: page, from: phone)
+        XCTAssertEqual(calls.data(phone).directory.count, 1)
+        XCTAssertNil(calls.data(phone).nextOffset)
+        calls.browseContacts(phone)
+        let pending = try XCTUnwrap(sent.last?.payload["requestId"] as? String)
+        status(contacts: "off", recents: "off", browse: true)
+        calls.receive(kind: DialerKinds.contactsResult, data: json(["version": 1, "requestId": pending, "contacts": [entry]]), from: phone)
+        XCTAssertTrue(calls.data(phone).directory.isEmpty)
+        XCTAssertFalse(calls.data(phone).loadingContacts)
+    }
+
+    func testClosingTheWindowDropsLateDirectoryResultsAndQueuedSearch() throws {
+        status(recents: "off", browse: true)
+        calls.browseContacts(phone)
+        let id = try XCTUnwrap(sent.first?.payload["requestId"] as? String)
+        calls.search("Anna", phoneID: phone)
+        calls.clearContacts(phone)
+        runScheduled(upTo: 1)
+        XCTAssertEqual(sent.count, 1)
+        calls.receive(kind: DialerKinds.contactsResult, data: json(["version": 1, "requestId": id,
+            "contacts": [["id": 8, "name": "Anna", "numbers": [["address": "100200"]]]]]), from: phone)
+        XCTAssertTrue(calls.data(phone).directory.isEmpty)
+        XCTAssertFalse(calls.searching)
+        XCTAssertFalse(calls.data(phone).loadingContacts)
     }
 
     func testAnOlderSearchsAnswerIsDropped() throws {

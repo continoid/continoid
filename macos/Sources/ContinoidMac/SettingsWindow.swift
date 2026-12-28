@@ -125,7 +125,6 @@ struct SettingsModel {
     var pauseForCalls = false
     var callMediaMode: CallMediaMode = .pauseThenMute
     var callMediaRestoration: CallMediaRestoration = .restoreAndResume
-    var callMediaManual = false
     var callMediaStatuses: [String: String] = [:]
     var callMediaRecovery: [CallMediaRecoveryItem] = []
     var callMediaCanRestoreSound = false
@@ -325,7 +324,6 @@ struct SettingsActions {
     var setPauseForCalls: (Bool) -> Void = { _ in }
     var setCallMediaMode: (CallMediaMode) -> Void = { _ in }
     var setCallMediaRestoration: (CallMediaRestoration) -> Void = { _ in }
-    var setManualCall: (Bool) -> Void = { _ in }
     var checkCallMediaRecovery: () -> Void = {}
     var restoreCallMediaSound: () -> Void = {}
     var setRingForCalls: (Bool) -> Void = { _ in }
@@ -382,10 +380,9 @@ struct SettingsActions {
     var openMessages: (String?, Int?) -> Void = { _, _ in }
     /// Settings > Calls > Calls window.
     var setCallsSim: (CallsSimPreference) -> Void = { _ in }
-    var setCallsShowWhatsApp: (Bool) -> Void = { _ in }
+    var setCallsDefaultTab: (CallsTab) -> Void = { _ in }
     var setCallsMacContacts: (Bool) -> Void = { _ in }
     var setCallsRecentCount: (Int) -> Void = { _ in }
-    var openCalls: () -> Void = {}
     var setSettingsSync: (Bool) -> Void = { _ in }
     var setSettingsSyncForDevice: (String, Bool) -> Void = { _, _ in }
     /// Choose what syncs.
@@ -1350,7 +1347,6 @@ struct RingForCallsToggle: View {
 
     var body: some View {
         SettingsToggle(title: L10n.text("settings.calls.ring", fallback: "Ring for incoming calls"),
-                       info: L10n.text("settings.calls.ring.detail", fallback: "A soft ring repeats until you answer, decline or hide the call."),
                        divider: divider, isOn: model.ringForCalls, set: actions.setRingForCalls)
     }
 }
@@ -1362,7 +1358,7 @@ struct PauseForCallsToggle: View {
 
     var body: some View {
         SettingsToggle(title: L10n.text("settings.media.pauseForCalls", fallback: "Pause media during phone calls"),
-                       info: L10n.text("settings.media.pauseForCalls.detail", fallback: "Playback stays paused after the call; resume it when ready."),
+                       info: L10n.text("settings.media.pauseForCalls.detail", fallback: "When Quiet media doesn’t handle a phone call, pause the selected player on this Mac. Resume playback manually after the call."),
                        divider: divider, isOn: model.pauseForCalls, set: actions.setPauseForCalls)
     }
 }
@@ -1934,7 +1930,6 @@ struct LiveSettingsView: View {
         model.pauseForCalls = media.pauseForCalls
         model.callMediaMode = settings.callMediaMode
         model.callMediaRestoration = settings.callMediaRestoration
-        model.callMediaManual = pairing.callMedia.manualActive
         model.callMediaStatuses = Dictionary(uniqueKeysWithValues: pairing.trustedDevices.map { ($0.id, pairing.callMedia.resultSummary($0.id)) })
         model.callMediaRecovery = pairing.callMedia.recoveryItems
         model.callMediaCanRestoreSound = pairing.callMedia.canRestoreSound
@@ -1995,9 +1990,10 @@ struct LiveSettingsView: View {
         model.smsEnabled = settings.smsEnabled
         model.smsKeepOnMac = settings.smsKeepOnMac
         model.smsPhone = pairing.textMessagesDisplay
-        model.callsWindow = CallsWindowSettings(sim: settings.callsSim, showWhatsApp: settings.callsShowWhatsApp,
+        model.callsWindow = CallsWindowSettings(defaultTab: settings.callsDefaultTab,
+                                                sim: settings.callsSim,
                                                 includeMacContacts: settings.callsMacContacts,
-                                                recentCount: settings.callsRecentCount, whatsAppOnMac: WhatsAppOnMac.isInstalled)
+                                                recentCount: settings.callsRecentCount)
         model.macDevices = Set(model.rings.filter { $0.platform == "macos" }.compactMap(\.deviceID))
             .union(pairing.connectedPhones.filter { $0.state.remoteHandoffTakeover }.map(\.id))
         model.settingsSyncEnabled = settingsSync.enabled
@@ -2071,10 +2067,9 @@ struct LiveSettingsView: View {
         actions.deleteMessages = { pairing.deleteTextMessagesOnMac() }
         actions.openMessages = { phoneID, threadID in MessagesWindowController.show(pairing: pairing, phoneID: phoneID, threadID: threadID) }
         actions.setCallsSim = { settings.setCallsSim($0) }
-        actions.setCallsShowWhatsApp = { settings.setCallsShowWhatsApp($0) }
+        actions.setCallsDefaultTab = { settings.setCallsDefaultTab($0) }
         actions.setCallsMacContacts = { settings.setCallsMacContacts($0) }
         actions.setCallsRecentCount = { settings.setCallsRecentCount($0) }
-        actions.openCalls = { CallsWindowController.show(pairing: pairing) }
         actions.setSettingsSync = { settingsSync.setEnabled($0) }
         actions.setSettingsSyncForDevice = { id, on in settingsSync.setEnabled(on, for: id) }
         actions.setSyncs = { key, on in settingsSync.setSyncs(key, on) }
@@ -2171,7 +2166,6 @@ struct LiveSettingsView: View {
         actions.setPauseForCalls = { media.pauseForCalls = $0 }
         actions.setCallMediaMode = { settings.setCallMediaMode($0) }
         actions.setCallMediaRestoration = { settings.setCallMediaRestoration($0) }
-        actions.setManualCall = { pairing.callMedia.setManualCall($0) }
         actions.checkCallMediaRecovery = { pairing.callMedia.checkSoundRecovery() }
         actions.restoreCallMediaSound = { pairing.callMedia.restoreSoundNow() }
         actions.setRingForCalls = { enabled in

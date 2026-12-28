@@ -190,8 +190,7 @@ final class ContinoidSettings: ObservableObject {
     @Published private(set) var smsKeepOnMac: Bool
     /// Settings > Calls > Calls window > Call from: Ask each time (default), SIM 1 or SIM 2.
     @Published private(set) var callsSim: CallsSimPreference
-    /// Settings > Calls > Calls window > Show WhatsApp calls. On by default.
-    @Published private(set) var callsShowWhatsApp: Bool
+    @Published private(set) var callsDefaultTab: CallsTab
     /// Settings > Calls > Calls window > Include contacts from this Mac. On by default.
     @Published private(set) var callsMacContacts: Bool
     /// Settings > Calls > Calls window > Recent calls: how many the window lists (10, 20 or 50; 20 by default).
@@ -286,7 +285,7 @@ final class ContinoidSettings: ObservableObject {
         smsEnabled = storedDefaults.bool(forKey: "settings.sms.enabled")
         smsKeepOnMac = storedDefaults.object(forKey: "settings.sms.keepOnMac") as? Bool ?? true
         callsSim = CallsSimPreference(rawValue: storedDefaults.string(forKey: "settings.calls.window.sim") ?? "") ?? .ask
-        callsShowWhatsApp = storedDefaults.object(forKey: "settings.calls.window.whatsapp") as? Bool ?? true
+        callsDefaultTab = CallsTab(rawValue: storedDefaults.string(forKey: "settings.calls.window.defaultTab") ?? "") ?? .recent
         callsMacContacts = storedDefaults.object(forKey: "settings.calls.window.macContacts") as? Bool ?? true
         callsRecentCount = (storedDefaults.object(forKey: "settings.calls.window.recents") as? Int).flatMap { Self.callsRecentChoices.contains($0) ? $0 : nil } ?? 20
         let awayChoice = storedDefaults.object(forKey: "settings.connect.away") as? Bool
@@ -367,9 +366,9 @@ final class ContinoidSettings: ObservableObject {
         callsSim = preference
     }
 
-    func setCallsShowWhatsApp(_ show: Bool) {
-        defaults.set(show, forKey: "settings.calls.window.whatsapp")
-        callsShowWhatsApp = show
+    func setCallsDefaultTab(_ tab: CallsTab) {
+        defaults.set(tab.rawValue, forKey: "settings.calls.window.defaultTab")
+        callsDefaultTab = tab
     }
 
     func setCallsMacContacts(_ on: Bool) {

@@ -63,6 +63,7 @@ struct DialerPhoneStatus: Equatable {
     var recents: DialerAccess
     var whatsApp: Bool
     var sims: [SmsSim]
+    var browseContacts = false
 
     /// Every call waits for a tap on the phone.
     var callsWaitForTap: Bool { confirm || !place }
@@ -92,6 +93,7 @@ struct DialerContactsResult: Equatable {
     let requestID: String
     let contacts: [DialerContact]
     let error: String?
+    var nextOffset: Int?
 }
 
 enum RecentCallType: String, Equatable {
@@ -211,7 +213,8 @@ func decodeDialerStatus(_ data: Data) -> DialerPhoneStatus? {
         }
     default: return nil
     }
-    return DialerPhoneStatus(place: place, confirm: confirm, contacts: contacts, recents: recents, whatsApp: whatsApp, sims: sims)
+    return DialerPhoneStatus(place: place, confirm: confirm, contacts: contacts, recents: recents, whatsApp: whatsApp, sims: sims,
+                             browseContacts: jsonBool(object["browseContacts"]) == true)
 }
 
 func decodeDialerContact(_ value: Any?) -> DialerContact? {
@@ -278,7 +281,8 @@ func decodeDialerContactsResult(_ data: Data) -> DialerContactsResult? {
           let requestID = smsRequestID(object["requestId"]),
           let list = object["contacts"] as? [Any], list.count <= DialerLimits.contacts else { return nil }
     if let error = dialerError(object["error"]) { return DialerContactsResult(requestID: requestID, contacts: [], error: error) }
-    return DialerContactsResult(requestID: requestID, contacts: list.compactMap(decodeDialerContact), error: nil)
+    let next = nonNegative(object["nextOffset"]).flatMap { $0 <= 100_000 ? $0 : nil }
+    return DialerContactsResult(requestID: requestID, contacts: list.compactMap(decodeDialerContact), error: nil, nextOffset: next)
 }
 
 func decodeRecentCall(_ value: Any?) -> RecentCall? {
@@ -458,28 +462,26 @@ func recentMatches(_ call: RecentCall, query: String) -> Bool {
     return callsNameMatches(name, query: trimmed)
 }
 
-/// The list for [query]: recent calls and this Mac's contacts when nothing is typed; otherwise a row
+enum CallsTab: String, CaseIterable { case recent, phone, contacts }
+
+/// With no query, show just the selected tab. Search covers all three tabs, with a row
 /// to call a typed number, the phone's matching contacts, this Mac's matching contacts, then matching
 /// recent calls. A number already shown is not listed twice, so a person on both devices appears once.
 /// The history shows each call, including multiple calls to the same number. Search results
 /// retain the most recent call per number because they are used to choose a number to dial.
 func callsRows(query: String, contacts: [DialerContact], localContacts: [MacContact] = [],
-               recents: [RecentCall], limit: Int) -> [CallsRow] {
+               recents: [RecentCall], limit: Int, tab: CallsTab = .recent) -> [CallsRow] {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    let history = recents.prefix(limit)
     var seen = Set<String>()
-    let newestRecents = recents.filter { call in
-        let key = call.address.isEmpty ? "id:\(call.id)" : dialerDigits(call.address)
-        return seen.insert(key).inserted
-    }
     if trimmed.isEmpty {
-        var rows = Array(recents.prefix(limit)).map(CallsRow.recent)
-        var shown = Set(rows.compactMap(\.number).map(dialerDigits))
-        rows += localContacts.prefix(max(0, limit - rows.count)).compactMap { contact in
+        if tab == .recent { return history.map(CallsRow.recent) }
+        if tab == .phone { return contacts.map(CallsRow.contact) }
+        return localContacts.compactMap { contact in
             guard let first = contact.numbers.first else { return nil }
-            guard shown.insert(dialerDigits(first.address)).inserted else { return nil }
+            guard seen.insert(dialerDigits(first.address)).inserted else { return nil }
             return CallsRow.local(contact)
         }
-        return rows
     }
     var rows: [CallsRow] = []
     // The number as typed (the phone normalises it); a recent call to exactly that number is the same row.
@@ -489,13 +491,16 @@ func callsRows(query: String, contacts: [DialerContact], localContacts: [MacCont
         shown.insert(dialerDigits(trimmed))
     }
     rows += contacts.map(CallsRow.contact)
-    rows += localContacts.prefix(max(0, limit - rows.count)).compactMap { contact in
+    rows += localContacts.compactMap { contact in
         guard let first = contact.numbers.first else { return nil }
         guard shown.insert(dialerDigits(first.address)).inserted else { return nil }
         return CallsRow.local(contact)
     }
-    rows += newestRecents.filter { recentMatches($0, query: trimmed) && !shown.contains(dialerDigits($0.address)) }
-        .prefix(limit).map(CallsRow.recent)
+    rows += history.filter { call in
+        let digits = dialerDigits(call.address)
+        let key = call.address.isEmpty ? "id:\(call.id)" : digits
+        return seen.insert(key).inserted && !shown.contains(digits) && recentMatches(call, query: trimmed)
+    }.map(CallsRow.recent)
     return rows
 }
 

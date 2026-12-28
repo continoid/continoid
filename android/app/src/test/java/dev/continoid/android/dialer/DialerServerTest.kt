@@ -25,6 +25,7 @@ class DialerServerTest {
         var contactsRead = 0
 
         override fun whatsAppInstalled() = whatsApp
+        override fun browseContacts(offset: Int) = ContactPage(contacts(""), mapOf(7L to offset), offset + 1)
         override fun sims() = sims
         override fun contacts(query: String): List<DialerContact> {
             contactsRead++
@@ -132,6 +133,25 @@ class DialerServerTest {
         assertTrue(phone.opened.isEmpty())
     }
 
+    @Test fun browsingRequiresAnExplicitOffsetAndContactAccess() {
+        val payload = JSONObject().put("version", 1).put("requestId", "5b6c7d8e-9f01-4a2b-8c3d-4e5f60718293").put("query", "")
+        fun decode() = decodeDialerRequest(DialerKinds.CONTACTS, payload.toString().toByteArray())
+        assertEquals(null, decode())
+        payload.put("browseOffset", -1)
+        assertEquals(null, decode())
+        payload.put("browseOffset", 20)
+        val request = decode() as DialerRequest.Contacts
+        server.handle("mac", request)
+        assertEquals(21, sent.last().third.getInt("nextOffset"))
+        assertEquals(1, sent.last().third.getJSONArray("contacts").length())
+        phone.contactsAccess = Access.OFF
+        server.handle("mac", request)
+        assertEquals("permission", sent.last().third.getString("error"))
+        assertEquals(1, phone.contactsRead)
+        payload.put("query", "Ann")
+        assertEquals(null, decode())
+    }
+
     @Test fun readsFollowPermissionsAndLimits() {
         server.handle("mac", DialerRequest.Contacts("5b6c7d8e-9f01-4a2b-8c3d-4e5f60718293", "Ann"))
         assertEquals(1, sent.last().third.getJSONArray("contacts").length())
@@ -145,6 +165,18 @@ class DialerServerTest {
         repeat(DialerLimiter.RECENTS_PER_WINDOW + 1) { server.handle("mac", DialerRequest.Recents("5b6c7d8e-9f01-4a2b-8c3d-4e5f60718293", 20)) }
         assertEquals("rate_limited", sent.last().third.getString("error"))
         assertEquals(1, phone.contactsRead)
+    }
+
+    @Test fun renewedMacFeatureMapResendsUnchangedStatusOnlyToThatMac() {
+        allowed.add("other")
+        server.refresh()
+        sent.clear()
+        server.peerReady("mac")
+        server.refresh()
+        val (device, kind, payload) = sent.single()
+        assertEquals("mac", device)
+        assertEquals(DialerKinds.STATUS, kind)
+        assertEquals("on", payload.getString("recents"))
     }
 
     @Test fun statusSaysWhatThePhoneAllows() {

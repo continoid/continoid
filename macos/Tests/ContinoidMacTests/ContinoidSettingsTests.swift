@@ -58,6 +58,34 @@ final class ContinoidSettingsTests: XCTestCase {
     }
 
     @MainActor
+    func testCallsDefaultTabSurvivesReloadAndAppliesOnNextOpen() throws {
+        let suite = "CallsDefaultTab.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = ContinoidSettings(defaults: defaults)
+        XCTAssertEqual(settings.callsDefaultTab, .recent)
+        let selection = CallsSelection()
+        for tab in CallsTab.allCases {
+            settings.setCallsDefaultTab(tab)
+            let reloaded = ContinoidSettings(defaults: defaults)
+            XCTAssertEqual(reloaded.callsDefaultTab, tab)
+            selection.open(defaultTab: reloaded.callsDefaultTab)
+            selection.selectPhone("phone-\(tab.rawValue)")
+            XCTAssertEqual(selection.tab, tab)
+            let other: CallsTab = tab == .contacts ? .recent : .contacts
+            selection.tab = other
+            selection.open(defaultTab: tab)
+            XCTAssertEqual(selection.tab, other, "Refocusing an open window preserves the current tab")
+            selection.close()
+            selection.open(defaultTab: reloaded.callsDefaultTab)
+            XCTAssertEqual(selection.tab, tab)
+            selection.close()
+        }
+        defaults.set("unknown", forKey: "settings.calls.window.defaultTab")
+        XCTAssertEqual(ContinoidSettings(defaults: defaults).callsDefaultTab, .recent)
+    }
+
+    @MainActor
     func testActivitySharingDefaultsOnAndAnExplicitOffSurvivesReload() {
         let settings = ContinoidSettings()
         XCTAssertTrue(settings.shareActivityStatus)

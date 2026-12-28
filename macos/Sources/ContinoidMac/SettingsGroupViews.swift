@@ -404,7 +404,6 @@ struct CallsCard: View {
             if model.showsDeviceChoices {
                 DeviceChoicesRow(feature: SettingsCardID.calls.title, chips: DeviceChoices.feature(.calls, model, actions))
             }
-        } more: {
             PhoneLinksRow(status: model.phoneLinkStatus, use: actions.usePhoneLinks)
             PauseForCallsToggle(model: model, actions: actions)
             ShortcutsCard(model: model, actions: actions, only: [.call])

@@ -2863,7 +2863,12 @@ from a Mac, by either route, is an entry in the phone's activity stream.
 
 **Contacts and recent calls.** `dialer.contacts` searches by name or number with the provider's own
 filter and answers at most 20 contacts, each with up to 8 numbers and its WhatsApp rows (the row IDs
-the Mac sends back in `dialer.call`, and the WhatsApp number). `dialer.recents` reads the newest
+the Mac sends back in `dialer.call`, and the WhatsApp number). A phone that sends
+`browseContacts: true` in `dialer.status` also supports browsing under the same Contacts grant.
+Opening Phone contacts requests an empty query and `browseOffset: 0`. For subsequent pages the
+Mac uses the returned `nextOffset` on demand. This is a provider row offset, since a single
+contact can have several numbers. An absent offset ends the list. Each page uses the existing
+contact count, byte and rate limits. `dialer.recents` reads the newest
 calls from `CallLog.Calls` (at most 50), with the type, time, duration and the SIM. Both are read
 when the Mac asks; nothing is kept on the phone, and the Mac keeps results only in memory while the
 window is open. Names and numbers are never logged on either side.

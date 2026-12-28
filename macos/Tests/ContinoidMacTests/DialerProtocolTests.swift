@@ -135,6 +135,16 @@ final class DialerProtocolTests: XCTestCase {
         XCTAssertNil(CallsRow.recent(recents[3]).number, "a private number cannot be called back")
     }
 
+    func testWhatsAppCallsRequireTheMacAppAndPhoneSupport() {
+        var model = CallsModel()
+        model.status = DialerPhoneStatus(place: true, confirm: false, contacts: .on, recents: .on, whatsApp: true, sims: [])
+        XCTAssertFalse(model.whatsAppAvailable)
+        model.whatsAppOnMac = true
+        XCTAssertTrue(model.whatsAppAvailable)
+        model.status?.whatsApp = false
+        XCTAssertFalse(model.whatsAppAvailable)
+    }
+
     func testTypingANumberOffersItFirstThenContactsThenOtherMatches() {
         let rows = callsRows(query: "98765", contacts: [anna], recents: recents, limit: 20)
         XCTAssertEqual(rows.map(\.id), ["n:98765", "c:7"], "Anna's recent calls are her contact row")

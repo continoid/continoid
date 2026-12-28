@@ -12,6 +12,11 @@ import Foundation
 /// One phone as the Calls window knows it.
 struct CallsPhoneData: Equatable {
     var status: DialerPhoneStatus?
+    var checkingStatus = false
+    var directory: [DialerContact] = []
+    var nextOffset: Int?
+    var loadingContacts = false
+    var directoryError = false
     var recents: [RecentCall] = []
     var recentsLoaded = false
     var recentsError: String?
@@ -74,6 +79,8 @@ final class PhoneCalls: ObservableObject {
     var send: (_ phoneID: String, _ kind: String, _ payload: [String: Any]) -> Bool = { _, _, _ in false }
     /// The Calls window is on here and on the phone for each other, and the phone is connected.
     var isAvailable: (_ phoneID: String) -> Bool = { _ in false }
+    /// Reannounce the Mac's capabilities to this phone so it sends a fresh dialer.status.
+    var requestStatus: (_ phoneID: String) -> Void = { _ in }
     /// Settings > Calls > Calls window > Recent calls.
     var recentCount: () -> Int = { 20 }
     var now: () -> Date = Date.init
@@ -84,23 +91,51 @@ final class PhoneCalls: ObservableObject {
 
     private enum Pending: Equatable {
         case contacts(phoneID: String, query: String)
+        case browse(phoneID: String, offset: Int)
         case recents(phoneID: String)
         case call(phoneID: String, target: CallsTarget)
 
         var phoneID: String {
             switch self {
-            case let .contacts(id, _), let .recents(id), let .call(id, _): id
+            case let .contacts(id, _), let .browse(id, _), let .recents(id), let .call(id, _): id
             }
         }
     }
 
     private var pending: [String: Pending] = [:]
+    private var statusChecks: [String: UUID] = [:]
     private var searchGeneration = 0
+    private var searchPhoneID: String?
     private var lastCallAt: Date?
 
     func data(_ phoneID: String) -> CallsPhoneData { phones[phoneID] ?? CallsPhoneData() }
 
     // MARK: Lifecycle
+
+    func clearContacts(_ phoneID: String) {
+        if searchPhoneID == phoneID {
+            searchGeneration += 1
+            searchPhoneID = nil
+            contacts = []
+            contactsQuery = ""
+            contactsError = nil
+            searching = false
+        }
+        for (id, request) in pending where request.phoneID == phoneID {
+            switch request {
+            case .browse, .contacts: pending.removeValue(forKey: id)
+            default: break
+            }
+        }
+        if phones[phoneID] != nil {
+            update(phoneID) {
+                $0.directory = []
+                $0.nextOffset = nil
+                $0.loadingContacts = false
+                $0.directoryError = false
+            }
+        }
+    }
 
     /// The phone stopped allowing this Mac, or this Mac turned the window off: what was kept goes.
     func forget(_ phoneID: String) {
@@ -110,6 +145,7 @@ final class PhoneCalls: ObservableObject {
     }
 
     func deleteAll() {
+        statusChecks.removeAll()
         for id in Array(phones.keys) { forget(id) }
         pending.removeAll()
         contacts = []
@@ -121,6 +157,8 @@ final class PhoneCalls: ObservableObject {
 
     /// The session ended: requests in flight are dropped; the status goes until the phone sends it again.
     func disconnected(_ phoneID: String) {
+        clearContacts(phoneID)
+        statusChecks.removeValue(forKey: phoneID)
         for (id, request) in pending where request.phoneID == phoneID {
             pending.removeValue(forKey: id)
             if case .call = request { calling = nil }
@@ -128,11 +166,46 @@ final class PhoneCalls: ObservableObject {
         }
         guard var phone = phones[phoneID] else { return }
         phone.status = nil
+        phone.checkingStatus = false
         phone.loadingRecents = false
         phones[phoneID] = phone
     }
 
     // MARK: Requests
+
+    /// A status arriving before the phone's grant is discarded by the transport. Give the
+    /// normal handshake time to finish, then ask once if the status is still missing.
+    func granted(_ phoneID: String) {
+        guard isAvailable(phoneID), data(phoneID).status == nil, statusChecks[phoneID] == nil else { return }
+        let token = UUID()
+        statusChecks[phoneID] = token
+        schedule(1) { [weak self] in
+            guard let self, self.statusChecks[phoneID] == token else { return }
+            self.statusChecks.removeValue(forKey: phoneID)
+            self.refreshRecents(phoneID)
+        }
+    }
+
+    /// Opening the window or pressing Refresh can recover a missed status. Only a
+    /// confirmed "on" may request history. A new status starts the load in receive().
+    func refreshRecents(_ phoneID: String) {
+        guard isAvailable(phoneID) else { return }
+        let phone = data(phoneID)
+        if phone.status?.recents == .on {
+            loadRecents(phoneID)
+            return
+        }
+        guard !phone.checkingStatus, phone.status?.recents != .unavailable else { return }
+        let token = UUID()
+        statusChecks[phoneID] = token
+        update(phoneID) { $0.checkingStatus = true }
+        requestStatus(phoneID)
+        schedule(Self.requestTimeout) { [weak self] in
+            guard let self, self.statusChecks[phoneID] == token else { return }
+            self.statusChecks.removeValue(forKey: phoneID)
+            self.update(phoneID) { $0.checkingStatus = false }
+        }
+    }
 
     /// Recent calls, when the window opens or after a call.
     func loadRecents(_ phoneID: String) {
@@ -150,8 +223,28 @@ final class PhoneCalls: ObservableObject {
         schedule(2) { [weak self] in self?.loadRecents(phoneID) }
     }
 
+    /// A page is only requested from the selected phone after the user opens Phone contacts.
+    func browseContacts(_ phoneID: String, more: Bool = false) {
+        let phone = data(phoneID)
+        guard isAvailable(phoneID), phone.status?.contacts == .on, phone.status?.browseContacts == true,
+              !phone.loadingContacts, !more || phone.nextOffset != nil else { return }
+        let offset = more ? (phone.nextOffset ?? 0) : 0
+        let id = newRequestID()
+        var payload = DialerRequests.contacts(requestID: id, query: "", includePhotos: true)
+        payload["browseOffset"] = offset
+        guard send(phoneID, DialerKinds.contacts, payload) else {
+            update(phoneID) { $0.directoryError = true }
+            return
+        }
+        pending[id] = .browse(phoneID: phoneID, offset: offset)
+        update(phoneID) { $0.loadingContacts = true; $0.directoryError = false }
+        expire(id)
+    }
+
     /// What was typed changed: the phone is asked a moment after typing stops; an empty search clears.
     func search(_ query: String, phoneID: String) {
+        if let old = searchPhoneID, old != phoneID { clearContacts(old) }
+        searchPhoneID = phoneID
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         searchGeneration += 1
         let generation = searchGeneration
@@ -167,7 +260,8 @@ final class PhoneCalls: ObservableObject {
         }
         searching = true
         schedule(Self.searchDelay) { [weak self] in
-            guard let self, generation == self.searchGeneration else { return }
+            guard let self, generation == self.searchGeneration, self.isAvailable(phoneID),
+                  self.data(phoneID).status?.contacts == .on else { return }
             let requestID = self.newRequestID()
             guard self.send(phoneID, DialerKinds.contacts, DialerRequests.contacts(requestID: requestID, query: trimmed, includePhotos: true)) else {
                 self.searching = false
@@ -212,6 +306,8 @@ final class PhoneCalls: ObservableObject {
                 self.notice = CallsNotice(id: requestID, phoneID: phoneID, kind: .noAnswer)
             case .contacts:
                 self.searching = false
+            case let .browse(phoneID, _):
+                self.update(phoneID) { $0.loadingContacts = false; $0.directoryError = true }
             case let .recents(phoneID):
                 self.update(phoneID) { $0.loadingRecents = false; $0.recentsError = "timeout" }
             }
@@ -232,7 +328,11 @@ final class PhoneCalls: ObservableObject {
         switch kind {
         case DialerKinds.status:
             guard let status = decodeDialerStatus(data) else { return }
+            statusChecks.removeValue(forKey: phoneID)
             let first = phones[phoneID]?.status == nil
+            if status.contacts != .on || (!status.browseContacts && phones[phoneID]?.status?.browseContacts == true) {
+                clearContacts(phoneID)
+            }
             if status.recents != .on {
                 for (id, request) in pending where request == .recents(phoneID: phoneID) {
                     pending.removeValue(forKey: id)
@@ -240,6 +340,7 @@ final class PhoneCalls: ObservableObject {
             }
             update(phoneID) { phone in
                 phone.status = status
+                phone.checkingStatus = false
                 if status.recents != .on {
                     phone.recents = []
                     phone.recentsLoaded = false
@@ -250,7 +351,25 @@ final class PhoneCalls: ObservableObject {
             if first || !self.data(phoneID).recentsLoaded { loadRecents(phoneID) }
         case DialerKinds.contactsResult:
             guard let result = decodeDialerContactsResult(data),
-                  case let .contacts(owner, query)? = pending[result.requestID], owner == phoneID else { return }
+                  let request = pending[result.requestID], request.phoneID == phoneID else { return }
+            if case let .browse(_, offset) = request {
+                pending.removeValue(forKey: result.requestID)
+                update(phoneID) { phone in
+                    phone.loadingContacts = false
+                    phone.directoryError = result.error != nil
+                    if result.error == "permission" || result.error == "disabled" {
+                        phone.directory = []
+                        phone.nextOffset = nil
+                    }
+                    guard result.error == nil else { return }
+                    if offset == 0 { phone.directory = [] }
+                    var seen = Set(phone.directory.map(\.id))
+                    phone.directory += result.contacts.filter { seen.insert($0.id).inserted }
+                    phone.nextOffset = result.nextOffset.flatMap { $0 > offset ? $0 : nil }
+                }
+                return
+            }
+            guard case let .contacts(_, query) = request else { return }
             pending.removeValue(forKey: result.requestID)
             contacts = result.contacts
             contactsQuery = query

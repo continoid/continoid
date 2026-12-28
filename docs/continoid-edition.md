@@ -376,16 +376,18 @@ recent calls and SIM choice; each contact gets Call plus WhatsApp voice and vide
 stays on the phone. Wire format: `dialer_draft1` in `docs/protocol.md`; permissions and Play position
 in [sms-call-policy.md](sms-call-policy.md).
 
-- **Off until chosen, per device on both sides.** Phone: Settings > Calls > Calls window, then each
-  Mac under "Macs that can call" (or its device page). Mac: Settings > Calls > Calls window, then each
-  phone, or Turn On in the window itself. The phone asks for Phone, Contacts and Call history only
-  when the window is turned on. Protocol 2 only; agent devices never get it.
-- **Keyboard first.** Type digits or a name; the arrows move through the list; Return calls;
-  Option-Return is a WhatsApp call and Shift-Option-Return a WhatsApp video call; Command-1 and
-  Command-2 pick the SIM; Escape clears, then closes. Opens from the menu bar panel and Settings.
-- **Defaults you can change (Mac, Settings > Calls > Calls window):** Call from (Ask each time, SIM 1,
-  SIM 2; Ask each time by default, and a phone with one SIM never asks), Show WhatsApp calls (on),
-  Recent calls (last 10, 20 or 50; 20). Phone: Ask on this phone first (off).
+- **Phone permissions.** On Android, open Settings > Device > Calls window, enable the feature
+  and allow the Mac. The phone asks for Phone, Contacts and Call history separately. The Mac
+  supports the feature automatically. It requires protocol 2 and excludes agent devices.
+- **Keyboard shortcuts.** Open Calls from the Mac menu bar panel. Type digits or a name, move
+  through the results with the arrow keys and press Return to call. Command-1 and Command-2
+  select a SIM. Escape clears the search, then closes the window.
+- **WhatsApp.** With WhatsApp installed on the Mac, right-click a number to open a chat.
+  For supported phone contacts, Option-Return starts a WhatsApp voice call through the phone
+  and Shift-Option-Return starts a video call.
+- **Preferences.** In Mac Settings > Device > Calls window, choose the SIM, whether to include
+  Mac contacts and how many recent calls to list (10, 20 or 50, default 20). The phone can
+  ask for confirmation before calling.
 - **Never silent on the phone.** Every call from a Mac opens the phone's call screen or waits for a
   tap on a notification, and is an entry in the activity stream. Emergency numbers are refused.
 - **Privacy.** Contacts and recent calls are read when the Mac asks and kept on the Mac in memory only.

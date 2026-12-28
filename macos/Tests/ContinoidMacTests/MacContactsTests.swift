@@ -30,11 +30,19 @@ final class MacContactsTests: XCTestCase {
         XCTAssertEqual(MacContactsStore.matching([anna, rohan], query: "ann", limit: 1).count, 1)
     }
 
-    func testEmptyQueryListsRecentsThenMacContacts() {
+    func testHistoryAndMacContactsHaveSeparateTabsAndLimits() {
         let anna = contact("mac-1", "Anna Kapoor", ["+91 98765 43210"])
-        let rows = callsRows(query: "", contacts: [], localContacts: [anna],
-                             recents: [recent(3, "+91 7946 0000", "Rohan")], limit: 20)
-        XCTAssertEqual(rows.map(\.id), ["r:3", "l:mac-1"])
+        let rohan = contact("mac-2", "Rohan", ["+91 7946 0000"])
+        let history = [recent(3, "+91 7946 0000", "Rohan"), recent(2, "987654", "Bob")]
+        func rows(_ tab: CallsTab, query: String = "") -> [String] {
+            callsRows(query: query, contacts: [], localContacts: [anna, rohan],
+                      recents: history, limit: 1, tab: tab).map(\.id)
+        }
+        XCTAssertEqual(rows(.recent), ["r:3"])
+        XCTAssertEqual(rows(.contacts), ["l:mac-1", "l:mac-2"])
+        XCTAssertEqual(rows(.recent, query: "a"), rows(.contacts, query: "a"))
+        XCTAssertTrue(callsRows(query: "", contacts: [], localContacts: [anna],
+                                recents: [], limit: 20, tab: .recent).isEmpty)
     }
 
     func testANumberOnThePhoneIsNotListedTwice() {

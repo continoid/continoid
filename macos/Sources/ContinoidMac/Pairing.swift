@@ -923,6 +923,11 @@ final class PairingCoordinator: ObservableObject {
             return self.sendQuickPayload(kind: kind, payload: payload, to: current)
         }
         phoneCalls.isAvailable = { [weak self] id in self?.callsAvailable(for: id) == true }
+        phoneCalls.requestStatus = { [weak self] id in
+            guard let self, self.callsAvailable(for: id), let current = self.registry.session(for: id) else { return }
+            // Android replies to each negotiated features.update with its current dialer.status.
+            self.sendFeatureState(to: current)
+        }
         phoneCalls.recentCount = { [weak self] in self?.settings.callsRecentCount ?? 20 }
         remoteInput.isAllowed = { [weak self] id in self?.isFeatureAvailable(.remoteInput, for: id) == true }
         remoteInput.send = { [weak self] id, kind, payload in
@@ -3912,6 +3917,7 @@ final class PairingCoordinator: ObservableObject {
                 let phoneControl = decodeFeatureFlag(plaintext, phoneControlFeatureKey)
                 let phoneQuiet = PhoneQuietAvailability(featureState: plaintext)
                 let previouslySupportedDeviceName = registry.state(for: phoneID)?.remoteDeviceName == true
+                let hadDialer = callsAvailable(for: phoneID)
                 let remoteDeviceName = decodeFeatureFlag(plaintext, deviceNameFeatureKey)
                 // Remembered only with both keys: a build that remembers this Mac too (docs/protocol.md "LAN first").
                 lanFirstMemory.record(phoneID, advertised: LanFirstMemory.advertises(plaintext))
@@ -4014,7 +4020,11 @@ final class PairingCoordinator: ObservableObject {
                     textMessages.phoneTurnedOff(phoneID)
                 }
                 // Calls window: a phone that stops allowing this Mac takes its status and lists with it.
-                if !callsAvailable(for: phoneID) { phoneCalls.forget(phoneID) }
+                if !callsAvailable(for: phoneID) {
+                    phoneCalls.forget(phoneID)
+                } else if !hadDialer {
+                    phoneCalls.granted(phoneID)
+                }
                 // Settings sync: a snapshot once both sides show the key, or the end of syncing when one stops.
                 settingsSync.refresh(phoneID)
                 if draftKeys[connectFeatureKey] == true { sendConnectAddresses(to: current) }

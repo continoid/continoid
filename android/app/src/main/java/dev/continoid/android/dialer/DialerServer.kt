@@ -14,6 +14,7 @@ interface DialerPhone {
     fun whatsAppInstalled(): Boolean
     fun sims(): List<SimInfo>
     fun contacts(query: String): List<DialerContact>
+    fun browseContacts(offset: Int): ContactPage
     fun contactPhoto(id: Long): String? = null
     fun recentPhoto(address: String): String? = null
     fun recents(limit: Int): List<RecentCall>
@@ -97,7 +98,7 @@ class DialerServer(
     }
 
     private fun sendStatus(deviceId: String) {
-        val payload = dialerStatusPayload(status())
+        val payload = dialerStatusPayload(status()).put("browseContacts", true)
         val text = payload.toString()
         if (lastStatus[deviceId] == text) return
         if (send(deviceId, DialerKinds.STATUS, payload)) lastStatus[deviceId] = text
@@ -127,9 +128,15 @@ class DialerServer(
 
     private fun contacts(deviceId: String, request: DialerRequest.Contacts) {
         val error = readError(deviceId, phone.contactsAccess, localEnabled(deviceId) && limiter.allowContacts(deviceId))
-        val contacts = if (error == null) runCatching { phone.contacts(request.query) }.getOrDefault(emptyList()) else emptyList()
+        val page = if (error == null && request.browseOffset != null) {
+            runCatching { phone.browseContacts(request.browseOffset) }.getOrElse {
+                send(deviceId, DialerKinds.CONTACTS_RESULT, dialerContactsPayload(request.requestId, emptyList(), "unavailable"))
+                return
+            }
+        } else null
+        val contacts = page?.contacts ?: if (error == null) runCatching { phone.contacts(request.query) }.getOrDefault(emptyList()) else emptyList()
         val photoForContact = if (request.includePhotos) phone::contactPhoto else null
-        send(deviceId, DialerKinds.CONTACTS_RESULT, dialerContactsPayload(request.requestId, contacts, error, photoForContact))
+        send(deviceId, DialerKinds.CONTACTS_RESULT, dialerContactsPayload(request.requestId, contacts, error, photoForContact, page))
     }
 
     private fun recents(deviceId: String, request: DialerRequest.Recents) {

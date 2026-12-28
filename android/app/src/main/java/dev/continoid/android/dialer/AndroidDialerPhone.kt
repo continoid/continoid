@@ -39,6 +39,7 @@ class AndroidDialerPhone(
     override fun whatsAppInstalled(): Boolean = provider.whatsAppInstalled()
     override fun sims(): List<SimInfo> = provider.sims()
     override fun contacts(query: String): List<DialerContact> = provider.contacts(query)
+    override fun browseContacts(offset: Int): ContactPage = provider.browseContacts(offset)
     override fun recentPhoto(address: String): String? = provider.recentPhoto(address)
     override fun contactPhoto(id: Long): String? = provider.contactPhoto(id)
     override fun recents(limit: Int): List<RecentCall> = provider.recents(limit)

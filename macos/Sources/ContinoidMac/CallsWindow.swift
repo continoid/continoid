@@ -29,13 +29,15 @@ enum CallsAvailability: Equatable {
 }
 
 struct CallsModel {
-    static let size = NSSize(width: 780, height: 540)
-    static let minimumSize = NSSize(width: 680, height: 500)
+    static let size = NSSize(width: 820, height: 580)
+    static let minimumSize = NSSize(width: 700, height: 540)
 
     var phones: [CallsPhoneItem] = []
     var phoneID: String?
     var phoneName = ""
     var availability: CallsAvailability = .noPhone
+    /// Basic calling can work before the phone shares its Calls window status.
+    var historyAvailability: CallsAvailability = .noPhone
     var status: DialerPhoneStatus?
     var query = ""
     var rows: [CallsRow] = []
@@ -45,10 +47,13 @@ struct CallsModel {
     var pickedSim: Int?
     /// Two SIMs and none picked: the window asks which one before calling.
     var askingSim: CallsTarget?
-    var showWhatsApp = true
+    var tab: CallsTab = .recent
     var whatsAppOnMac = false
     var calling: CallsTarget?
     var notice: (text: String, good: Bool, id: String)?
+    var hasMoreContacts = false
+    var directoryError = false
+    var showingPhone: Bool { !hasQuery && tab == .phone }
     var searching = false
     var contactsError: String?
     /// Settings > Calls > Calls window > Include contacts from this Mac, and whether it is allowed.
@@ -63,10 +68,13 @@ struct CallsModel {
     var selectedRow: CallsRow? { rows.first { $0.id == selection } ?? rows.first }
     /// What Return calls: the selected row's number.
     var primaryNumber: String? { selectedRow?.number }
-    var whatsAppAvailable: Bool { showWhatsApp && status?.whatsApp == true }
+    var whatsAppAvailable: Bool { whatsAppOnMac && status?.whatsApp == true }
+    var hasQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var showingRecents: Bool { !hasQuery && tab == .recent }
 }
 
 struct CallsActions {
+    var selectTab: (CallsTab) -> Void = { _ in }
     var setQuery: (String) -> Void = { _ in }
     var key: (String) -> Void = { _ in }
     var backspace: () -> Void = {}
@@ -85,7 +93,7 @@ struct CallsActions {
     var openContactsSettings: () -> Void = {}
     var enableMacContacts: () -> Void = {}
     var dismissNotice: () -> Void = {}
-    var refreshRecents: () -> Void = {}
+    var browsePhone: (_ more: Bool) -> Void = { _ in }
 }
 
 // MARK: - Window
@@ -93,12 +101,36 @@ struct CallsActions {
 @MainActor
 final class CallsSelection: ObservableObject {
     @Published var phoneID: String?
+    @Published var tab: CallsTab?
     @Published var query = ""
     @Published var selection: String?
     @Published var pickedSim: Int?
     @Published var askingSim: CallsTarget?
     /// Changes each time the window is shown: the field takes the keyboard.
     @Published var focusToken = 0
+
+    func open(defaultTab: CallsTab) {
+        if tab == nil { tab = defaultTab }
+    }
+
+    func close() {
+        query = ""
+        tab = nil
+        selection = nil
+        askingSim = nil
+    }
+
+    /// Selecting the active tab is also an explicit reload, even when the binding doesn't change.
+    func selectTab(_ newTab: CallsTab, calls: PhoneCalls) {
+        selection = nil
+        tab = newTab
+        guard let phoneID else { return }
+        switch newTab {
+        case .recent: calls.refreshRecents(phoneID)
+        case .phone: calls.browseContacts(phoneID)
+        case .contacts: break
+        }
+    }
 
     func selectPhone(_ id: String?) {
         guard phoneID != id else { return }
@@ -113,6 +145,7 @@ final class CallsSelection: ObservableObject {
 @MainActor
 enum CallsWindowController {
     private static var window: NSWindow?
+    private static weak var client: PhoneCalls?
     private static let delegate = CallsWindowDelegate()
     static let selection = CallsSelection()
 
@@ -126,7 +159,10 @@ enum CallsWindowController {
     }
 
     private static func present(pairing: PairingCoordinator, phoneID: String? = nil) {
+        client = pairing.phoneCalls
+        if let old = selection.phoneID, let phoneID, old != phoneID { client?.clearContacts(old) }
         if let phoneID { selection.selectPhone(phoneID) }
+        selection.open(defaultTab: pairing.observedSettings.callsDefaultTab)
         if window == nil {
             let root = CallsLiveView(pairing: pairing, calls: pairing.phoneCalls, settings: pairing.observedSettings, selection: selection)
             let hosting = NSHostingController(rootView: root)
@@ -135,7 +171,7 @@ enum CallsWindowController {
                                                   content: hosting,
                                                   title: L10n.text("calls.window", fallback: "Calls"),
                                                   size: CallsModel.size,
-                                                  styleMask: [.titled, .closable, .miniaturizable, .resizable])
+                                                  styleMask: ContinoidWindows.splitWindowStyle)
             created.isReleasedWhenClosed = false
             created.contentMinSize = CallsModel.minimumSize
             if !created.setFrameUsingName("ContinoidCallsWindow") { created.center() }
@@ -151,7 +187,11 @@ enum CallsWindowController {
     }
 
     /// Fades out, then orders out; the window is kept for the next show.
-    static func close() { ContinoidWindows.fadeOut(window, duration: 0.15) }
+    static func close() {
+        if let id = selection.phoneID { client?.clearContacts(id) }
+        selection.close()
+        ContinoidWindows.fadeOut(window, duration: 0.15)
+    }
 
     static func owns(_ candidate: NSWindow?) -> Bool { candidate != nil && candidate === window }
 }
@@ -171,6 +211,7 @@ private struct CallsLiveView: View {
     @ObservedObject var settings: ContinoidSettings
     @ObservedObject var selection: CallsSelection
     @StateObject private var macContacts = MacContactsStore()
+    @State private var whatsAppOnMac = false
     @AppStorage("settings.reduceMotion") private var reduceMotion = false
     @State private var keyMonitor: Any?
 
@@ -188,6 +229,12 @@ private struct CallsLiveView: View {
             keyMonitor = nil
         }
         .onChange(of: pairing.callsPhones.map(\.id)) { _ in reconcile() }
+        .onChange(of: phoneID.map(calls.data)?.status) { status in
+            if status?.contacts == .on, status?.browseContacts == true, selection.tab == .phone,
+               selection.query.isEmpty, let phoneID, calls.data(phoneID).directory.isEmpty {
+                calls.browseContacts(phoneID)
+            }
+        }
         .onChange(of: settings.callsRecentCount) { _ in
             if let phoneID { calls.loadRecents(phoneID) }
         }
@@ -199,6 +246,7 @@ private struct CallsLiveView: View {
             Task { await macContacts.prepare(enabled: settings.callsMacContacts) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            whatsAppOnMac = WhatsAppOnMac.isInstalled
             Task { await macContacts.prepare(enabled: settings.callsMacContacts) }
         }
         .onChange(of: calls.notice) { notice in
@@ -210,9 +258,13 @@ private struct CallsLiveView: View {
     private var phoneID: String? { selection.phoneID }
 
     private func reconcile() {
+        whatsAppOnMac = WhatsAppOnMac.isInstalled
         let phones = pairing.callsPhones
         if phones.first(where: { $0.id == selection.phoneID }) == nil { selection.selectPhone(phones.first?.id) }
-        if let phoneID, pairing.callsAvailable(for: phoneID) { calls.loadRecents(phoneID) }
+        if let phoneID {
+            calls.refreshRecents(phoneID)
+            if selection.tab == .phone && selection.query.isEmpty { calls.browseContacts(phoneID) }
+        }
     }
 
     private var model: CallsModel {
@@ -221,22 +273,25 @@ private struct CallsLiveView: View {
         model.phoneID = phoneID
         model.phoneName = model.phones.first { $0.id == phoneID }?.name ?? ""
         model.availability = phoneID.map(pairing.callsWindowAvailability(for:)) ?? .noPhone
+        model.historyAvailability = phoneID.map(pairing.callsAvailability(for:)) ?? .noPhone
         let data = phoneID.map(calls.data) ?? CallsPhoneData()
         model.status = data.status
         model.query = selection.query
-        let contacts = calls.contactsQuery == selection.query.trimmingCharacters(in: .whitespacesAndNewlines) ? calls.contacts : []
-        let rowLimit = data.status == nil ? max(settings.callsRecentCount, 200) : settings.callsRecentCount
-        let localContacts = settings.callsMacContacts ? macContacts.matching(selection.query, limit: 200) : []
+        let matches = data.status?.contacts == .on && calls.contactsQuery == selection.query.trimmingCharacters(in: .whitespacesAndNewlines) ? calls.contacts : []
+        let historyAllowed = data.status?.recents == .on
+        let canBrowseContacts = settings.callsMacContacts && macContacts.access == .authorized
+        model.tab = selection.tab ?? settings.callsDefaultTab
+        let contacts = model.showingPhone ? data.directory : matches
+        let localContacts = canBrowseContacts && (model.hasQuery || model.tab == .contacts) ? macContacts.matching(selection.query, limit: 200) : []
         model.rows = callsRows(query: selection.query, contacts: contacts, localContacts: localContacts,
-                               recents: data.recents, limit: rowLimit)
+                               recents: historyAllowed ? data.recents : [], limit: settings.callsRecentCount, tab: model.tab)
         model.macContactsOn = settings.callsMacContacts
         model.macContactsAccess = macContacts.access
         model.selection = selection.selection
         model.simPreference = settings.callsSim
         model.pickedSim = selection.pickedSim ?? callsInitialSim(preference: settings.callsSim, sims: model.sims)
         model.askingSim = selection.askingSim
-        model.showWhatsApp = settings.callsShowWhatsApp
-        model.whatsAppOnMac = settings.callsShowWhatsApp && WhatsAppOnMac.isInstalled
+        model.whatsAppOnMac = whatsAppOnMac
         if let calling = calls.calling {
             model.calling = calling
         } else if pairing.isCallRequestInFlight {
@@ -251,9 +306,11 @@ private struct CallsLiveView: View {
                 || lowered.contains("valid") || lowered.contains("first") || lowered.contains("time")
             model.notice = (StatusText.localized(status), !bad, "call-status-\(status)")
         }
-        model.searching = calls.searching
+        model.hasMoreContacts = data.nextOffset != nil
+        model.directoryError = data.directoryError
+        model.searching = model.showingPhone ? data.loadingContacts : model.hasQuery && calls.searching
         model.contactsError = calls.contactsError
-        model.recentsLoading = data.loadingRecents
+        model.recentsLoading = data.loadingRecents || data.checkingStatus
         model.recentsError = data.recentsError
         model.now = Date()
         return model
@@ -262,6 +319,10 @@ private struct CallsLiveView: View {
     private var actions: CallsActions {
         var actions = CallsActions()
         actions.setQuery = setQuery
+        actions.selectTab = { selection.selectTab($0, calls: calls) }
+        actions.browsePhone = { more in
+            if let phoneID { calls.browseContacts(phoneID, more: more) }
+        }
         actions.key = { setQuery(selection.query + $0) }
         actions.backspace = { if !selection.query.isEmpty { setQuery(String(selection.query.dropLast())) } }
         actions.select = { selection.selection = $0 }
@@ -283,7 +344,11 @@ private struct CallsLiveView: View {
             send(number, subId: subId)
         }
         actions.cancelSim = { selection.askingSim = nil }
-        actions.selectPhone = { selection.selectPhone($0); reconcile() }
+        actions.selectPhone = { id in
+            if let phoneID, phoneID != id { calls.clearContacts(phoneID) }
+            selection.selectPhone(id)
+            reconcile()
+        }
         actions.openDevices = { pairing.openSettingsPane?(.devices) }
         actions.openContactsSettings = {
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts") {
@@ -295,14 +360,18 @@ private struct CallsLiveView: View {
             calls.dismissNotice()
             pairing.dismissCallStatus()
         }
-        actions.refreshRecents = { if let phoneID { calls.loadRecents(phoneID) } }
         return actions
     }
 
     private func setQuery(_ query: String) {
         selection.query = query
         selection.selection = nil
-        if let phoneID { calls.search(query, phoneID: phoneID) }
+        if let phoneID {
+            calls.search(query, phoneID: phoneID)
+            if query.isEmpty && selection.tab == .phone && calls.data(phoneID).directory.isEmpty {
+                calls.browseContacts(phoneID)
+            }
+        }
     }
 
     private func callNumber(_ number: String) {
@@ -389,12 +458,12 @@ struct CallsView: View {
         return ZStack {
             switch model.availability {
             case .ready:
-                HStack(spacing: 0) {
+                MacSplitView(width: 296, minimum: 280, maximum: 320) {
                     DialPad(model: model, actions: actions, focusToken: focusToken)
-                        .frame(width: 300)
-                        .background { MacVibrancyView(material: .sidebar, blendingMode: .behindWindow).ignoresSafeArea() }
-                    Rectangle().fill(c.ol).frame(width: 1)
+                } detail: {
                     CallsList(model: model, actions: actions)
+                        .frame(minWidth: 365, maxWidth: .infinity, maxHeight: .infinity)
+                        .navigationTitle(L10n.text("calls.window", fallback: "Calls"))
                 }
                 .transition(.opacity)
             default:
@@ -429,8 +498,7 @@ private struct DialPad: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 18)
-            .frame(height: 52)
-            .overlay(alignment: .bottom) { Rectangle().fill(c.olv).frame(height: 1) }
+            .frame(height: 44)
 
             VStack(spacing: 8) {
                 field
@@ -457,8 +525,9 @@ private struct DialPad: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 10)
+            .padding(.horizontal, 17)
+            .padding(.top, 4)
+            .padding(.bottom, 8)
         }
         .onAppear { fieldFocused = true }
         .onChange(of: focusToken) { _ in fieldFocused = true }
@@ -508,23 +577,57 @@ private struct PhoneChip: View {
     }
 }
 
+/// A shared, keyboard-focusable control for sources and SIMs. AppKit supplies the glass.
+private struct CallsChoice: View {
+    let title: String
+    let symbol: String
+    let selected: Bool
+    var stretch = false
+    var textOnly = false
+    let action: () -> Void
+    @Environment(\.brand) private var c
+    @Environment(\.brandReduceMotion) private var reduce
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if !textOnly { Image(systemName: symbol).font(.system(size: 13, weight: .medium)) }
+                Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1)
+            }
+            .foregroundStyle(selected ? c.tbi : c.on)
+            .padding(.horizontal, stretch ? 5 : textOnly ? 8 : 11)
+            .frame(maxWidth: stretch ? .infinity : nil)
+            .frame(height: 30)
+            .background(Capsule().fill(selected ? c.tb : hovered ? c.on.opacity(0.07) : .clear))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .macClickPointer()
+        .onHover { hovered = $0 }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .animation(BrandMotion.animation(BrandMotion.small, reduce: reduce), value: selected)
+    }
+}
+
 private struct SimPicker: View {
     let model: CallsModel
     let actions: CallsActions
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 2) {
             ForEach(Array(model.sims.enumerated()), id: \.element.subId) { index, sim in
                 let name = sim.label.isEmpty ? String(format: L10n.text("calls.sim", fallback: "SIM %d"), sim.slot + 1) : sim.label
-                Toggle(isOn: Binding(get: { model.pickedSim == sim.subId }, set: { actions.pickSim($0 ? sim.subId : nil) })) {
-                    Label(name, systemImage: "\(index + 1).square")
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
+                let selected = model.pickedSim == sim.subId
+                CallsChoice(title: name, symbol: "\(sim.slot + 1).circle" + (selected ? ".fill" : ""), selected: selected, stretch: true) {
+                    actions.pickSim(selected ? nil : sim.subId)
                 }
-                .toggleStyle(.button).macClickPointer()
                 .help(String(format: L10n.text("calls.sim.help", fallback: "Call from this SIM (Command-%d)"), index + 1))
             }
         }
+        .padding(3)
+        .macGlassCapsule(material: .thinMaterial)
     }
 }
 
@@ -596,7 +699,38 @@ private struct SimQuestion: View {
     }
 }
 
-/// The right side: recent calls, or what matches the typing; then a line about call audio.
+extension CallsTab {
+    var title: String {
+        switch self {
+        case .recent: L10n.text("calls.source.recent", fallback: "Recents")
+        case .phone: L10n.text("calls.source.phone", fallback: "Phone contacts")
+        case .contacts: L10n.text("calls.source.mac", fallback: "Mac contacts")
+        }
+    }
+    var help: String {
+        switch self {
+        case .recent: L10n.text("calls.recents", fallback: "Recent calls")
+        case .phone: L10n.text("calls.source.phone", fallback: "Phone contacts")
+        case .contacts: L10n.text("calls.macContacts.title", fallback: "Contacts on this Mac")
+        }
+    }
+    var selectedHelp: String {
+        switch self {
+        case .recent: L10n.text("calls.recents.refresh", fallback: "Refresh call history")
+        case .phone: L10n.text("calls.phone.refresh", fallback: "Refresh phone contacts")
+        case .contacts: help
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .recent: "clock"
+        case .phone: "iphone"
+        case .contacts: "laptopcomputer"
+        }
+    }
+}
+
+/// Browse each source separately. Typing searches all three.
 private struct CallsList: View {
     let model: CallsModel
     let actions: CallsActions
@@ -606,34 +740,28 @@ private struct CallsList: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(headerTitle)
-                    .font(BrandFont.body(13, .semibold)).foregroundStyle(c.on)
-                if model.searching || model.recentsLoading { ProgressView().controlSize(.mini).padding(.leading, 4) }
-                Spacer()
-                if model.status?.recents == .on {
-                    Button(action: actions.refreshRecents) {
-                        Image(systemName: "arrow.clockwise").frame(width: 24, height: 24)
-                    }
-                    .buttonStyle(MacActionStyle())
-                    .disabled(model.recentsLoading)
-                    .opacity(model.recentsLoading ? 0.45 : 1)
-                    .help(L10n.text("calls.recents.refresh", fallback: "Refresh call history"))
-                    .accessibilityLabel(L10n.text("calls.recents.refresh", fallback: "Refresh call history"))
+            HStack(spacing: 6) {
+                if model.hasQuery {
+                    Text(L10n.text("calls.results", fallback: "Results"))
+                        .font(BrandFont.body(13, .semibold)).foregroundStyle(c.on)
+                } else {
+                    tabs
+                }
+                if model.searching || (model.showingRecents && model.recentsLoading) {
+                    ProgressView().controlSize(.mini)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 54)
+            if model.tab == .contacts && !model.hasQuery {
+                if !model.macContactsOn {
+                    macContactsOffBanner
+                } else if model.macContactsAccess == .denied || model.macContactsAccess == .restricted {
+                    macContactsBanner
                 }
             }
-            .padding(.horizontal, 20)
-            .frame(height: 52)
-            .overlay(alignment: .bottom) { Rectangle().fill(c.olv).frame(height: 1) }
-            .padding(.bottom, 8)
-            if model.macContactsOn,
-               model.macContactsAccess == .denied || model.macContactsAccess == .restricted {
-                macContactsBanner
-            } else if !model.macContactsOn {
-                macContactsOffBanner
-            }
-            if !model.rows.isEmpty, model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               let message = recentsMessage {
+            if model.showingRecents, !model.rows.isEmpty, let message = recentsMessage {
                 Text(message)
                     .font(BrandFont.body(11))
                     .foregroundStyle(c.on2)
@@ -656,6 +784,13 @@ private struct CallsList: View {
                     }
                 }
             }
+            if model.showingPhone && !model.searching && (model.hasMoreContacts || model.directoryError) {
+                Button(model.directoryError ? L10n.text("action.retry", fallback: "Try Again") : L10n.text("calls.phone.more", fallback: "Load more contacts")) {
+                    actions.browsePhone(model.hasMoreContacts)
+                }
+                .buttonStyle(PillButtonStyle(kind: .neutral, height: 30))
+                .padding(.vertical, 8)
+            }
             footer
         }
     }
@@ -668,17 +803,24 @@ private struct CallsList: View {
         }
     }
 
-    private var headerTitle: String {
-        guard model.query.trimmingCharacters(in: .whitespaces).isEmpty else {
-            return L10n.text("calls.results", fallback: "Results")
+    private var tabs: some View {
+        ViewThatFits(in: .horizontal) {
+            sourceButtons(compact: false)
+            sourceButtons(compact: true)
         }
-        if model.macContactsOn, model.macContactsAccess == .authorized {
-            if model.status?.recents == .on {
-                return L10n.text("calls.recentsAndContacts", fallback: "Recent calls and contacts")
+    }
+
+    private func sourceButtons(compact: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(CallsTab.allCases, id: \.self) { tab in
+                CallsChoice(title: tab.title, symbol: tab.symbol, selected: model.tab == tab,
+                            textOnly: compact) { actions.selectTab(tab) }
+                    .help(model.tab == tab ? tab.selectedHelp : tab.help)
             }
-            return L10n.text("calls.macContacts.title", fallback: "Contacts on this Mac")
         }
-        return L10n.text("calls.recents", fallback: "Recent calls")
+        .padding(3)
+        .fixedSize()
+        .macGlassCapsule(material: .thinMaterial)
     }
 
     private var macContactsOffBanner: some View {
@@ -709,16 +851,26 @@ private struct CallsList: View {
 
     private var recentsMessage: String? {
         let phone = model.phoneName
+        if model.recentsLoading && model.status?.recents != .on {
+            return String(format: L10n.text("calls.empty.checkingHistory", fallback: "Checking call history access on %@…"), phone)
+        }
         switch model.status?.recents {
         case .off?:
-            return String(format: L10n.text("calls.empty.recentsOff", fallback: "Allow Call history in Continoid on %@ to see recent calls here."), phone)
+            return String(format: L10n.text("calls.empty.recentsOff", fallback: "On %@, open Continoid Settings › Device › Calls window and allow Call history."), phone)
         case .unavailable?:
             return String(format: L10n.text("calls.empty.recentsUnavailable", fallback: "%@ doesn’t share recent calls. Type a number or a name."), phone)
         case nil:
-            return String(format: L10n.text("calls.empty.recentsSetup", fallback: "Enable Calls window in Continoid on %@ and allow Call history to see recent calls."), phone)
+            switch model.historyAvailability {
+            case .phoneTooOld:
+                return String(format: L10n.text("calls.state.tooOld", fallback: "Update Continoid on %@"), phone)
+            case .phoneOff:
+                return String(format: L10n.text("calls.empty.windowOff", fallback: "%@ isn’t sharing the Calls window with this Mac. Check this Mac’s access under Settings › Device › Calls window on the phone."), phone)
+            default:
+                return String(format: L10n.text("calls.empty.historyPending", fallback: "No call history status from %@ yet. Click Recents to check again."), phone)
+            }
         case .on?:
             if model.recentsError != nil {
-                return L10n.text("calls.empty.recentsError", fallback: "Couldn’t load call history. Use Refresh to try again.")
+                return L10n.text("calls.empty.recentsError", fallback: "Couldn’t load call history. Click Recents to try again.")
             }
             return nil
         }
@@ -726,22 +878,31 @@ private struct CallsList: View {
 
     private var emptyText: String {
         let phone = model.phoneName
-        if model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let message = recentsMessage {
-            return message
+        if model.showingRecents {
+            if let message = recentsMessage { return message }
+            return model.recentsLoading ? "" : L10n.text("calls.empty.noRecents", fallback: "No recent calls.")
         }
-        if model.query.trimmingCharacters(in: .whitespaces).isEmpty,
-           model.macContactsOn,
-           model.macContactsAccess == .denied || model.macContactsAccess == .restricted {
-            return L10n.text("calls.empty.macContactsOff", fallback: "Allow Contacts for Continoid in System Settings to see this Mac\u{2019}s contacts.")
+        if model.showingPhone {
+            guard let status = model.status else {
+                return String(format: L10n.text("calls.phone.notShared", fallback: "Turn on Calls window in Continoid on %@ to share contacts."), phone)
+            }
+            if status.contacts == .off { return String(format: L10n.text("calls.phone.allow", fallback: "Allow Contacts in Continoid on %@."), phone) }
+            if status.contacts == .unavailable { return L10n.text("calls.empty.contactsUnavailable", fallback: "Type a number to call it.") }
+            if !status.browseContacts { return String(format: L10n.text("calls.phone.update", fallback: "Type a name to search contacts, or update Continoid on %@ to browse them."), phone) }
+            if model.directoryError { return L10n.text("calls.phone.error", fallback: "Couldn’t load contacts.") }
+            return model.searching ? "" : L10n.text("calls.phone.empty", fallback: "No contacts with phone numbers.")
         }
-        if !model.query.trimmingCharacters(in: .whitespaces).isEmpty {
+        if model.hasQuery {
             if model.status?.contacts == .off || model.contactsError == "permission" {
                 return String(format: L10n.text("calls.empty.contactsOff", fallback: "Allow Contacts in Continoid on %@ to search names. Numbers work now."), phone)
             }
             if model.status?.contacts == .unavailable { return L10n.text("calls.empty.contactsUnavailable", fallback: "Type a number to call it.") }
             return model.searching ? "" : L10n.text("calls.empty.noMatch", fallback: "No contacts match.")
         }
-        return model.recentsLoading ? "" : L10n.text("calls.empty.noRecents", fallback: "No recent calls.")
+        guard model.macContactsOn, model.macContactsAccess == .authorized else {
+            return L10n.text("calls.empty.searchPhone", fallback: "Type a name to search your device’s contacts or enter a number to call.")
+        }
+        return L10n.text("calls.empty.macContactsNone", fallback: "No contacts with phone numbers on this Mac. Type a number to call it.")
     }
 
     private var empty: some View {
@@ -1032,7 +1193,7 @@ private struct CallsStateCard: View {
         case .phoneOff, .phoneTooOld:
             EmptyView()
         case .loading:
-            ProgressView().controlSize(.small)
+            if model.recentsLoading { ProgressView().controlSize(.small) }
         case .noPhone:
             Button(L10n.text("devices.openSettings", fallback: "Open Device Settings"), action: actions.openDevices)
                 .buttonStyle(PillButtonStyle(kind: .tonal, height: 32))

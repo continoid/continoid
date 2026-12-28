@@ -1,20 +1,18 @@
 import SwiftUI
 
 /*
- * Phone > Calls window: open the window, choose the SIM to call from, and set local contacts,
- * WhatsApp and recent-call preferences. Phone-side grants control access.
+ * Phone > Calls window: choose the SIM to call from, local contacts
+ * and recent-call preferences. Phone-side grants control access.
  * Drawn from `SettingsModel`, so the screenshots render it from sample state.
  */
 
 /// The Calls window's settings this pane reads (filled by LiveSettingsView).
 struct CallsWindowSettings: Equatable {
+    var defaultTab: CallsTab = .recent
     var sim: CallsSimPreference = .ask
-    var showWhatsApp = true
     /// Search Contacts.app on this Mac as well as the phone's contacts.
     var includeMacContacts = true
     var recentCount = 20
-    /// WhatsApp Desktop opens whatsapp: links on this Mac.
-    var whatsAppOnMac = false
 }
 
 struct CallsWindowCard: View {
@@ -23,30 +21,23 @@ struct CallsWindowCard: View {
 
     var body: some View {
         FeatureCard(card: .callsWindow,
-                    info: L10n.text("calls.window.footnote", fallback: "Your device places each call, so call audio stays on the device or its earbuds. Android doesn’t let apps send it to a Mac. Allow this Mac in Continoid on the device."),
-                    showMore: true) {
-            SettingsRow(title: L10n.text("calls.window.open", fallback: "Open the Calls window"),
-                        info: L10n.text("calls.window.open.detail", fallback: "Also in the menu bar panel")) {
-                Button(L10n.text("calls.window.openButton", fallback: "Open"), action: actions.openCalls)
-                    .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
+                    info: L10n.text("calls.window.footnote", fallback: "Your device places each call, so call audio stays on the device or its earbuds. Android doesn’t let apps send it to a Mac. Allow this Mac in Continoid on the device.")) {
+            SettingsRow(title: L10n.text("calls.window.defaultTab", fallback: "Default tab")) {
+                ChoiceButton(value: model.callsWindow.defaultTab.title) {
+                    CallsTab.allCases.map { tab in
+                        PopUpMenuItem(title: tab.title, checked: tab == model.callsWindow.defaultTab) { actions.setCallsDefaultTab(tab) }
+                    }
+                }
             }
-            SettingsRow(title: L10n.text("calls.window.sim", fallback: "Call from"),
-                        info: L10n.text("calls.window.sim.detail", fallback: "On a device with two SIMs")) {
+            SettingsRow(title: L10n.text("calls.window.sim", fallback: "Call from")) {
                 ChoiceButton(value: callsSimTitle(model.callsWindow.sim)) {
                     CallsSimPreference.allCases.map { choice in
                         PopUpMenuItem(title: callsSimTitle(choice), checked: choice == model.callsWindow.sim) { actions.setCallsSim(choice) }
                     }
                 }
             }
-        } more: {
             SettingsToggle(title: L10n.text("calls.window.macContacts", fallback: "Include contacts from this Mac"),
-                           info: L10n.text("calls.window.macContacts.detail", fallback: "Search Contacts.app here. Names and numbers stay on this Mac."),
                            isOn: model.callsWindow.includeMacContacts, set: actions.setCallsMacContacts)
-            SettingsToggle(title: L10n.text("calls.window.whatsapp", fallback: "Show WhatsApp calls"),
-                           info: model.callsWindow.whatsAppOnMac
-                            ? L10n.text("calls.window.whatsapp.mac", fallback: "Voice and video through the device’s WhatsApp, or open a chat in WhatsApp on this Mac")
-                            : L10n.text("calls.window.whatsapp.detail", fallback: "Voice and video through the device’s WhatsApp"),
-                           isOn: model.callsWindow.showWhatsApp, set: actions.setCallsShowWhatsApp)
             SettingsRow(title: L10n.text("calls.window.recents", fallback: "Recent calls"), subtitle: nil) {
                 ChoiceButton(value: String(format: L10n.text("calls.window.recents.count", fallback: "Last %d"), model.callsWindow.recentCount)) {
                     ContinoidSettings.callsRecentChoices.map { count in

@@ -165,6 +165,10 @@ class DialerProtocolTest {
         val contacts = dialerContactsPayload("5b6c7d8e-9f01-4a2b-8c3d-4e5f60718293", many)
         assertTrue(contacts.toString().toByteArray().size <= DialerLimits.CONTACTS_RESULT_MAX_BYTES)
         assertTrue(contacts.getJSONArray("contacts").length() in 1 until 20)
+        val page = ContactPage(many, many.associate { it.id to (it.id.toInt() - 1) * 8 }, 160)
+        val limited = dialerContactsPayload("5b6c7d8e-9f01-4a2b-8c3d-4e5f60718293", many, page = page)
+        assertEquals(limited.getJSONArray("contacts").length() * 8, limited.getInt("nextOffset"))
+        assertTrue(limited.toString().toByteArray().size <= DialerLimits.CONTACTS_RESULT_MAX_BYTES)
         val calls = (1..50L).map { RecentCall(it, "+1".padEnd(64, '5'), "n".repeat(128), RecentType.MISSED, 9_007_199_254_740_991L, 3600, 1) }
         val recents = dialerRecentsPayload("5b6c7d8e-9f01-4a2b-8c3d-4e5f60718293", calls)
         assertTrue(recents.toString().toByteArray().size <= DialerLimits.RECENTS_RESULT_MAX_BYTES)
