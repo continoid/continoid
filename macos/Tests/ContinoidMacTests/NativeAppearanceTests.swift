@@ -331,6 +331,34 @@ final class NativeAppearanceTests: XCTestCase {
         }
     }
 
+    func testMessagesWindowKeepsItsTitleAboveTheConversation() throws {
+        let sample = MessagesScreenshots().model
+        let states: [(String, MessagesTarget?, MessagesAvailability)] = [
+            ("thread", sample.target, .ready), ("empty", nil, .ready),
+            ("compose", .compose, .ready), ("disconnected", nil, .noPhone)
+        ]
+        for (name, target, availability) in states {
+            var model = sample
+            model.target = target
+            model.availability = availability
+            let size = target == nil ? CGSize(width: 720, height: 460) : MessagesView.size
+            try mount(MessagesView(model: model, actions: MessagesActions()), size: size,
+                      dark: target != nil, name: "messages-\(name)") { view in
+                let window = try XCTUnwrap(view.window)
+                XCTAssertEqual(window.titleVisibility, .visible)
+                if #available(macOS 26, *) {
+                    XCTAssertEqual(window.title, L10n.text("sms.window", fallback: "Messages"))
+                    if availability == .ready { XCTAssertTrue(window.toolbar?.isVisible == true) }
+                }
+                for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                    let button = try XCTUnwrap(window.standardWindowButton(type))
+                    XCTAssertFalse(button.isHiddenOrHasHiddenAncestor)
+                    XCTAssertGreaterThanOrEqual(button.convert(button.bounds, to: nil).minY, window.contentLayoutRect.maxY)
+                }
+            }
+        }
+    }
+
     func testSettingsUsesNativeSwitchesAndSidebar() throws {
         for dark in [false, true] {
             let content = SettingsWindowView(model: SettingsSearchScreenshots().model, actions: SettingsActions(),

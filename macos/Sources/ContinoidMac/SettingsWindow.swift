@@ -202,7 +202,10 @@ struct SettingsModel {
     /// Settings > Text messages (draft sms_draft1).
     var smsEnabled = false
     var smsKeepOnMac = true
-    var smsPhone: SmsPhoneDisplay = .noPhone
+    var smsPhoneStates: [String: SmsPhoneDisplay] = [:]
+    var smsDevices: [TrustedDeviceInfo] {
+        trustedDevices.filter { !restrictedDevices.contains($0.id) && !macDevices.contains($0.id) }
+    }
     /// Settings > Calls > Calls window (draft dialer_draft1).
     var callsWindow = CallsWindowSettings()
     /// Paired devices known to be Macs (they cannot place calls).
@@ -1439,56 +1442,78 @@ struct NotificationHistoryCard: View {
     }
 }
 
-/// Text messages: the switch in the header, the phone's state and the Messages window.
+/// Text messages: the switch in the header, device status and local storage.
 struct TextMessagesCard: View {
     let model: SettingsModel
     let actions: SettingsActions
 
-    private var cardInfo: String {
-        [
-            L10n.text("sms.toggle.detail", fallback: "Read and answer conversations in the Messages window, and reply from text notifications. Off by default. Messages travel only between your device and this Mac, encrypted; Continoid never becomes the device’s default SMS app."),
-            L10n.text("sms.limits.detail", fallback: "You can read them here. Reply to groups and send pictures from your device."),
-        ].joined(separator: "\n\n")
-    }
-
     var body: some View {
         FeatureCard(card: .messages,
                     toggle: CardToggle(title: L10n.text("sms.toggle", fallback: "Your device’s texts on this Mac"), isOn: model.smsEnabled,
-                                       set: actions.setSmsEnabled),
-                    info: cardInfo) {
+                                       set: actions.setSmsEnabled)) {
             SyncStatusLine(key: .featureSms, model: model, actions: actions)
             if model.smsEnabled {
-                SettingsRow(title: phoneTitle, subtitle: phoneDetail, subtitleIsWarning: phoneWarning, divider: true) {
-                    Button(L10n.text("sms.open", fallback: "Open Messages")) { actions.openMessages(nil, nil) }
-                        .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
+                let devices = model.smsDevices
+                if devices.count > 1 {
+                    TextMessageDeviceStatus(devices: devices, states: model.smsPhoneStates)
+                } else if devices.isEmpty {
+                    SettingsRow(title: L10n.text("sms.state.noPhone", fallback: "No Android device connected"),
+                                subtitle: L10n.text("sms.state.noPhone.detail", fallback: "Conversations show while your device is connected.")) {
+                        EmptyView()
+                    }
+                    .settingsSearchSkip()
                 }
-                .settingsSearchSkip()
                 TextMessagesStorageCard(model: model, actions: actions)
             }
         }
     }
+}
 
-    private var phoneTitle: String {
-        switch model.smsPhone {
-        case .noPhone: L10n.text("sms.state.noPhone", fallback: "No Android device connected")
-        case let .phoneOff(name), let .waiting(name), let .ready(name, _): name
+/// The selection only filters these rows. Sync and storage still apply to the whole Mac.
+private struct TextMessageDeviceStatus: View {
+    let devices: [TrustedDeviceInfo]
+    let states: [String: SmsPhoneDisplay]
+    @State private var selectedID: String?
+
+    var body: some View {
+        let selected = devices.first { $0.id == selectedID }
+        let all = L10n.text("history.filter.devices", fallback: "All devices")
+        let title = L10n.text("sms.state.show", fallback: "Show status for")
+        SettingsRow(title: title, stackWhenNarrow: true) {
+            ChoiceButton(value: selected?.name ?? all) {
+                [PopUpMenuItem(title: all, checked: selected == nil) { selectedID = nil }]
+                + devices.map { device in
+                    PopUpMenuItem(title: device.name, checked: device.id == selected?.id) { selectedID = device.id }
+                }
+            }
+            .accessibilityLabel(title)
+            .accessibilityValue(selected?.name ?? all)
+        }
+        ForEach(selected.map { [$0] } ?? devices) { device in
+            let state = states[device.id] ?? .offline
+            SettingsRow(title: device.name, subtitle: state.detail, subtitleIsWarning: state.warning) {
+                EmptyView()
+            }
+            .settingsSearchSkip()
         }
     }
+}
 
-    private var phoneWarning: Bool {
-        switch model.smsPhone {
+private extension SmsPhoneDisplay {
+    var warning: Bool {
+        switch self {
         case .phoneOff: true
-        case let .ready(_, status): !status.read
+        case let .ready(status): !status.read
         default: false
         }
     }
 
-    private var phoneDetail: String {
-        switch model.smsPhone {
-        case .noPhone: return L10n.text("sms.state.noPhone.detail", fallback: "Conversations show while your device is connected.")
+    var detail: String {
+        switch self {
+        case .offline: return L10n.text("health.offline", fallback: "Not connected")
         case .phoneOff: return L10n.text("sms.state.phoneOff", fallback: "Off on the device. Turn on Text messages in Continoid there.")
         case .waiting: return L10n.text("sms.state.waiting", fallback: "Waiting for the device…")
-        case let .ready(_, status):
+        case let .ready(status):
             guard status.read else { return L10n.text("sms.state.permission", fallback: "SMS is not allowed on the device yet. Allow it on Continoid’s Permissions page there.") }
             var lines = [status.send ? L10n.text("sms.state.ready", fallback: "Reading and sending allowed")
                                      : L10n.text("sms.state.readOnly", fallback: "Reading allowed; sending is not allowed on the device")]
@@ -1510,10 +1535,8 @@ struct TextMessagesStorageCard: View {
     var body: some View {
         SettingsCard(title: L10n.text("sms.onThisMac", fallback: "On this Mac")) {
             SettingsToggle(title: L10n.text("sms.keep", fallback: "Keep conversations on this Mac"),
-                           info: L10n.text("sms.keep.detail", fallback: "Up to 200 conversations, readable only by your account, so they open instantly. Off: they load from the device each time. Images are never kept."),
                            divider: false, isOn: model.smsKeepOnMac, set: actions.setSmsKeepOnMac)
-            SettingsRow(title: L10n.text("sms.delete", fallback: "Delete messages on this Mac"),
-                        info: L10n.text("sms.delete.detail", fallback: "Your device keeps every message."), divider: true) {
+            SettingsRow(title: L10n.text("sms.delete", fallback: "Delete messages on this Mac"), divider: true) {
                 Button(L10n.text("sms.delete.button", fallback: "Delete")) { confirmDelete = true }
                     .buttonStyle(PillButtonStyle(kind: .danger, height: 28))
             }
@@ -1989,13 +2012,17 @@ struct LiveSettingsView: View {
                                               uniquingKeysWith: { $1 })
         model.smsEnabled = settings.smsEnabled
         model.smsKeepOnMac = settings.smsKeepOnMac
-        model.smsPhone = pairing.textMessagesDisplay
+        if model.smsEnabled && model.showsDeviceChoices {
+            for phone in pairing.connectedPhones {
+                model.smsPhoneStates[phone.id] = pairing.textMessagesDisplay(for: phone)
+            }
+        }
         model.callsWindow = CallsWindowSettings(defaultTab: settings.callsDefaultTab,
                                                 sim: settings.callsSim,
                                                 includeMacContacts: settings.callsMacContacts,
                                                 recentCount: settings.callsRecentCount)
         model.macDevices = Set(model.rings.filter { $0.platform == "macos" }.compactMap(\.deviceID))
-            .union(pairing.connectedPhones.filter { $0.state.remoteHandoffTakeover }.map(\.id))
+            .union(pairing.connectedPhones.filter { $0.state.remoteHandoffTakeover || $0.state.smsPlatform == .macos }.map(\.id))
         model.settingsSyncEnabled = settingsSync.enabled
         model.settingsSyncDevices = settingsSync.devices
         model.syncExcluded = settingsSync.excluded

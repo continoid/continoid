@@ -344,6 +344,30 @@ final class SettingsSearchRegistryTests: XCTestCase {
         }
     }
 
+    func testTextMessageStatusPickerNeedsTwoPairedPhonesEvenIfOnlyOneIsConnected() {
+        let title = L10n.text("sms.state.show", fallback: "Show status for")
+        func check(_ model: SettingsModel, visible: Bool) {
+            let rows = recorded(TextMessagesCard(model: model, actions: SettingsActions()), expanded: true)
+            XCTAssertEqual(rows.contains(SearchAnchorID(scope: nil, title: title)), visible)
+            XCTAssertEqual(SettingsSearchRegistry.entries(model).contains { $0.id == "messages.status" }, visible)
+            XCTAssertTrue(rows.contains(SearchAnchorID(scope: nil, title: L10n.text("sms.keep", fallback: "Keep conversations on this Mac"))))
+        }
+
+        var single = singleDeviceModel
+        single.smsEnabled = true
+        single.smsPhoneStates[phoneID] = .ready(SmsPhoneStatus(read: true, send: true, contacts: true,
+            sims: [SmsSim(subId: 1, slot: 0, label: "Main"), SmsSim(subId: 2, slot: 1, label: "Work")], cursor: .zero))
+        check(single, visible: false)
+        var paired = fullModel
+        paired.smsPhoneStates = single.smsPhoneStates
+        check(paired, visible: true)
+        paired.macDevices = [tabletID]
+        check(paired, visible: false)
+        paired.macDevices = []
+        paired.restrictedDevices = [tabletID]
+        check(paired, visible: false)
+    }
+
     func testSingleDeviceUsesHeadersInsteadOfNamedGrantRows() {
         XCTAssertFalse(singleDeviceModel.showsDeviceChoices)
         XCTAssertTrue(fullModel.showsDeviceChoices)

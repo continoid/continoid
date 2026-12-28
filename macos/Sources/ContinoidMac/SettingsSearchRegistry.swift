@@ -251,6 +251,8 @@ enum SettingsSearchRegistry {
             row("messages.switch", .messages, smsSwitch,
                 L10n.text("sms.toggle.detail", fallback: "Read and answer conversations in the Messages window, and reply from text notifications. Off by default. Messages travel only between your device and this Mac, encrypted; Continoid never becomes the device’s default SMS app."),
                 sms + ["group", "pictures", "группа"], sync: .featureSms),
+            row("messages.status", .messages, L10n.text("sms.state.show", fallback: "Show status for"), nil,
+                sms + ["device", "SIM", "устройство"], visible: { $0.smsDevices.count > 1 }, revealedBy: bySms),
             row("messages.keep", .messages, section: smsCard, L10n.text("sms.keep", fallback: "Keep conversations on this Mac"),
                 L10n.text("sms.keep.detail", fallback: "Up to 200 conversations, readable only by your account, so they open instantly. Off: they load from the device each time. Images are never kept."), sms,
                 revealedBy: bySms),

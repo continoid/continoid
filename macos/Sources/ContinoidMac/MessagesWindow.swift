@@ -136,7 +136,7 @@ enum MessagesWindowController {
             hosting.sizingOptions = []
             let created = ContinoidWindows.makeWindow(NSWindow.self,
                                                   content: hosting,
-                                                  title: L10n.text("sms.window", fallback: "Messages"),
+                                                  title: MessagesView.windowTitle,
                                                   size: MessagesView.size,
                                                   styleMask: ContinoidWindows.splitWindowStyle)
             created.isReleasedWhenClosed = false
@@ -793,6 +793,7 @@ struct MessagesView: View {
 
     static let size = CGSize(width: 960, height: 640)
     static let sidebarWidth: CGFloat = 320
+    static var windowTitle: String { L10n.text("sms.window", fallback: "Messages") }
 
     var body: some View {
         Group {
@@ -804,33 +805,35 @@ struct MessagesView: View {
                     conversation
                         .frame(minWidth: 390, maxWidth: .infinity)
                         .overlay(alignment: .bottom) { noticeView }
+                        .navigationTitle(Self.windowTitle)
+                        .toolbar { messageTools }
                 }
             default:
                 VStack(spacing: 0) {
                     unavailable
                 }
+                .navigationTitle(Self.windowTitle)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .macWindowBackdrop()
-        .toolbar {
-            if model.availability == .ready {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button(model.selecting ? L10n.text("sms.select.done", fallback: "Done") : L10n.text("sms.select", fallback: "Select")) {
-                        actions.setSelecting(!model.selecting)
-                    }
-                    .help(L10n.text("sms.select.help", fallback: "Choose several conversations, or ⌘-click them."))
-                    .macClickPointer()
-                    if model.filter != .archived {
-                        Button { actions.select(.compose) } label: {
-                            Label(L10n.text("sms.new", fallback: "New message"), systemImage: "square.and.pencil")
-                        }
-                        .keyboardShortcut("n", modifiers: .command)
-                        .macClickPointer()
-                        .accessibilityLabel(L10n.text("sms.new", fallback: "New message"))
-                        .help(L10n.text("sms.new", fallback: "New message"))
-                    }
+    }
+
+    @ToolbarContentBuilder private var messageTools: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button(model.selecting ? L10n.text("sms.select.done", fallback: "Done") : L10n.text("sms.select", fallback: "Select")) {
+                actions.setSelecting(!model.selecting)
+            }
+            .help(L10n.text("sms.select.help", fallback: "Choose several conversations, or ⌘-click them."))
+            .macClickPointer()
+            if model.filter != .archived {
+                Button { actions.select(.compose) } label: {
+                    Label(L10n.text("sms.new", fallback: "New message"), systemImage: "square.and.pencil")
                 }
+                .keyboardShortcut("n", modifiers: .command)
+                .macClickPointer()
+                .accessibilityLabel(L10n.text("sms.new", fallback: "New message"))
+                .help(L10n.text("sms.new", fallback: "New message"))
             }
         }
     }
@@ -1648,7 +1651,7 @@ private struct MessageBubble: View {
     @State private var details = false
 
     private var mine: Bool { message.direction == .outgoing }
-    private var hasCode: Bool { !mine && model.codesEnabled && looksLikeOtpTraffic(message.body) }
+    private var hasCode: Bool { !mine && model.codesEnabled && smsCodeText(message.body) != nil }
 
     var body: some View {
         VStack(alignment: mine ? .trailing : .leading, spacing: 4) {

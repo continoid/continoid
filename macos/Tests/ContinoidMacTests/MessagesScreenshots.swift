@@ -206,13 +206,19 @@ final class MessagesScreenshots: XCTestCase {
         settings.notificationsAuthorized = true
         settings.smsEnabled = true
         settings.smsKeepOnMac = true
-        settings.smsPhone = .ready("OnePlus 11", SmsPhoneStatus(read: true, send: true, contacts: true,
-                                                                sims: [SmsSim(subId: 1, slot: 0, label: "Jio"), SmsSim(subId: 2, slot: 1, label: "Airtel")],
-                                                                cursor: .zero))
+        settings.trustedDevices = [TrustedDeviceInfo(id: phoneID, name: "OnePlus 11")]
+        settings.smsPhoneStates[phoneID] = .ready(SmsPhoneStatus(read: true, send: true, contacts: true,
+            sims: [SmsSim(subId: 1, slot: 0, label: "Jio"), SmsSim(subId: 2, slot: 1, label: "Airtel")], cursor: .zero))
         settings.historyEnabled = true
         settings.history = [NotificationHistoryItem(id: "1", packageName: "com.google.android.apps.messaging", applicationName: "Messages",
                                                     title: "Anna Kapoor", text: "Booked a table at Olive for 6", receivedAt: at(27, 9, 30),
                                                     deviceID: phoneID, notificationID: "n1", smsThreadID: 7, smsReply: true)]
+        try renderSettings(settings, name: "mac-messages-settings")
+        settings.trustedDevices.append(TrustedDeviceInfo(id: "second", name: "Pixel"))
+        try renderSettings(settings, name: "mac-messages-settings-multiple")
+    }
+
+    @MainActor private func renderSettings(_ settings: SettingsModel, name: String) throws {
         for scheme in [ColorScheme.light, .dark] {
             let view = BrandRoot(reduceMotion: false) {
                 VStack(alignment: .leading, spacing: 16) {
@@ -225,7 +231,7 @@ final class MessagesScreenshots: XCTestCase {
                 .fixedSize(horizontal: false, vertical: true)
                 .background(scheme == .dark ? Color(hex: 0x0A101D) : BrandPalette.light.bg)
             }
-            try write(view, scheme: scheme, name: "mac-messages-settings-\(scheme == .dark ? "dark" : "light")")
+            try write(view, scheme: scheme, name: "\(name)-\(scheme == .dark ? "dark" : "light")")
         }
     }
 

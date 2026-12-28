@@ -8736,15 +8736,12 @@ extension PairingCoordinator {
         sendFeatureState()
     }
 
-    /// Settings card: the selected phone's Text messages state.
-    var textMessagesDisplay: SmsPhoneDisplay {
-        let phones = textMessageSourceCandidates
-        // Keep a selected phone, otherwise prefer an enabled provider over a connected Mac or disabled phone.
-        guard let phone = phones.first(where: { $0.id == session?.remoteDeviceID && $0.state.remoteSms }) ??
-                textMessagePhones.first ?? phones.first else { return .noPhone }
-        guard phone.state.remoteSms else { return .phoneOff(phone.name) }
-        guard let status = textMessages.data(phone.id).status else { return .waiting(phone.name) }
-        return .ready(phone.name, status)
+    /// The Settings card can inspect each phone independently of the active session.
+    func textMessagesDisplay(for phone: PhoneConnection) -> SmsPhoneDisplay {
+        guard SmsSourceRules.isPhone(phone.state, restricted: settings.isAgent(phone.id)) else { return .waiting }
+        guard phone.state.remoteSms else { return .phoneOff }
+        guard let status = textMessages.data(phone.id).status else { return .waiting }
+        return .ready(status)
     }
 
     fileprivate func receiveTextMessage(_ message: PairingMessage, in current: Session) {
@@ -8756,6 +8753,8 @@ extension PairingCoordinator {
         let link = registry.state(for: phoneID)
         if message.kind == SmsKinds.status {
             guard SmsSourceRules.acceptsStatus(data, link: link, restricted: settings.isAgent(phoneID)) else { return }
+            // Permissions and SIMs can change without changing the connection list observed by Settings.
+            objectWillChange.send()
             registry.update(phoneID) { $0.smsProviderConfirmed = true }
             publish()
         } else {
@@ -8805,12 +8804,12 @@ extension PairingCoordinator {
     }
 }
 
-/// Settings > Text messages: the selected phone.
+/// Settings > Text messages, keyed by paired device ID.
 enum SmsPhoneDisplay: Equatable {
-    case noPhone
-    case phoneOff(String)
-    case waiting(String)
-    case ready(String, SmsPhoneStatus)
+    case offline
+    case phoneOff
+    case waiting
+    case ready(SmsPhoneStatus)
 }
 
 // MARK: - Browser support (BrowserSupport.swift, docs/browser-extensions.md)

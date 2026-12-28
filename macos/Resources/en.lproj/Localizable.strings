@@ -1531,7 +1531,6 @@
 "sms.forward.title" = "Forward message";
 "sms.group" = "Group conversations are read only on this Mac. Reply from your device.";
 "sms.limits" = "Group conversations and pictures";
-"sms.limits.detail" = "You can read them here. Reply to groups and send pictures from your device.";
 "sms.message.copy" = "Copy text";
 "sms.message.delete" = "Delete from this Mac…";
 "sms.message.details" = "Details";
@@ -1568,7 +1567,6 @@
 "sms.off.button" = "Turn on";
 "sms.off.detail" = "Turn it on to read and answer your device’s texts here. Messages travel only between your device and this Mac, encrypted.";
 "sms.off.title" = "Text messages is off on this Mac";
-"sms.open" = "Open Messages";
 "sms.permission.detail" = "Open Continoid on the device and allow SMS on its Permissions page. Continoid never becomes your default SMS app.";
 "sms.permission.title" = "Allow SMS on %@";
 "sms.phoneOff.detail" = "On the device, open Continoid, then Settings, then Text messages.";
@@ -1613,6 +1611,7 @@
 "sms.state.phoneOff" = "Off on the device. Turn on Text messages in Continoid there.";
 "sms.state.readOnly" = "Reading allowed; sending is not allowed on the device";
 "sms.state.ready" = "Reading and sending allowed";
+"sms.state.show" = "Show status for";
 "sms.state.sims" = "SIMs: %@";
 "sms.state.waiting" = "Waiting for the device…";
 "sms.status.delivered" = "Delivered";
