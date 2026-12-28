@@ -428,7 +428,10 @@ so no real keyboard or mouse was used. Screenshots are in PA `outputs/continoid/
 ### On-device code model
 
 On macOS 26 or later, Continoid uses Apple Intelligence when its on-device model is ready. The
-app checks availability on each read and can fall back to Gemma if Apple Intelligence is
+Apple Intelligence path first checks for a single clearly labeled code on the Mac. This lets
+Copy code handle messages with warnings like “Do not share” without asking the model to repeat
+the code. More complex messages go to the system model. Both paths validate the result against
+the original message. The app checks availability on each read and can fall back to Gemma if Apple Intelligence is
 unavailable. Apple Intelligence needs no app-managed model download. The Gemma download and
 its terms are described below. Build with the macOS 26 SDK or later to include Apple Intelligence.
 - **Availability and fallback:** availability is rechecked at launch, when Settings or the menu-bar

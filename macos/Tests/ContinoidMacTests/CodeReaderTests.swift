@@ -28,6 +28,37 @@ final class CodeReaderTests: XCTestCase {
 
     private func sample(_ id: String) -> Sample { samples.first { $0.id == id }! }
 
+    func testExplicitAppleCodesIncludeWarningsAndSplitDigits() throws {
+        for id in ["otp06", "otp11", "otp13", "otp25", "otp26", "otp27", "otp30"] {
+            let item = sample(id)
+            let expected = try XCTUnwrap(CodeGuard.accept(item.codes.first, in: item.body))
+            XCTAssertEqual(AppleCodeSource.explicitCode(in: item.body), expected, id)
+        }
+        let joined = try XCTUnwrap(smsCodeText(" OTP is 0 4 8 2 9 1 "))
+        XCTAssertEqual(AppleCodeSource.explicitCode(in: joined), "048291")
+        let split = try XCTUnwrap(smsCodeText("Your sign-in code is 7q3-9XT"))
+        XCTAssertEqual(AppleCodeSource.explicitCode(in: split), "7q39XT")
+    }
+
+    func testExplicitAppleCodesLeaveAmbiguousMessagesToTheModel() {
+        for item in samples where item.codes.isEmpty {
+            XCTAssertNil(AppleCodeSource.explicitCode(in: item.body), item.id)
+        }
+        for text in [
+            "Your OTP is 123456. Your other OTP is 654321.",
+            "Your OTP 123456 has expired.",
+            "Your verification code is 2026/12/27.",
+            "OTP: 1234.50",
+            "123456 is not your OTP.",
+            "Use promo code SAVE50 for 50% off. Do not share.",
+            "Your verification code is https://example.com/123456",
+            "Your OTP: © 2026",
+            CodeModelSample.text, // Keep the multi-number Settings test exercising the model.
+        ] {
+            XCTAssertNil(AppleCodeSource.explicitCode(in: text), text)
+        }
+    }
+
     // MARK: Guard
 
     func testGuardAcceptsEveryExpectedCodeAsWritten() {
@@ -231,6 +262,18 @@ final class CodeClipboardTests: XCTestCase {
 
     private func clipboard(_ pasteboard: FakePasteboard) -> CodeClipboard {
         CodeClipboard(pasteboard: pasteboard) { [weak self] delay, work in self?.scheduled.append((delay, work)) }
+    }
+
+    func testAppleCodeCopiesSplitDigitsToAPrivatePasteboard() async throws {
+        try XCTSkipUnless(AppleCodeSource.isAvailable, "Requires a ready system model")
+        let board = NSPasteboard(name: NSPasteboard.Name("continoid.tests.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let text = try XCTUnwrap(smsCodeText("Your Example code: 081-406 Don't share this code with others"))
+        let outcome = await CodeReader(source: AppleCodeSource()).read(text: text, sender: "Example")
+        guard case let .code(code) = outcome else { return XCTFail(outcome.diagnosticName) }
+        let clip = CodeClipboard(pasteboard: board) { _, _ in }
+        XCTAssertTrue(clip.copy(code))
+        XCTAssertEqual(board.string(forType: .string), "081406")
     }
 
     func testClearsAfterSixtySecondsWhenUnchanged() {

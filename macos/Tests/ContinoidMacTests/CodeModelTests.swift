@@ -229,8 +229,18 @@ final class CodeModelTests: XCTestCase {
     func testAppleIntelligenceReadsASyntheticSignInCodeWhenAvailable() async throws {
         try XCTSkipUnless(AppleCodeSource.isAvailable, "Requires Apple Intelligence and a ready system model")
         let reader = CodeReader(source: AppleCodeSource(), budget: 15)
-        let outcome = await reader.read(text: "Your Example sign-in code is 482913. It expires in 10 minutes.", sender: "Example")
+        let outcome = await reader.read(text: "Your Example sign-in code is 482913. It expires in 10 minutes. Ref: 3391.", sender: "Example")
         XCTAssertEqual(outcome, .code("482913"))
+    }
+
+    func testAppleIntelligenceAllowsOverlappingReadsWhenAvailable() async throws {
+        try XCTSkipUnless(AppleCodeSource.isAvailable, "Requires Apple Intelligence and a ready system model")
+        let reader = CodeReader(source: AppleCodeSource(), budget: 15)
+        async let first = reader.read(text: CodeModelSample.text, sender: CodeModelSample.sender)
+        async let second = reader.read(text: "Use code SAVE50 for 50% off your next order! Valid till 31 Dec.", sender: "SWIGGY")
+        let (sample, promo) = await (first, second)
+        XCTAssertEqual(sample, .code(CodeModelSample.expectedCode))
+        XCTAssertEqual(promo, .noCode)
     }
 
     func testAppleIntelligenceReadsSettingsSampleAndIgnoresPromoWhenAvailable() async throws {

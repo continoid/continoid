@@ -152,18 +152,20 @@ func codeCandidate(packageName: String, smsDefaultApp: Bool?, redacted: Bool?, t
                    emailApp: Bool? = nil, preview: String? = nil, emailCodes: Bool = false) -> CodeCandidate? {
     guard redacted != true else { return nil }
     let fromSmsApp = smsDefaultApp ?? knownSmsPackages.contains(packageName)
-    if fromSmsApp {
-        // The shared path: digit boxes joined, then the shared gate (CodeText.swift).
-        guard let trimmed = readableCodeText(text) else { return nil }
-        let joined = codeReadText(trimmed)
-        return looksLikeCodeText(joined) ? .sms(joined) : nil
-    }
+    if fromSmsApp { return smsCodeText(text).map(CodeCandidate.sms) }
     guard emailCodes, emailApp == true, knownMailPackages.contains(packageName) else { return nil }
     let source = preview.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } ?? text
     guard let trimmed = readableCodeText(source) else { return nil }
     // The same join as text messages; then the email-only pre-check (EmailCodeRules.swift), which includes the gate.
     let joined = codeReadText(trimmed)
     return emailCodePrecheck(joined) ? .email(joined) : nil
+}
+
+/// The conversation's Copy code action and forwarded SMS use the same length check, digit join and gate.
+func smsCodeText(_ text: String) -> String? {
+    guard let trimmed = readableCodeText(text) else { return nil }
+    let joined = codeReadText(trimmed)
+    return looksLikeCodeText(joined) ? joined : nil
 }
 
 /// Trimmed, non-empty and at most 600 UTF-16 units (including both parts of a surrogate pair). A longer message is never

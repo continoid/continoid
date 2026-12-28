@@ -8792,7 +8792,7 @@ extension PairingCoordinator {
     /// Copy code on a message in the conversation view: the same engine and guard as the
     /// notifications (Codes from messages must be on). The code goes to the clipboard concealed.
     func copyCodeFromMessage(_ text: String, sender: String) async -> Bool {
-        guard settings.codesEnabled, looksLikeOtpTraffic(text), text.utf16.count <= CodeModelInput.maximumTextLength,
+        guard settings.codesEnabled, let text = smsCodeText(text),
               let permission = codeReadPermissions.ticket(for: .sms) else { return false }
         codeModel.refreshSystemAvailability()
         let reader = CodeReader(source: codeModel.localSource)

@@ -56,6 +56,7 @@ struct AppleCodeSource: CodeAnswerSource {
         if #available(macOS 26, *) {
             switch Self.availability {
             case .available:
+                if let code = Self.explicitCode(in: text) { return .candidate(code) }
                 return await AppleCodeGeneration.shared.answer(text: text, sender: sender)
             case .preparing:
                 return .failed(.unavailable)
@@ -66,6 +67,37 @@ struct AppleCodeSource: CodeAnswerSource {
         #endif
         return .failed(.modelMissing)
     }
+
+    // The system model sometimes refuses even a simple "OTP ... do not share" message.
+    // Resolve a single clearly labelled token locally. Leave competing values and less
+    // explicit wording to the model. CodeReader still validates against the full message.
+    static func explicitCode(in text: String) -> String? {
+        guard text.utf16.count <= CodeModelInput.maximumTextLength else { return nil }
+        let scan = codeGuardText(text)
+        let tokens = codeTextMatches(candidatePattern, scan)
+        guard tokens.count == 1, let token = tokens.first, let range = Range(token, in: scan),
+              codeTextMatches(ambiguous, scan).isEmpty else { return nil }
+        let before = String(scan[..<range.lowerBound])
+        let after = String(scan[range.upperBound...])
+        // A date, decimal amount or longer grouped number can contain a valid-looking part.
+        guard before.range(of: #"\d[.,/ -]$"#, options: .regularExpression) == nil,
+              after.range(of: #"^[.,/ -]\d"#, options: .regularExpression) == nil else { return nil }
+        let labelled = before.range(of: labelBefore, options: .regularExpression) != nil
+            || after.range(of: labelAfter, options: .regularExpression) != nil
+        let privateCode = before.range(of: #"(?i)\bcode(?:\s+is)?[\s:=-]+$"#, options: .regularExpression) != nil
+            && scan.range(of: #"(?i)\b(?:do not|don['’]t|never) (?:share|give|forward)\b"#, options: .regularExpression) != nil
+        guard labelled || privateCode else { return nil }
+        return CodeGuard.accept(String(scan[range]), in: scan)
+    }
+
+    // Match split groups before individual tokens so "381-406" is one candidate.
+    private static let candidatePattern = try! NSRegularExpression(pattern:
+        [codeAlnumSplitPattern.pattern, otpSplitPattern.pattern, otpTokenPattern.pattern].joined(separator: "|"))
+    private static let label = #"\b(?:otp|ओटीपी|код подтверждения|one[ -]?time (?:password|passcode|code)|(?:verification|security|login|sign[ -]?in|authentication) code)\b"#
+    private static let labelBefore = #"(?i)"# + label + #"(?:\s+is)?[\s:=-]+$"#
+    private static let labelAfter = #"(?i)^\s+(?:is|as)\s+(?:(?:your|the)\s+(?:[a-z]+ ){0,2})?"# + label
+    private static let ambiguous = try! NSRegularExpression(pattern:
+        #"(?i)\b(?:expired|previous|already used|no longer valid|invalid|promo|coupon|discount|voucher|offer code)\b|\d+\s*%\s*off\b"#)
 }
 
 #if canImport(FoundationModels)
@@ -94,9 +126,10 @@ private actor AppleCodeGeneration {
     private static let instructions = """
         Find a single temporary verification, login, or OTP code in the message inside the input JSON.
         Copy the code verbatim, including its case. Ignore promo codes, order numbers, card numbers,
-        dates, amounts, phone numbers, and reference numbers.
+        dates, amounts, phone numbers, tickets, and reference numbers.
         """
     private var reading = false
+    private var nextRead: CheckedContinuation<Void, Never>?
     private var warmedSession: LanguageModelSession?
 
     private static func makeSession() -> LanguageModelSession {
@@ -114,9 +147,22 @@ private actor AppleCodeGeneration {
 
     func answer(text: String, sender: String?) async -> CodeModelAnswer {
         guard !Task.isCancelled else { return .failed(.timeout) }
-        guard !reading, let data = CodeModelInput.modelInput(text: text, sender: sender) else { return .failed(.unavailable) }
+        // A notification can still be finishing when Copy code is clicked or a newer
+        // notification arrives. Allow one pending read within its own CodeReader deadline.
+        guard nextRead == nil, let data = CodeModelInput.modelInput(text: text, sender: sender) else { return .failed(.unavailable) }
+        if reading {
+            await withCheckedContinuation { nextRead = $0 }
+        }
         reading = true
-        defer { reading = false }
+        defer {
+            if let nextRead {
+                self.nextRead = nil
+                nextRead.resume()
+            } else {
+                reading = false
+            }
+        }
+        guard !Task.isCancelled else { return .failed(.timeout) }
         // Consume the fresh prewarmed session once; no notification shares its conversation with another.
         let session = warmedSession ?? Self.makeSession()
         warmedSession = nil
