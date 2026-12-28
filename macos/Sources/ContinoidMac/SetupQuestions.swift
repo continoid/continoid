@@ -45,7 +45,7 @@ enum SetupSetting: String, CaseIterable {
     case featureCalls, phoneLinks, ringForCalls, pauseForCalls, shortcutCall
     // Files
     case featureFiles, receiveFolder, folderIncludeHidden, folderIncludeSystem, folderReceiveMode, folderConflict
-    case tagReceivedFiles, cameraCopyToClipboard, sendImageMode, sendOptionsDetail, menuBarDropMode
+    case tagReceivedFiles, cameraCopyToClipboard, sendImageMode, menuBarDropMode
     // Media and actions
     case featureMedia, mediaPlayer, featureLinks, openLinksRightAway, featurePing, featureFindDevice, featureBattery
     case featureMacActions, macActionSwitches, macActionsGrant, macActionApps, macActionShortcuts, macActionsLog
@@ -403,7 +403,7 @@ enum SetupQuestions {
         .notificationHistory: .notifications, .focusShare: .notifications, .focusFollow: .notifications, .focusShortcuts: .notifications,
         .phoneLinks: .calls, .pauseForCalls: .calls, .shortcutCall: .calls,
         .receiveFolder: .files, .folderIncludeHidden: .files, .folderIncludeSystem: .files, .folderReceiveMode: .files,
-        .folderConflict: .files, .tagReceivedFiles: .files, .cameraCopyToClipboard: .files, .sendOptionsDetail: .files, .menuBarDropMode: .files,
+        .folderConflict: .files, .tagReceivedFiles: .files, .cameraCopyToClipboard: .files, .menuBarDropMode: .files,
         .macActionApps: .media, .macActionShortcuts: .media, .macActionsLog: .media, .shortcutLink: .media,
         .remoteLog: .remoteControl,
         .showPreviews: .privacy, .loggingConnection: .privacy, .loggingDetail: .privacy,

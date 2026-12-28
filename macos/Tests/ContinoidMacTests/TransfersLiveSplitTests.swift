@@ -99,13 +99,11 @@ final class TransfersLiveSplitTests: XCTestCase {
         XCTAssertEqual(model.state.items.first?.deviceName, "Pixel 9", "a renamed device shows its new name")
     }
 
-    func testTheLiveCardKeepsItsRouteAndNewDaysMoveTheTitles() {
+    func testTheLiveCardKeepsItsDeviceAndNewDaysMoveTheTitles() {
         let model = TransfersWindowModel()
-        let chip = TransferRouteChip(text: "Same Wi-Fi", style: .lan)
-        let source = TransfersSource(rows: [receiving(10)], entries: entries(2), connected: [TransferDevice(id: phone, name: "OnePlus 11 5G")],
-                                     route: { _ in chip })
+        let source = TransfersSource(rows: [receiving(10)], entries: entries(2), connected: [TransferDevice(id: phone, name: "OnePlus 11 5G")])
         model.refresh(source, now: now)
-        XCTAssertEqual(model.state.routes[phone], chip)
+        XCTAssertEqual(model.state.connected, source.connected)
         var changes = 0
         let watching = model.objectWillChange.sink { changes += 1 }
         model.refresh(source, now: now.addingTimeInterval(60))

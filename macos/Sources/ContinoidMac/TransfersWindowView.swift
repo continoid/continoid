@@ -17,8 +17,6 @@ struct TransferDevice: Identifiable, Equatable {
 struct TransfersWindowState: Equatable {
     /// Something is moving or waiting: the live card shows.
     var hasLive = false
-    /// Route chips, by device.
-    var routes: [String: TransferRouteChip] = [:]
     var items: [TransferItem] = []
     /// Paired devices and devices in the history, for the device menu.
     var devices: [TransferDevice] = []
@@ -70,6 +68,7 @@ struct TransfersWindowView: View {
     @Environment(\.brand) private var c
     @Environment(\.brandReduceMotion) private var reduce
 
+    static let windowTitle = L10n.text("transfers.window.title", fallback: "Transfers")
     static let size = CGSize(width: 820, height: 640)
     static let minimumSize = CGSize(width: 560, height: 420)
     static let headerHeight: CGFloat = 58
@@ -91,13 +90,14 @@ struct TransfersWindowView: View {
                 if !state.items.isEmpty { filters(width: width) }
                 if state.hasLive {
                     // A short window keeps one detailed row, so the history still shows.
-                    TransfersLiveCard(feed: live, routes: state.routes, previews: state.previews, durations: state.durations,
+                    TransfersLiveCard(feed: live, multipleDevices: state.connected.count > 1, previews: state.previews, durations: state.durations,
                                       limit: proxy.size.height < 520 ? 1 : 2, cancel: actions.cancel)
                         .padding(.horizontal, Self.inset)
                         .transition(liveTransition)
                 }
                 TransfersHistoryList(items: state.items, filter: filter, selection: selection, missing: state.missing,
-                                     connected: state.connected, day: Calendar.current.startOfDay(for: state.now),
+                                     connected: state.connected, showDevice: state.devices.count > 1 && filter.deviceID == nil,
+                                     day: Calendar.current.startOfDay(for: state.now),
                                      width: width - Self.inset * 2, previews: state.previews, durations: state.durations,
                                      hoveredID: state.hoveredID, scrollToken: scrollToken, actions: actions,
                                      select: { selection = $0 }, confirmClear: { confirmClear = true })
@@ -107,11 +107,15 @@ struct TransfersWindowView: View {
             .padding(.top, snapshot ? 0 : 12)
             .animation(BrandMotion.animation(BrandMotion.page, reduce: reduce), value: state.hasLive)
         }
-        .macWindowBackdrop()
+        .fileWindowAppearance()
+        .navigationTitle(Self.windowTitle)
         .toolbar {
             if !snapshot {
                 ToolbarItem(placement: .primaryAction) { send }
-                ToolbarItem(placement: .automatic) { search }
+                if #available(macOS 26, *) {
+                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                }
+                ToolbarItem(placement: .primaryAction) { search }
             }
         }
         .background {
@@ -123,7 +127,7 @@ struct TransfersWindowView: View {
         .overlay { if dropTargeted { dropHighlight.transition(.opacity) } }
         .sheet(isPresented: Binding(get: { pendingSend != nil }, set: { if !$0 { pendingSend = nil } })) {
             if let urls = pendingSend {
-                TransfersDevicePicker(devices: state.connected, routes: state.routes,
+                TransfersDevicePicker(devices: state.connected,
                                       pick: { id in pendingSend = nil; actions.send(urls, id) },
                                       cancel: { pendingSend = nil })
                 .padding(20)
@@ -188,7 +192,7 @@ struct TransfersWindowView: View {
                         .background(category == filter.category ? c.s3 : .clear, in: RoundedRectangle(cornerRadius: 5))
                 }
             } else {
-                let picker = Picker(L10n.text("transfers.window.title", fallback: "Transfers"), selection: $filter.category) {
+                let picker = Picker(Self.windowTitle, selection: $filter.category) {
                     ForEach(categories, id: \.self) { category in
                         Text(categoryTitle(category)).tag(category)
                     }
@@ -233,18 +237,31 @@ struct TransfersWindowView: View {
         let device = filter.deviceID.flatMap { id in state.devices.first { $0.id == id }?.name }
         let direction = filter.direction.map { $0 == .received ? L10n.text("history.filter.received", fallback: "Received")
             : L10n.text("history.filter.sent", fallback: "Sent") }
+        if !offersDeviceFilter { return direction ?? L10n.text("history.filter.all", fallback: "Sent and received") }
         let parts = [device, direction].compactMap { $0 }
         return parts.isEmpty ? L10n.text("history.filter.devices", fallback: "All devices") : parts.joined(separator: " \u{00B7} ")
     }
 
+    // Keep a previously applied device filter removable after a device goes away.
+    private var offersDeviceFilter: Bool { state.devices.count > 1 || filter.deviceID != nil }
+
     private func deviceItems() -> [PopUpMenuItem] {
-        var items = [PopUpMenuItem(title: L10n.text("history.filter.devices", fallback: "All devices"), checked: filter.deviceID == nil, symbol: "rectangle.connected.to.line.below") {
-            filter.deviceID = nil
-        }]
-        items += state.devices.map { device in
-            PopUpMenuItem(title: device.name, checked: filter.deviceID == device.id, symbol: "iphone") { filter.deviceID = device.id }
+        var items: [PopUpMenuItem] = []
+        if offersDeviceFilter {
+            items.append(PopUpMenuItem(title: L10n.text("history.filter.devices", fallback: "All devices"),
+                                       checked: filter.deviceID == nil, symbol: "rectangle.connected.to.line.below") {
+                filter.deviceID = nil
+            })
+            items += state.devices.map { device in
+                PopUpMenuItem(title: device.name, checked: filter.deviceID == device.id, symbol: "iphone") { filter.deviceID = device.id }
+            }
+            items.append(.separator)
+        } else {
+            items.append(PopUpMenuItem(title: L10n.text("history.filter.all", fallback: "Sent and received"),
+                                       checked: filter.direction == nil, symbol: "arrow.up.arrow.down") {
+                filter.direction = nil
+            })
         }
-        items.append(.separator)
         items.append(PopUpMenuItem(title: L10n.text("transfers.window.receivedOnly", fallback: "Received only"), checked: filter.direction == .received, symbol: "arrow.down") {
             filter.direction = filter.direction == .received ? nil : .received
         })
@@ -259,16 +276,11 @@ struct TransfersWindowView: View {
     private var footer: some View {
         HStack(spacing: 12) {
             Button(action: actions.openFolder) {
-                HStack(spacing: 7) {
-                    Image(systemName: "folder").font(.system(size: 13, weight: .medium))
-                    Text(L10n.text("transfers.window.folder", fallback: "Continoid Folder")).font(BrandFont.body(13, .medium))
-                }
-                .foregroundStyle(c.on2)
-                .padding(.horizontal, 8)
-                .frame(height: 30)
-                .contentShape(Rectangle())
+                Label(L10n.text("transfers.window.folder", fallback: "Continoid Folder"), systemImage: "folder")
+                    .labelStyle(.titleAndIcon)
+                    .foregroundStyle(c.on)
             }
-            .buttonStyle(MacActionStyle())
+            .buttonStyle(PillButtonStyle(kind: .neutral, height: 32))
             Spacer(minLength: 8)
             if let today = state.today {
                 Text(today)
@@ -278,10 +290,8 @@ struct TransfersWindowView: View {
                     .truncationMode(.head)
             }
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 14)
-        .frame(height: 46)
-        .overlay(alignment: .top) { Rectangle().fill(c.panelBorder).frame(height: 1) }
+        .padding(.horizontal, Self.inset)
+        .frame(height: 54)
     }
 
     // MARK: Overlays
@@ -313,6 +323,7 @@ private struct TransfersHistoryList: View, Equatable {
     let selection: String?
     let missing: Set<String>
     let connected: [TransferDevice]
+    let showDevice: Bool
     /// The start of the day the history was worked out on (Today and Yesterday).
     let day: Date
     let width: CGFloat
@@ -330,7 +341,8 @@ private struct TransfersHistoryList: View, Equatable {
     /// What it draws. The closures stay out: they call the same coordinator and window model whichever copy runs them.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.items == rhs.items && lhs.filter == rhs.filter && lhs.selection == rhs.selection && lhs.missing == rhs.missing
-            && lhs.connected == rhs.connected && lhs.day == rhs.day && lhs.width == rhs.width && lhs.previews == rhs.previews
+            && lhs.connected == rhs.connected && lhs.showDevice == rhs.showDevice && lhs.day == rhs.day
+            && lhs.width == rhs.width && lhs.previews == rhs.previews
             && lhs.durations == rhs.durations && lhs.hoveredID == rhs.hoveredID && lhs.scrollToken == rhs.scrollToken
     }
 
@@ -382,7 +394,7 @@ private struct TransfersHistoryList: View, Equatable {
             }
             .padding(.bottom, last ? 6 : TransfersGrid.gap)
         case let .row(item):
-            TransferHistoryRow(item: item, missing: missing.contains(item.id), selected: selection == item.id,
+            TransferHistoryRow(item: item, showDevice: showDevice, missing: missing.contains(item.id), selected: selection == item.id,
                                hoveredFixture: hoveredID == item.id, preview: previews[item.id], duration: durations[item.id],
                                connected: connected, menu: { menuItems(item) }, actions: actions, select: { select(item.id) })
                 .equatable()
@@ -420,7 +432,7 @@ private struct TransfersHistoryList: View, Equatable {
 /// The live card. It alone observes the feed, so progress redraws it and nothing else.
 private struct TransfersLiveCard: View {
     @ObservedObject var feed: TransfersLiveFeed
-    let routes: [String: TransferRouteChip]
+    let multipleDevices: Bool
     let previews: [String: NSImage]
     let durations: [String: String]
     let limit: Int
@@ -434,7 +446,7 @@ private struct TransfersLiveCard: View {
             ForEach(Array(split.shown.enumerated()), id: \.element.id) { index, live in
                 if index > 0 { Rectangle().fill(c.panelBorder).frame(height: 1) }
                 TransferLiveRow(live: live, speed: feed.speeds[live.id],
-                                route: showsRoute(index, in: split.shown) ? live.deviceID.flatMap { routes[$0] } : nil,
+                                showDevice: multipleDevices,
                                 preview: previews[live.id], duration: durations[live.id], cancel: { cancel(live.id) })
                     .transition(reduce ? .opacity : .opacity.combined(with: .offset(y: -6)))
             }
@@ -454,20 +466,13 @@ private struct TransfersLiveCard: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(c.panelBorder, lineWidth: 1))
         .animation(BrandMotion.animation(BrandMotion.small, reduce: reduce), value: feed.live.map(\.id))
     }
-
-    /// The route belongs to the connection, so it shows once per device.
-    private func showsRoute(_ index: Int, in shown: [TransferLive]) -> Bool {
-        let device = shown[index].deviceID
-        return device != nil && !shown.prefix(index).contains { $0.deviceID == device }
-    }
 }
 
 private struct TransferLiveRow: View {
     let live: TransferLive
     /// The rolling 3 s speed.
     let speed: Double?
-    /// The route chip, on the first row of each device.
-    let route: TransferRouteChip?
+    let showDevice: Bool
     let preview: NSImage?
     let duration: String?
     let cancel: () -> Void
@@ -516,15 +521,10 @@ private struct TransferLiveRow: View {
 
     private var meta: some View {
         HStack(spacing: 6) {
-            if !live.deviceName.isEmpty {
-                TransferDirectionIcon(incoming: live.incoming)
-                Text(TransfersText.device(live.deviceName, incoming: live.incoming)).lineLimit(1)
-            }
-            if let route {
-                TransferRouteChipView(chip: route)
-            }
+            TransferDirectionIcon(incoming: live.incoming)
+            Text(TransfersText.device(showDevice ? live.deviceName : "", incoming: live.incoming)).lineLimit(1)
             if let files = live.fileProgress {
-                if !live.deviceName.isEmpty { TransferDot() }
+                TransferDot()
                 Text(files).monospacedDigit().lineLimit(1)
             }
         }
@@ -669,6 +669,7 @@ private struct TransferCard: View, Equatable {
 private struct TransferHistoryRow: View, Equatable {
     let item: TransferItem
     /// The file is no longer where history saw it.
+    let showDevice: Bool
     let missing: Bool
     let selected: Bool
     /// Screenshot fixtures: drawn as hovered.
@@ -686,7 +687,7 @@ private struct TransferHistoryRow: View, Equatable {
     @Environment(\.locale) private var locale
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.item == rhs.item && lhs.missing == rhs.missing && lhs.selected == rhs.selected && lhs.hoveredFixture == rhs.hoveredFixture
+        lhs.item == rhs.item && lhs.showDevice == rhs.showDevice && lhs.missing == rhs.missing && lhs.selected == rhs.selected && lhs.hoveredFixture == rhs.hoveredFixture
             && lhs.preview == rhs.preview && lhs.duration == rhs.duration && lhs.connected == rhs.connected
     }
 
@@ -728,10 +729,11 @@ private struct TransferHistoryRow: View, Equatable {
         HStack(spacing: 6) {
             if item.failed {
                 TransferFailureChip(chip: TransferFailure.chip(item))
-                Text(item.reason ?? "").lineLimit(1).truncationMode(.tail)
+                let reason = showDevice ? item.reason : item.reasonWithoutDevice
+                Text(reason ?? "").lineLimit(1).truncationMode(.tail)
             } else {
                 TransferDirectionIcon(incoming: item.direction == .received)
-                Text(TransfersText.device(item.deviceName, incoming: item.direction == .received)).lineLimit(1)
+                Text(TransfersText.device(showDevice ? item.deviceName : "", incoming: item.direction == .received)).lineLimit(1)
                 if missing {
                     TransferDot()
                     Text(L10n.text("transfers.window.gone", fallback: "Moved or deleted"))
@@ -813,47 +815,6 @@ private struct TransferDot: View {
 
     var body: some View {
         Circle().fill(c.on2).opacity(0.7).frame(width: 3, height: 3).accessibilityHidden(true)
-    }
-}
-
-private struct TransferRouteChipView: View {
-    let chip: TransferRouteChip
-    @Environment(\.brand) private var c
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold))
-            Text(chip.text).font(BrandFont.body(11.5, .medium)).lineLimit(1)
-        }
-        .foregroundStyle(foreground)
-        .padding(.horizontal, 8)
-        .frame(height: 20)
-        .background(Capsule().fill(background))
-    }
-
-    private var symbol: String {
-        switch chip.style {
-        case .lan: "wifi"
-        case .privateNetwork: "lock.shield"
-        case .direct: "arrow.left.arrow.right"
-        case .relay: "cloud"
-        }
-    }
-
-    private var foreground: Color {
-        switch chip.style {
-        case .lan: c.tgi
-        case .privateNetwork, .direct: c.tbi
-        case .relay: c.tpi
-        }
-    }
-
-    private var background: Color {
-        switch chip.style {
-        case .lan: c.tg
-        case .privateNetwork, .direct: c.tb
-        case .relay: c.tp
-        }
     }
 }
 
@@ -1031,17 +992,17 @@ enum TransfersEmphasis {
 
 private struct TransfersEmpty: View {
     let connected: Bool
-    @Environment(\.brand) private var c
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: "arrow.down.doc").font(.system(size: 24, weight: .medium)).foregroundStyle(c.on2)
+            Image(systemName: connected ? "tray.and.arrow.down" : "arrow.up.arrow.down")
+                .font(.system(size: 32))
+                .foregroundStyle(.secondary)
             Text(connected ? L10n.text("transfers.window.empty", fallback: "Drop files here to send") : L10n.text("history.empty", fallback: "No transfers yet"))
-                .font(BrandFont.body(13, .medium))
-                .foregroundStyle(c.on2)
+                .font(.headline)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: 340, maxHeight: 180)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(c.ol, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])))
         .padding(.horizontal, TransfersWindowView.inset)
         .padding(.vertical, 24)
     }
@@ -1087,7 +1048,6 @@ private struct TransfersScroll<Content: View>: View {
 
 private struct TransfersDevicePicker: View {
     let devices: [TransferDevice]
-    let routes: [String: TransferRouteChip]
     let pick: (String) -> Void
     let cancel: () -> Void
     @Environment(\.brand) private var c
@@ -1117,7 +1077,6 @@ private struct TransfersDevicePicker: View {
                 Image(systemName: "smartphone").font(.system(size: 15, weight: .medium)).foregroundStyle(c.on2).frame(width: 22)
                 Text(device.name).font(BrandFont.body(13, .medium)).foregroundStyle(c.on).lineLimit(1)
                 Spacer(minLength: 8)
-                if let route = routes[device.id] { TransferRouteChipView(chip: route).fixedSize() }
                 if index < 9 {
                     Text("\(index + 1)").font(BrandFont.body(11, .medium).monospacedDigit()).foregroundStyle(c.on2)
                 }

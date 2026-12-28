@@ -46,12 +46,23 @@ struct TrayView: View {
     var url: ((TrayItem) -> URL?)?
     @Environment(\.brand) private var c
     @Environment(\.brandReduceMotion) private var reduce
+    @Environment(\.snapshotRendering) private var snapshot
 
+    static let windowTitle = L10n.text("tray.title", fallback: "Tray")
+    static let windowStyle: NSWindow.StyleMask = [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel]
     static let width: CGFloat = 340
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            if snapshot {
+                HStack {
+                    Text(Self.windowTitle).font(.headline)
+                    Spacer()
+                    if !state.items.isEmpty { clear }
+                    addFiles
+                }
+                .padding(12)
+            }
             if state.items.isEmpty {
                 empty
             } else {
@@ -64,6 +75,7 @@ struct TrayView: View {
                     }
                     .padding(8)
                 }
+                .clipped()
             }
             if let banner = state.banner {
                 HStack(spacing: 8) {
@@ -86,8 +98,17 @@ struct TrayView: View {
             footer
         }
         .frame(minWidth: Self.width, maxWidth: .infinity)
-        .frame(minHeight: 300)
-        .macWindowBackdrop(.popover)
+        .frame(maxHeight: .infinity)
+        .fileWindowAppearance()
+        .navigationTitle(Self.windowTitle)
+        .toolbar {
+            if !snapshot {
+                if !state.items.isEmpty {
+                    ToolbarItem(placement: .primaryAction) { clear }
+                }
+                ToolbarItem(placement: .primaryAction) { addFiles }
+            }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(c.pri, lineWidth: 2)
@@ -98,72 +119,76 @@ struct TrayView: View {
         .animation(BrandMotion.animation(BrandMotion.fade, reduce: reduce), value: state.banner)
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            IconTile(symbol: "tray.full", tint: .purple, size: 28)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(state.items.isEmpty
-                     ? L10n.text("tray.subtitle.empty", fallback: "Collect now, send together")
-                     : String(format: L10n.text("tray.subtitle", fallback: "%d items, %@"), state.items.count,
-                              ByteCountFormatter.string(fromByteCount: state.totalBytes, countStyle: .file)))
-                    .font(BrandFont.body(11))
-                    .foregroundStyle(c.on2)
-            }
-            Spacer()
-            Button(L10n.text("tray.addFiles", fallback: "Add files…"), action: actions.addFiles)
-                .buttonStyle(PillButtonStyle(kind: .neutral, height: 24))
-            if !state.items.isEmpty {
-                Button(L10n.text("tray.clear", fallback: "Clear"), action: actions.clear)
-                    .buttonStyle(PillButtonStyle(kind: .neutral, height: 24))
-                    .disabled(state.preparing)
-            }
+    private var addFiles: some View {
+        let title = L10n.text("tray.addFiles", fallback: "Add files…")
+        return Button(action: actions.addFiles) {
+            Label(title, systemImage: "plus")
+                .labelStyle(.iconOnly)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 10)
-        .padding(.bottom, 10)
-        .overlay(alignment: .bottom) { Rectangle().fill(c.olv).frame(height: 1) }
+        .help(title)
+    }
+
+    private var clear: some View {
+        let title = L10n.text("tray.clear", fallback: "Clear")
+        return Button(action: actions.clear) {
+            Label(title, systemImage: "trash")
+        }
+        .disabled(state.preparing)
+        .help(title)
     }
 
     private var empty: some View {
         VStack(spacing: 10) {
-            Image(systemName: "arrow.down.to.line.compact")
-                .font(.system(size: 26, weight: .medium))
-                .foregroundStyle(c.tpi)
-            Text(L10n.text("tray.empty", fallback: "Drop files, folders, images, text or links here. They wait until you send them."))
+            Image(systemName: "tray.and.arrow.down")
+                .font(.system(size: 30))
+                .foregroundStyle(.secondary)
+            Text(L10n.text("tray.empty", fallback: "Drop files, folders, images, text or links here."))
                 .font(BrandFont.body(12))
                 .foregroundStyle(c.on2)
                 .multilineTextAlignment(.center)
         }
-        .padding(24)
+        .padding(.horizontal, 30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var footer: some View {
         VStack(spacing: 8) {
-            if !state.targets.isEmpty {
+            if state.targets.count > 1 || !state.items.isEmpty {
                 HStack(spacing: 6) {
-                    ForEach(state.targets) { target in
-                        SendTargetChip(target: target, selected: target.id == state.targetID) { actions.selectTarget(target.id) }
+                    if state.targets.count > 1 {
+                        SendDestination(targets: state.targets, selectedID: state.targetID, select: actions.selectTarget)
+                            .menuStyle(.borderlessButton)
+                            .padding(.horizontal, 10)
+                            .frame(height: 28)
+                            .macGlassCapsule(material: .thinMaterial)
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    if !state.items.isEmpty {
+                        Text(sendItemSummary(count: state.items.count, bytes: state.totalBytes))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
+            }
+            if let status = state.status ?? state.freeSpace.message {
+                Text(status).font(.callout).foregroundStyle(c.warn)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
                 if let options = state.optimization {
                     OptimizationChipButton(options: options, defaults: state.defaults, saving: state.saving, change: actions.changeOptimization)
                 }
                 Spacer(minLength: 0)
-                if let status = state.status ?? state.freeSpace.message {
-                    Text(status).font(BrandFont.body(11, .medium)).foregroundStyle(c.warn).lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                Button(action: actions.send) {
+                    Label(L10n.text("sendsheet.send", fallback: "Send"), systemImage: "paperplane.fill")
+                    .foregroundStyle(state.canSend ? c.onpri : c.on2)
                 }
-                Button(L10n.text("sendsheet.send", fallback: "Send"), action: actions.send)
-                    .buttonStyle(PillButtonStyle(kind: .gradient, height: 30))
-                    .disabled(!state.canSend)
+                .buttonStyle(PillButtonStyle(kind: .gradient, height: 34))
+                .disabled(!state.canSend)
             }
         }
-        .padding(12)
-        .overlay(alignment: .top) { Rectangle().fill(c.olv).frame(height: 1) }
+        .padding(14)
     }
 }
 
@@ -437,10 +462,10 @@ final class TrayWindowController: NSWindowController {
 
     init(pairing: PairingCoordinator) {
         model = TrayModel(pairing: pairing)
-        let panel = StatusPanel(contentRect: NSRect(x: 0, y: 0, width: TrayView.width, height: 420),
-                                styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel],
-                                backing: .buffered, defer: false)
-        panel.title = L10n.text("tray.title", fallback: "Tray")
+        let hosting = NSHostingController(rootView: TrayRoot(model: model))
+        let panel = ContinoidWindows.makeWindow(StatusPanel.self, content: hosting, title: TrayView.windowTitle,
+                                                 size: NSSize(width: TrayView.width, height: 420),
+                                                 styleMask: TrayView.windowStyle, unifiedToolbar: true)
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.isMovableByWindowBackground = true
@@ -452,7 +477,6 @@ final class TrayWindowController: NSWindowController {
         panel.contentMinSize = NSSize(width: TrayView.width, height: 300)
         panel.setFrameAutosaveName("ContinoidTray")
         super.init(window: panel)
-        panel.contentViewController = NSHostingController(rootView: TrayRoot(model: model))
         if panel.frame.origin == .zero, let screen = NSScreen.main {
             panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - TrayView.width - 24, y: screen.visibleFrame.maxY - 460))
         }

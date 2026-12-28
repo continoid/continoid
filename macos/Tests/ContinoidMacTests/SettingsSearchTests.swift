@@ -109,6 +109,26 @@ final class SettingsSearchRegistryTests: XCTestCase {
     private let phoneID = "11111111-1111-1111-1111-111111111111"
     private let tabletID = "22222222-2222-2222-2222-222222222222"
 
+    func testReceivedFilesSearchOpensFolderDestination() throws {
+        let entries = SettingsSearchRegistry.entries(fullModel)
+        XCTAssertFalse(entries.contains { $0.id == "files.received" })
+        for query in ["received files", "полученные файлы", "choose folder", "ask each time"] {
+            let results = SettingsSearchOutcome.run(query, entries: entries).rows
+            let destination = try XCTUnwrap(results.first?.entry, query)
+            XCTAssertEqual(destination.id, "files.foldersMode", query)
+            XCTAssertNil(destination.expands(in: fullModel))
+            XCTAssertEqual(destination.syncKey, .folderDestination)
+        }
+    }
+
+    func testFilesMoreOptionsSearchEntries() throws {
+        let camera = try XCTUnwrap(SettingsSearchRegistry.staticEntries.first { $0.id == "files.camera" })
+        XCTAssertEqual(camera.expands(in: fullModel), .files)
+        XCTAssertNil(camera.subtitle)
+        let advanced = SettingsSearchRegistry.staticEntries.filter { $0.card == .files && $0.more }
+        XCTAssertEqual(advanced.map(\.id), ["files.conflict", "files.tag", "files.camera", "files.phoneQuality", "files.drop"])
+    }
+
     func testTailscaleLoginSearchFindsBothSetupCards() {
         let entries = SettingsSearchRegistry.staticEntries
         let ids = SettingsSearch.search("tailscale login", in: entries.map(\.doc)).map { entries[$0.index].id }
@@ -187,14 +207,7 @@ final class SettingsSearchRegistryTests: XCTestCase {
     }
 
     private func recorded(_ group: SettingsGroup, _ model: SettingsModel, expanded: Bool, jump: SettingsSearchTarget? = nil) -> [SearchAnchorID] {
-        var rows = recorded(SettingsGroupView(group: group, model: model, actions: SettingsActions()), expanded: expanded, jump: jump)
-        // Format and Quality only show while photos are optimised, a choice kept outside the model (Files > More options).
-        if group == .sharing, expanded || jump?.expand == .files {
-            var options = SendOptimization.default
-            options.imageMode = .optimize
-            rows += recorded(SendOptimizationSettings(options: options, change: { _ in }, preview: SendPreviewState()), expanded: expanded)
-        }
-        return rows
+        recorded(SettingsGroupView(group: group, model: model, actions: SettingsActions()), expanded: expanded, jump: jump)
     }
 
     private static func anchor(_ entry: SettingsSearchEntry) -> SearchAnchorID? {
@@ -319,7 +332,7 @@ final class SettingsSearchRegistryTests: XCTestCase {
         XCTAssertFalse(ids.contains("calls.dialer_draft1"))
         for id in ["thisMac.name", "devices.lookAgain", "devices.tailscaleSetup", "devices.pair", "clipboard.clipboard", "clipboard.auto", "clipboard.eager",
                    "notifications.notifications", "notifications.codes", "notifications.focusShare", "messages.switch", "calls.calls", "calls.call_quiet_draft1",
-                   "files.files", "files.received", "media.media", "media.links", "media.ping", "media.find_device", "media.battery",
+                   "files.files", "files.foldersMode", "media.media", "media.links", "media.ping", "media.find_device", "media.battery",
                    "media.mac_actions_draft1", "media.browsers", "remoteControl.remote_input_draft1", "remote.displayShare.unattended",
                    "privacy.previews", "privacy.reset", "updates.status", "general.sync", "about.version", "away.tailscaleSetup", "developer.hide"] {
             XCTAssertTrue(ids.contains(id), id)

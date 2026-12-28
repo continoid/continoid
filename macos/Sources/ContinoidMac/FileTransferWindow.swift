@@ -16,17 +16,14 @@ final class FileTransferWindowController: NSWindowController {
     init(pairing: PairingCoordinator) {
         let model = TransfersWindowModel()
         self.model = model
-        let window = TransfersNSWindow(contentRect: NSRect(origin: .zero, size: TransfersWindowView.size),
-                                       styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                                       backing: .buffered, defer: false)
         let actions = TransfersLiveView.actions(pairing: pairing, history: pairing.transferHistory, model: model)
         let hosting = NSHostingController(rootView: TransfersLiveView(model: model, actions: actions))
         hosting.sizingOptions = []
-        window.contentViewController = hosting
-        window.title = L10n.text("transfers.window.title", fallback: "Transfers")
+        let window = ContinoidWindows.makeWindow(TransfersNSWindow.self, content: hosting,
+                                                  title: TransfersWindowView.windowTitle, size: TransfersWindowView.size,
+                                                  styleMask: [.titled, .closable, .miniaturizable, .resizable], unifiedToolbar: true)
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: TransfersWindowView.minimumSize.width, height: TransfersWindowView.minimumSize.height)
-        window.setContentSize(TransfersWindowView.size)
         if !window.setFrameUsingName(Self.autosaveName) { window.center() }
         window.setFrameAutosaveName(Self.autosaveName)
         window.onSpace = { [weak model, weak window] in
@@ -155,7 +152,7 @@ final class TransfersWindowModel: ObservableObject {
         let connected = pairing.connectedPhones.map { TransferDevice(id: $0.id, name: $0.name) }
         let trusted = pairing.trustedDevices.map { TransferDevice(id: $0.id, name: $0.name) }
         refresh(TransfersSource(rows: Array(pairing.fileTransfers.values), entries: history.entries, connected: connected, trusted: trusted,
-                                route: { pairing.transferRouteChip(for: $0) }, fallbackName: { pairing.phoneName($0) }),
+                                fallbackName: { pairing.phoneName($0) }),
                 now: Date())
         updateTicker()
     }
@@ -190,9 +187,6 @@ final class TransfersWindowModel: ObservableObject {
         }
         next.hasLive = !live.isEmpty
         next.connected = source.connected
-        var routes: [String: TransferRouteChip] = [:]
-        for id in Set(live.compactMap(\.deviceID)).union(source.connected.map(\.id)) { routes[id] = source.route(id) }
-        next.routes = routes
         if next != state { state = next }
         if rebuilt { refreshMissing() }
     }
@@ -247,7 +241,6 @@ struct TransfersSource {
     var entries: [TransferHistoryEntry]
     var connected: [TransferDevice] = []
     var trusted: [TransferDevice] = []
-    var route: (String) -> TransferRouteChip? = { _ in nil }
     var fallbackName: (String) -> String = { _ in "" }
 
     func deviceName(_ id: String) -> String {

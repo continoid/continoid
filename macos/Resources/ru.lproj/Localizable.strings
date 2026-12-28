@@ -435,7 +435,6 @@
 "settings.files" = "Файлы";
 "settings.folders.hidden" = "Включать скрытые файлы при отправке папок";
 "settings.folders.hidden.detail" = "Файлы и папки, чьи имена начинаются с точки, например .gitignore или .config.";
-"settings.folders.note" = "Это значения по умолчанию, в окне отправки их можно изменить для одной папки. Ссылки и псевдонимы Finder не отправляются никогда.";
 "settings.folders.system" = "Включать системные файлы при отправке папок";
 "settings.folders.system.detail" = "Служебные файлы системы, например .DS_Store, файлы ._ и Thumbs.db.";
 "settings.general" = "Основные";
@@ -482,7 +481,6 @@
 "settings.previews.detail" = "Текст буфера, названия приложений и абоненты. Если выключено, хранятся только события.";
 "settings.privacy" = "Конфиденциальность";
 "settings.quickActions" = "Быстрые действия";
-"settings.receivedFiles" = "Полученные файлы";
 "settings.reduceMotion" = "Меньше движения";
 "settings.panelMotion" = "Анимировать панель в строке меню";
 "settings.menuBarIcon" = "Показывать значок в строке меню";
@@ -896,10 +894,9 @@
 "codes.panel.ready.detail" = "Модель готова. Текст сообщений остаётся на этом Mac.";
 
 /* Files 2.0, second slice: receive settings (contract) */
-"settings.folders.receive.note" = "Папки с других устройств сохраняют структуру. У полученных файлов в Finder есть строка «Источник».";
 "settings.folders.receive" = "Папки, отправленные на этот Mac";
-"settings.folders.receive.fixed" = "Всегда сохранять в «Полученные файлы»";
-"settings.folders.receive.ask" = "Каждый раз спрашивать на этом Mac";
+"settings.folders.receive.fixed" = "Выбрать папку…";
+"settings.folders.receive.ask" = "Каждый раз спрашивать";
 "settings.folders.conflict" = "Если папка уже существует";
 "settings.folders.conflict.ask" = "Каждый раз спрашивать";
 "settings.folders.conflict.merge" = "Объединить";
@@ -909,8 +906,8 @@
 "settings.files.autoResume" = "Автоматически продолжать прерванные файлы";
 "files.resume.checking" = "Проверка уже полученной части %@…";
 "settings.files.tag.detail" = "Добавляет тег Continoid, чтобы Finder мог показать всё полученное с других устройств.";
-"settings.phoneFiles.quality" = "Копирование и загрузка с устройства";
-"settings.phoneFiles.quality.note" = "Оптимизация берёт размеры из «Перед отправкой». Если там выбран исходный размер, фото уменьшаются до 2048 пикс., а видео до 1080p. Файлы, которые не станут меньше, остаются как есть.";
+"settings.phoneFiles.quality" = "Качество при копировании и загрузке";
+"settings.phoneFiles.quality.note" = "В режиме «Оригинал» фото и видео с устройства сохраняются без изменений. При оптимизации Mac использует копию, только если она занимает меньше места. Остальные файлы и папки не меняются.";
 "settings.phoneFiles.quality.optimized" = "Оптимизированное";
 "settings.phoneFiles.quality.original" = "Оригинал";
 
@@ -1002,9 +999,7 @@
 "phonefiles.activity.more" = "и ещё %d";
 "phonefiles.activity.open" = "Открытие: %@";
 "phonefiles.activity.upload" = "Добавление: %@";
-"phonefiles.browseOff" = "Просмотр выключен";
 "phonefiles.browseOff.title" = "Просмотр на этом устройстве выключен";
-"phonefiles.connectHint" = "Подключите устройство, чтобы просматривать его";
 "phonefiles.counts" = "Папок: %1$d, файлов: %2$d";
 "phonefiles.date.today" = "Сегодня, %@";
 "phonefiles.date.yesterday" = "Вчера, %@";
@@ -1067,9 +1062,6 @@
 "phonefiles.readOnly" = "Включите «Разрешить другим устройствам изменять файлы здесь» на %@, чтобы добавлять файлы.";
 "phonefiles.recent.empty" = "Ничего недавнего";
 "phonefiles.refresh" = "Обновить";
-"phonefiles.route.connected" = "Подключён";
-"phonefiles.route.lan" = "Та же сеть";
-"phonefiles.route.relay" = "Через ретранслятор";
 "phonefiles.saved" = "%@: сохранено в «Полученные файлы»";
 "phonefiles.section.files" = "Файлы";
 "phonefiles.section.folders" = "Папки";
@@ -1083,6 +1075,8 @@
 "phonefiles.sort.modified" = "Дата изменения";
 "phonefiles.sort.name" = "Имя";
 "phonefiles.sort.size" = "Размер";
+"phonefiles.deviceFiles" = "Файлы устройства";
+"phonefiles.namedFiles" = "Файлы %@";
 "phonefiles.window" = "Файлы устройства";
 "phonefiles.activity.copy" = "Копирование: %@";
 "phonefiles.copied" = "%@: скопировано в буфер обмена";
@@ -1126,15 +1120,14 @@
 "tray.title" = "Лоток";
 "drop.tiles.collect" = "Собрать и отправить позже";
 "drop.tiles.trayCount" = "Ждут отправки: %d";
-"settings.drop.note" = "Наведите файл на значок, чтобы выбрать устройство. Быстрое перетаскивание использует последнее подключённое устройство, на которое вы отправляли файлы, затем выбранное, затем первое подключённое. Перетащите на плитку с именем, чтобы изменить последнее устройство, или выберите сбор в лоток, чтобы решить позже.";
-"settings.drop" = "Перетаскивание на значок в строке меню";
+"settings.drop.note" = "Задержите файлы над значком в строке меню, чтобы выбрать устройство или лоток. Отпустите файлы сразу для быстрой отправки. «Добавить в лоток» откладывает отправку, а «Отправить сразу» пропускает выбор.\n\nПри автоматической отправке Continoid проверяет по очереди последнего получателя, выбранное устройство и первое из подключённых. Если подключённых устройств нет, файлы попадут в лоток.";
+"settings.drop" = "Действие при перетаскивании";
 "settings.drop.spring" = "Показать устройства и лоток";
-"settings.drop.tray" = "Всегда собирать в лоток";
-"settings.drop.instant" = "Сразу отправлять";
-"tray.subtitle.empty" = "Соберите сейчас, отправьте вместе";
+"settings.drop.tray" = "Добавить в лоток";
+"settings.drop.instant" = "Отправить сразу";
 "tray.subtitle" = "Объектов: %d, %@";
 "tray.clear" = "Очистить";
-"tray.empty" = "Перетащите сюда файлы, папки, изображения, текст или ссылки. Они подождут, пока вы их не отправите.";
+"tray.empty" = "Перетащите сюда файлы, папки, изображения, текст или ссылки.";
 "tray.remove" = "Убрать из лотка";
 "tray.folder" = "Папка, %@";
 "tray.text" = "Текст, в буфер обмена";
@@ -1152,30 +1145,17 @@
 "optimize.images" = "Фото";
 "optimize.images.original" = "Исходный размер";
 "optimize.format" = "Формат";
-"optimize.quality" = "Качество";
 "optimize.quality.value" = "качество %d";
 "optimize.videos" = "Видео";
-"optimize.videos.detail" = "HEVC аппаратным кодеком этого Mac";
 "optimize.folders" = "Папки";
-"optimize.folders.asIs" = "Как есть";
-"optimize.folders.zip" = "Архивом zip";
+"optimize.folders.asIs" = "Оставить папкой";
+"optimize.folders.zip" = "ZIP-архив";
 "optimize.edge" = "До %d пикс.";
 "optimize.video.original" = "Оригинал";
 "optimize.video.1080" = "1080p, сбалансированно";
 "optimize.video.1080small" = "1080p, компактно";
 "optimize.video.720" = "720p, сбалансированно";
 "optimize.video.720small" = "720p, компактно";
-"optimize.strip.location" = "Удалять геопозицию";
-"optimize.strip.location.detail" = "Где сделано фото. Включено по умолчанию.";
-"optimize.strip.camera" = "Удалять данные камеры";
-"optimize.strip.camera.detail" = "Производитель, модель, объектив и серийные номера.";
-"optimize.strip.dates" = "Удалять даты";
-"optimize.strip.dates.detail" = "Когда сделано фото. Галерея устройства сортирует по ним.";
-"optimize.title" = "Перед отправкой";
-"optimize.note" = "Копии создаются на этом Mac перед отправкой, оригиналы не меняются. Значок в окне отправки и в лотке меняет это для одной отправки.";
-"optimize.preview.original" = "Оригинал";
-"optimize.preview.sent" = "Отправится";
-"optimize.preview.detail" = "Пример фото, %@ отправится как %@ (%d мс на этом Mac)";
 "optimize.row.items" = "Объектов: %d";
 "optimize.row.progress" = "Оптимизация: %d из %d";
 "drop.tiles.chip" = "Отправится: %@";
@@ -1372,9 +1352,7 @@
 
 /* Phone camera to Mac */
 "camera.feature" = "Фото для Mac";
-"camera.settings.clipboard" = "Копировать фото с камеры устройства в буфер обмена";
-"camera.settings.clipboard.detail" = "Можно вставить, как только фото придёт";
-"camera.settings.note" = "В панели в строке меню: «Файл» > «Сделать фото на устройстве». Устройство откроет камеру, когда будет разблокирован; фото попадёт в папку полученных файлов.";
+"camera.settings.clipboard" = "Копировать в буфер обмена при съёмке через «Сделать фото»";
 "camera.status.asked" = "Сделайте фото на %@";
 "camera.status.busy" = "%@ уже делает фото";
 "camera.status.cancelled" = "Фото отменено";
@@ -2104,7 +2082,7 @@
 "drop.window.title" = "Continoid: отправка файлов";
 "drop.area" = "Область для перетаскивания файлов";
 "diagnostics.export.title" = "Сохранить журналы Continoid";
-"settings.receiveFolder.choose" = "Выберите, куда Continoid сохраняет полученные файлы";
+"settings.receiveFolder.choose" = "Выберите, куда Continoid сохраняет полученные файлы и папки";
 "settings.receiveFolder.prompt" = "Выбрать";
 
 /* A file's progress line while it moves (TransfersText.progressDetail). */
@@ -2364,7 +2342,6 @@
 "phonefiles.search.empty" = "Нет файлов с подходящими именами";
 "phonefiles.search.retry" = "Повторить загрузку результатов";
 "optimize.row.failed" = "Не удалось подготовить файл. Исходный файл не отправлен.";
-"chip.unchanged" = "Копии без изменений";
 "chip.fullSizeNoLocation" = "Исходный размер · удалить геоданные";
 "chip.fullSizeNoMetadata" = "Исходный размер · удалить метаданные фото";
 "optimize.strip.photoLocation" = "Удалить геоданные из поддерживаемых фото";

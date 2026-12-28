@@ -30,11 +30,11 @@ media and documents the way Telegram shows them, and media from the phone that f
     folder Finder names), drag in from Finder (upload into the open folder), Show in Finder.
     Remembers the last phone, section, place, path and sort.
   - Copy and Download come as Optimised or Original. Command-C and the Download button use the default
-    from Settings > Files > Copy and download from the device (Optimised unless changed); Option-Command-C,
+    from Settings > Sharing > Files > More options > Copy and download quality (Optimised unless changed). Option-Command-C,
     the Download button's menu and the item menu (hold Option to swap each pair) pick the other. Copy puts
     file URLs on the pasteboard, as Finder does, once every item has arrived; Automatic clipboard does not
     send them back. Optimised fetches the verified original into the private cache, then runs the send
-    optimiser with the Before sending settings (2048 px JPEG 80 and 1080p where those keep originals,
+    optimiser with the saved preferences (2048 px JPEG 80 and 1080p where those keep originals,
     folders never zipped); a copy that is not smaller, documents and folders stay the original. Download
     Original, and a Download of documents only, is the usual resumable download. The phone's
     `media.preview` is not used: it is an unverified display image of at most 1 MiB.
@@ -48,16 +48,15 @@ media and documents the way Telegram shows them, and media from the phone that f
   fallback, target chips, the optimisation chip.
   File selection uses Shift-click ranges, modifier-click toggles and scoped keyboard navigation
   in both apps. [Selection shortcuts and limits](file-selection.md).
-- **Menu-bar drops** (Settings › Files › "When I drop on the menu-bar icon"): show devices and
+- **Menu-bar drops** (Settings › Sharing › Files › More options › Menu bar drop action): show devices and
   Tray (default; tiles after 0.5 s of hover, a quick drop sends to the last device with a 5 s
   Undo toast and Send to…), always collect in the Tray, or always send at once.
 - **Tray**: a floating shelf for files, folders, images, text and links; bookmarks, not copies
   (except in-memory drops), persists, clears after sending with Undo.
-- **Before sending** (Settings › Files): photos original or 1280/2048/4096 px as JPEG or WebP at
-  quality 60 to 90; strip location (on by default; camera and dates kept); videos original or
-  HEVC 1080p/720p balanced or small; folders as-is or zipped; a live side-by-side preview of a
-  bundled sample photo. A per-send chip overrides it. Originals are never modified; copies are
-  cached by content hash.
+- In the send window or Tray, use the **per-transfer options** to choose original or resized
+  photos (1280, 2048 or 4096 px as JPEG or WebP at quality 60 to 90), remove photo location,
+  compress videos (1080p or 720p), or send folders as ZIP archives. Continoid leaves originals
+  unchanged and caches copies by content hash.
 - **Folders from the phone** land in Received files by default, or the Mac asks once with a
   Save panel (Settings › Files › Folders sent to this Mac). "When a folder already exists" works
   as on the phone, with the same question window and 3-minute countdown.

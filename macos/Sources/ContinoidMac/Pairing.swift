@@ -4992,14 +4992,6 @@ final class PairingCoordinator: ObservableObject {
         return timed
     }
 
-    /// The Transfers window's route chip for a connected device: its session's tier, and a tunnel's own route.
-    func transferRouteChip(for deviceID: String) -> TransferRouteChip? {
-        guard let current = registry.session(for: deviceID) else { return nil }
-        let host = tierHost(current.connection)
-        return makeTransferRouteChip(tier: tier(of: current), socketRoute: connectionRoute(forHost: host),
-                                     tunnelRoute: current.tunnel?.route, relay: current.tunnel?.relay ?? current.tunnel?.vpn)
-    }
-
     /// Remove from History on a row this session still holds (a failed file, a finished folder).
     func removeFinishedTransfer(id transferID: String) {
         guard let row = fileTransfers[transferID], !row.active else { return }

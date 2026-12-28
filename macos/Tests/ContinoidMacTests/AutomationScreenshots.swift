@@ -80,7 +80,12 @@ final class AutomationScreenshots: XCTestCase {
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .dark ? "dark" : "light"
             try renderPane(.notifications, model: model, scheme: scheme, name: "mac-focus-notifications-\(suffix)")
-            try renderPane(.files, model: model, scheme: scheme, name: "mac-camera-files-\(suffix)")
+            var files = model
+            files.receiveFolderPath = NSHomeDirectory() + "/Downloads/Continoid"
+            try renderPane(.files, model: files, scheme: scheme, name: "mac-files-main-\(suffix)")
+            try renderPane(.files, model: files, scheme: scheme, name: "mac-camera-files-\(suffix)", expandFiles: true)
+            files.folderReceiveMode = .ask
+            try renderPane(.files, model: files, scheme: scheme, name: "mac-files-ask-\(suffix)", expandFiles: true)
         }
     }
 
@@ -108,14 +113,15 @@ final class AutomationScreenshots: XCTestCase {
         }
     }
 
-    @MainActor private func renderPane(_ pane: SettingsPane, model: SettingsModel, scheme: ColorScheme, name: String) throws {
+    @MainActor private func renderPane(_ pane: SettingsPane, model: SettingsModel, scheme: ColorScheme, name: String, expandFiles: Bool = false) throws {
         let view = BrandRoot(reduceMotion: false) {
             VStack(alignment: .leading, spacing: 16) {
                 Text(pane.title).font(BrandFont.heading(24)).frame(height: 30)
                 SettingsPaneView(pane: pane, model: model, actions: SettingsActions())
+                    .environment(\.settingsSearchHighlight, expandFiles ? SettingsSearchTarget(group: .sharing, card: .files, expand: .files) : nil)
             }
             .padding(32)
-            .frame(width: 670, alignment: .leading)
+            .frame(width: pane == .files ? 540 : 670, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .background(scheme == .dark ? Color(hex: 0x0A101D) : BrandPalette.light.bg)
         }

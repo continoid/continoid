@@ -48,7 +48,7 @@ enum PhoneFetchQuality: String, CaseIterable, Equatable {
 }
 
 enum PhoneFilesOptimization {
-    /// Before sending's settings; a kind left at original size gets the recommended size, since Optimized must shrink it.
+    /// Use the saved send preferences, with recommended sizes when sending keeps the original size.
     static func options(from send: SendOptimization) -> SendOptimization {
         var options = send
         let recommended = SendOptimization.recommended
@@ -189,8 +189,8 @@ struct PhoneFilesQualitySettingsCard: View {
     var body: some View {
         let current = PhoneFetchQuality(rawValue: stored) ?? .optimized
         SettingsCard {
-            SettingsRow(title: L10n.text("settings.phoneFiles.quality", fallback: "Copy and download from the device"), subtitle: nil,
-                        info: L10n.text("settings.phoneFiles.quality.note", fallback: "Optimised uses the Before sending sizes. If those are set to original size, photos go to 2048 px and videos to 1080p. Files that would not get smaller stay as they are."),
+            SettingsRow(title: L10n.text("settings.phoneFiles.quality", fallback: "Copy and download quality"), subtitle: nil,
+                        info: L10n.text("settings.phoneFiles.quality.note", fallback: "Original keeps photos and videos from your device unchanged. Optimised creates a copy on this Mac and uses it only if it takes up less space. Other files and folders stay unchanged."),
                         divider: false) {
                 ChoiceButton(value: current.settingTitle) {
                     PhoneFetchQuality.allCases.map { quality in

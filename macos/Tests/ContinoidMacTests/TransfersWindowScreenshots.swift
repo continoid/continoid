@@ -113,8 +113,6 @@ final class TransfersWindowScreenshots: XCTestCase {
         state.connected = [TransferDevice(id: phone, name: "OnePlus 11 5G"), TransferDevice(id: pixel, name: "Pixel 8")]
         state.devices = [TransferDevice(id: phone, name: "OnePlus 11 5G"), TransferDevice(id: mac, name: "Personal Mac"),
                          TransferDevice(id: pixel, name: "Pixel 8")]
-        state.routes = [phone: TransferRouteChip(text: "Same Wi-Fi", style: .lan),
-                        pixel: TransferRouteChip(text: "Relay (Singapore)", style: .relay)]
         guard !empty else { return state }
         let names = [phone: "OnePlus 11 5G", mac: "Personal Mac", pixel: "Pixel 8"]
         state.hasLive = live

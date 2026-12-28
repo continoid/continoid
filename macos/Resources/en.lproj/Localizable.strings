@@ -435,7 +435,6 @@
 "settings.files" = "Files";
 "settings.folders.hidden" = "Include hidden files when sending folders";
 "settings.folders.hidden.detail" = "Files and folders whose names start with a dot, such as .gitignore or .config.";
-"settings.folders.note" = "These are the defaults; the send sheet can change them for one folder. Links and Finder aliases are never sent.";
 "settings.folders.system" = "Include system files when sending folders";
 "settings.folders.system.detail" = "Clutter the system makes, such as .DS_Store, ._ files and Thumbs.db.";
 "settings.general" = "General";
@@ -482,7 +481,6 @@
 "settings.previews.detail" = "Clipboard text, app names and callers. Off keeps only what happened.";
 "settings.privacy" = "Privacy";
 "settings.quickActions" = "Quick actions";
-"settings.receivedFiles" = "Received files";
 "settings.reduceMotion" = "Reduce motion";
 "settings.panelMotion" = "Animate the menu bar panel";
 "settings.menuBarIcon" = "Show icon in the menu bar";
@@ -896,10 +894,9 @@
 "codes.panel.ready.detail" = "The model is ready. Message text stays on this Mac.";
 
 /* Files 2.0, second slice: receive settings (contract) */
-"settings.folders.receive.note" = "Folders from other devices keep their structure. Received files get a Where from line in Finder.";
 "settings.folders.receive" = "Folders sent to this Mac";
-"settings.folders.receive.fixed" = "Always save to Received files";
-"settings.folders.receive.ask" = "Ask on this Mac each time";
+"settings.folders.receive.fixed" = "Choose Folder…";
+"settings.folders.receive.ask" = "Ask each time";
 "settings.folders.conflict" = "When a folder already exists";
 "settings.folders.conflict.ask" = "Ask each time";
 "settings.folders.conflict.merge" = "Merge";
@@ -909,8 +906,8 @@
 "settings.files.autoResume" = "Resume interrupted files automatically";
 "files.resume.checking" = "Checking the part of %@ already received…";
 "settings.files.tag.detail" = "Adds the Continoid tag, so Finder can list everything received from other devices.";
-"settings.phoneFiles.quality" = "Copy and download from the device";
-"settings.phoneFiles.quality.note" = "Optimised uses the Before sending sizes. If those are set to original size, photos go to 2048 px and videos to 1080p. Files that would not get smaller stay as they are.";
+"settings.phoneFiles.quality" = "Copy and download quality";
+"settings.phoneFiles.quality.note" = "Original keeps photos and videos from your device unchanged. Optimised creates a copy on this Mac and uses it only if it takes up less space. Other files and folders stay unchanged.";
 "settings.phoneFiles.quality.optimized" = "Optimised";
 "settings.phoneFiles.quality.original" = "Original";
 
@@ -1002,9 +999,7 @@
 "phonefiles.activity.more" = "+%d more";
 "phonefiles.activity.open" = "Opening %@";
 "phonefiles.activity.upload" = "Adding %@";
-"phonefiles.browseOff" = "Browsing is off";
 "phonefiles.browseOff.title" = "Browsing is off on this device";
-"phonefiles.connectHint" = "Connect an Android device to browse it";
 "phonefiles.counts" = "%1$d folders, %2$d files";
 "phonefiles.date.today" = "Today, %@";
 "phonefiles.date.yesterday" = "Yesterday, %@";
@@ -1067,9 +1062,6 @@
 "phonefiles.readOnly" = "Turn on Allow other devices to change files here on %@ to add files.";
 "phonefiles.recent.empty" = "Nothing recent";
 "phonefiles.refresh" = "Refresh";
-"phonefiles.route.connected" = "Connected";
-"phonefiles.route.lan" = "Same network";
-"phonefiles.route.relay" = "Through the relay";
 "phonefiles.saved" = "Saved %@ to Received files";
 "phonefiles.section.files" = "Files";
 "phonefiles.section.folders" = "Folders";
@@ -1083,6 +1075,8 @@
 "phonefiles.sort.modified" = "Date Modified";
 "phonefiles.sort.name" = "Name";
 "phonefiles.sort.size" = "Size";
+"phonefiles.deviceFiles" = "Device Files";
+"phonefiles.namedFiles" = "%@ Files";
 "phonefiles.window" = "Android files";
 "phonefiles.activity.copy" = "Copying %@";
 "phonefiles.copied" = "Copied %@ to the clipboard";
@@ -1126,15 +1120,14 @@
 "tray.title" = "Tray";
 "drop.tiles.collect" = "Collect, send later";
 "drop.tiles.trayCount" = "%d waiting";
-"settings.drop.note" = "Hover over the icon while dragging to choose a device. A quick drop uses the last connected device you sent to, then the selected device, then the first connected device. Drop on a named tile to change the last-used destination, or choose Always collect in the Tray to decide later.";
-"settings.drop" = "When I drop on the menu-bar icon";
+"settings.drop.note" = "Hold files over the menu bar icon to choose a device or the Tray. A quick drop sends immediately. Choose Add to Tray to keep files for later, or Send immediately to skip the chooser.\n\nFor automatic sends, Continoid tries the last device you sent to, then the selected device, then the first connected device. If none are connected, files go to the Tray.";
+"settings.drop" = "Menu bar drop action";
 "settings.drop.spring" = "Show devices and Tray";
-"settings.drop.tray" = "Always collect in the Tray";
-"settings.drop.instant" = "Send right away";
-"tray.subtitle.empty" = "Collect now, send together";
+"settings.drop.tray" = "Add to Tray";
+"settings.drop.instant" = "Send immediately";
 "tray.subtitle" = "%d items, %@";
 "tray.clear" = "Clear";
-"tray.empty" = "Drop files, folders, images, text or links here. They wait until you send them.";
+"tray.empty" = "Drop files, folders, images, text or links here.";
 "tray.remove" = "Remove from the Tray";
 "tray.folder" = "Folder, %@";
 "tray.text" = "Text, sent to the clipboard";
@@ -1152,30 +1145,17 @@
 "optimize.images" = "Photos";
 "optimize.images.original" = "Original size";
 "optimize.format" = "Format";
-"optimize.quality" = "Quality";
 "optimize.quality.value" = "quality %d";
 "optimize.videos" = "Videos";
-"optimize.videos.detail" = "HEVC with this Mac's hardware encoder";
 "optimize.folders" = "Folders";
-"optimize.folders.asIs" = "As they are";
-"optimize.folders.zip" = "As a zip file";
+"optimize.folders.asIs" = "Keep as folder";
+"optimize.folders.zip" = "ZIP archive";
 "optimize.edge" = "Up to %d px";
 "optimize.video.original" = "Original";
 "optimize.video.1080" = "1080p, balanced";
 "optimize.video.1080small" = "1080p, small";
 "optimize.video.720" = "720p, balanced";
 "optimize.video.720small" = "720p, small";
-"optimize.strip.location" = "Remove location";
-"optimize.strip.location.detail" = "Where a photo was taken. On by default.";
-"optimize.strip.camera" = "Remove camera details";
-"optimize.strip.camera.detail" = "Make, model, lens and serial numbers.";
-"optimize.strip.dates" = "Remove dates";
-"optimize.strip.dates.detail" = "When it was taken. The device's gallery sorts by this.";
-"optimize.title" = "Before sending";
-"optimize.note" = "Copies are made on this Mac before sending; originals never change. The chip in the send sheet and the Tray changes this for one send.";
-"optimize.preview.original" = "Original";
-"optimize.preview.sent" = "Sent";
-"optimize.preview.detail" = "Sample photo, %@ sent as %@ (%d ms on this Mac)";
 "optimize.row.items" = "%d items";
 "optimize.row.progress" = "Optimising %d of %d";
 "drop.tiles.chip" = "Sent as: %@";
@@ -1372,9 +1352,7 @@
 
 /* Phone camera to Mac */
 "camera.feature" = "Take photos for the Mac";
-"camera.settings.clipboard" = "Copy photos from the device camera to the clipboard";
-"camera.settings.clipboard.detail" = "Ready to paste as soon as the photo arrives";
-"camera.settings.note" = "In the menu bar panel, File > Take Photo with your device. The device opens its camera once it is unlocked; the photo lands in Received files.";
+"camera.settings.clipboard" = "Copy to clipboard when using “Take Photo”";
 "camera.status.asked" = "Take the photo on %@";
 "camera.status.busy" = "%@ is already taking a photo";
 "camera.status.cancelled" = "Photo cancelled";
@@ -2104,7 +2082,7 @@
 "drop.window.title" = "Continoid File Drop";
 "drop.area" = "File drop area";
 "diagnostics.export.title" = "Save Continoid logs";
-"settings.receiveFolder.choose" = "Choose where Continoid saves received files";
+"settings.receiveFolder.choose" = "Choose where Continoid saves received files and folders";
 "settings.receiveFolder.prompt" = "Choose";
 
 /* A file's progress line while it moves (TransfersText.progressDetail). */
@@ -2364,12 +2342,11 @@
 "phonefiles.search.empty" = "No matching filenames";
 "phonefiles.search.retry" = "Retry loading more results";
 "optimize.row.failed" = "Could not prepare this file. The original was not sent.";
-"chip.unchanged" = "Unchanged copies";
 "chip.fullSizeNoLocation" = "Full size · remove photo location";
 "chip.fullSizeNoMetadata" = "Full size · remove photo metadata";
 "optimize.strip.photoLocation" = "Remove location from supported photos";
 "chip.popover.copyNote" = "These choices apply to the sent copies. Source files stay as they are.";
-"chip.useDefaults" = "Use Settings defaults";
+"chip.useDefaults" = "Use defaults";
 "clipboardHistory.settings.detail" = "Keep clips for 7 days on this Mac. Turning this off deletes saved clips. Concealed clips are never kept.";
 "sync.choose.pending" = "Choose the settings to share with paired devices, then click Done.";
 "sync.choose.all" = "Select all";

@@ -102,6 +102,9 @@ final class SettingsWindowLifecycleTests: XCTestCase {
             let theme = try XCTUnwrap(testWindow.contentView?.superview)
             let closeInWin = close.convert(close.bounds, to: nil)
             XCTAssertTrue(testWindow.titleVisibility == .visible)
+            if !testWindow.styleMask.contains(.fullSizeContentView) {
+                XCTAssertGreaterThan(testWindow.backgroundColor.alphaComponent, 0, "\(label) has a transparent title bar backing")
+            }
             if #available(macOS 26, *), testWindow is SettingsWindow {
                 XCTAssertTrue(testWindow.styleMask.contains(.fullSizeContentView))
                 XCTAssertNotNil(testWindow.toolbar)
@@ -128,7 +131,7 @@ final class SettingsWindowLifecycleTests: XCTestCase {
                                                  content: callsHost,
                                                  title: "Calls",
                                                  size: CallsModel.size,
-                                                 styleMask: [.titled, .closable, .miniaturizable, .resizable])
+                                                 styleMask: ContinoidWindows.splitWindowStyle)
         try assertTrafficLightsOnTop(callsWin, label: "Calls")
 
         let messagesHost = NSHostingController(rootView: BrandRoot(reduceMotion: false) {

@@ -162,13 +162,20 @@ is not shown in the notification or stored for these actions.
   [All selection shortcuts and keyboard controls](file-selection.md).
 - Several files go one after another in a queue. Each can be cancelled on its own. An interrupted
   send can be retried once the devices reconnect.
-- **Where they land:** Android saves to `Download/Continoid`. The Mac saves to `Downloads/Continoid` by
-  default; change it in Settings > Sharing > Files (Received files). A file never replaces an existing one.
-- **Hidden files in folders:** a folder skips hidden files (names that start with a dot, such as
-  `.gitignore`) and system clutter (`.DS_Store`, `._` files, `Thumbs.db`). Two switches in Settings >
-  Sharing > Files (More options) on the phone and on the Mac, "Include hidden files when sending folders" and "Include system
-  files when sending folders", turn each on; both are off by default. On the phone they also apply
+- Android saves files to `Download/Continoid`. The Mac saves them to `Downloads/Continoid` by default.
+  To change the Mac destination, open **Settings > Sharing > Files**. Under
+  **Folders sent to this Mac**, select **Choose Folder…** to set the destination for files and folders.
+  **Ask each time** prompts for incoming folders only. Individual files still go to the saved location.
+  A file never replaces an existing one.
+- By default, Continoid skips hidden files such as `.gitignore` and system files such as `.DS_Store`
+  and `Thumbs.db`. To include them, open **Settings > Sharing > Files**. On the Mac, use the switches
+  under **Sending folders**. On the phone, open **More options**. The phone settings also apply
   when a Mac downloads a folder from it.
+- When you use **Take Photo** on your Mac, Continoid saves the photo from your device. Turn on
+  **Copy to clipboard when using “Take Photo”** in **Settings > Sharing > Files** to paste it straight
+  into another app. Photos you take independently on your device stay off the Mac clipboard.
+- Open **Files > More options** to set copy and download quality and what happens when you drop
+  files on the menu bar icon. To adjust a single transfer, use the send window or Tray.
 
 ## Send from your browser
 

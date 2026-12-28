@@ -101,6 +101,7 @@ final class TransfersWindowTests: XCTestCase {
         XCTAssertEqual(TransferFailure.chip(list[0]), .failed)
         XCTAssertTrue(list[1].sessionOnly)
         XCTAssertEqual(list[1].reason, "OnePlus 11 5G disconnected")
+        XCTAssertEqual(list[1].reasonWithoutDevice, "The device disconnected")
         XCTAssertEqual(TransferFailure.chip(list[1]), .stopped)
         XCTAssertEqual(list[1].direction, .sent)
     }
@@ -193,25 +194,11 @@ final class TransfersWindowTests: XCTestCase {
         XCTAssertEqual(TransferSpeed.average(bytes: 40_000_000, since: start, now: start.addingTimeInterval(2)) ?? 0, 20_000_000, accuracy: 1)
     }
 
-    // MARK: Route chip
-
-    func testRouteChips() {
-        XCTAssertEqual(makeTransferRouteChip(tier: .lan, socketRoute: .sameNetwork, tunnelRoute: nil, relay: nil),
-                       TransferRouteChip(text: "Same Wi-Fi", style: .lan))
-        XCTAssertEqual(makeTransferRouteChip(tier: .socket, socketRoute: .privateNetwork, tunnelRoute: nil, relay: nil),
-                       TransferRouteChip(text: "Tailscale", style: .privateNetwork))
-        XCTAssertEqual(makeTransferRouteChip(tier: .socket, socketRoute: .otherNetwork, tunnelRoute: nil, relay: nil),
-                       TransferRouteChip(text: "Private network", style: .privateNetwork))
-        XCTAssertEqual(makeTransferRouteChip(tier: .tunnel, socketRoute: .sameNetwork, tunnelRoute: "lan", relay: nil),
-                       TransferRouteChip(text: "Same Wi-Fi", style: .lan))
-        XCTAssertEqual(makeTransferRouteChip(tier: .tunnel, socketRoute: .sameNetwork, tunnelRoute: "vpn", relay: "tailscale"),
-                       TransferRouteChip(text: "Tailscale", style: .privateNetwork))
-        XCTAssertEqual(makeTransferRouteChip(tier: .tunnel, socketRoute: .sameNetwork, tunnelRoute: "direct", relay: nil),
-                       TransferRouteChip(text: "Direct", style: .direct))
-
-        XCTAssertEqual(makeTransferRouteChip(tier: .tunnel, socketRoute: .sameNetwork, tunnelRoute: "relay", relay: nil),
-                       TransferRouteChip(text: "Relay", style: .relay))
-        XCTAssertNil(makeTransferRouteChip(tier: .tunnel, socketRoute: .sameNetwork, tunnelRoute: nil, relay: nil))
+    func testTransferLabelsKeepDirectionWhenDeviceIsImplicit() {
+        XCTAssertEqual(TransfersText.device("", incoming: true), "Received")
+        XCTAssertEqual(TransfersText.device("", incoming: false), "Sent")
+        XCTAssertEqual(TransfersText.device("Pixel", incoming: true), "From Pixel")
+        XCTAssertEqual(TransfersText.device("Pixel", incoming: false), "To Pixel")
     }
 
     // MARK: Totals

@@ -69,16 +69,36 @@ enum ContinoidWindows {
         content: NSViewController,
         title: String,
         size: NSSize,
-        styleMask: NSWindow.StyleMask
+        styleMask: NSWindow.StyleMask,
+        unifiedToolbar: Bool = false
     ) -> WindowType {
+        var styleMask = styleMask
+        if #available(macOS 26, *), unifiedToolbar {
+            // Utility panels use a compact title strip even with a toolbar.
+            styleMask.remove(.utilityWindow)
+            styleMask.insert(.fullSizeContentView)
+        }
         let window = type.init(contentRect: NSRect(origin: .zero, size: size),
                                styleMask: styleMask,
                                backing: .buffered,
                                defer: false)
+        if unifiedToolbar { configureFileWindow(window) }
         window.title = title
         window.contentViewController = content
         window.setContentSize(size)
         return window
+    }
+
+    static func configureFileWindow(_ window: NSWindow) {
+        if #available(macOS 26, *) {
+            // Establish the transparent backing before mounting SwiftUI. Changing
+            // it during toolbar installation can put the content above the traffic lights.
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.toolbarStyle = .unified
+            window.titlebarAppearsTransparent = true
+            window.titlebarSeparatorStyle = .none
+        }
     }
 
     /// Activates Continoid reliably (even from a non-activating LSUIElement panel) and brings `window` key & front.

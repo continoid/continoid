@@ -457,12 +457,28 @@ struct SendSheetView: View {
     @Environment(\.brand) private var c
     @Environment(\.snapshotRendering) private var snapshot
 
+    static let windowTitle = L10n.text("sendsheet.window", fallback: "Send to device")
+    static let windowStyle: NSWindow.StyleMask = [.titled, .closable, .resizable]
     static let width: CGFloat = 600
 
     var body: some View {
         let groups = state.displayedGroups
         VStack(spacing: 0) {
-            header
+            if snapshot {
+                HStack {
+                    if state.targets.count > 1 { destination }
+                    Spacer()
+                    browse
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+            }
+            if state.targets.isEmpty {
+                Text(L10n.text("sendsheet.noDevice", fallback: "Connect a device to send. You can still pick files now."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 8)
+            }
             ScrollViewReader { scroll in
                 BoundedScroll {
                     VStack(alignment: .leading, spacing: 18) {
@@ -485,6 +501,8 @@ struct SendSheetView: View {
                     if let url, selectionFocus.active { scroll.scrollTo(url) }
                 }
             }
+            // Keep scrolled thumbnails below the title bar, even in a full-size content view.
+            .clipped()
             if let line = state.freeSpace.message, !state.selection.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: state.freeSpace.refuses ? "externaldrive.badge.xmark" : "exclamationmark.triangle.fill")
@@ -502,8 +520,20 @@ struct SendSheetView: View {
             footer
         }
         .frame(minWidth: Self.width, maxWidth: .infinity)
-        .frame(minHeight: 420)
-        .macWindowBackdrop(.popover)
+        .frame(maxHeight: .infinity)
+        .navigationTitle(Self.windowTitle)
+        .toolbar {
+            if !snapshot {
+                if state.targets.count > 1 {
+                    ToolbarItem(placement: .primaryAction) { destination }
+                    if #available(macOS 26, *) {
+                        ToolbarSpacer(.fixed, placement: .primaryAction)
+                    }
+                }
+                ToolbarItem(placement: .primaryAction) { browse }
+            }
+        }
+        .fileWindowAppearance()
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(c.pri, lineWidth: 2)
@@ -513,34 +543,21 @@ struct SendSheetView: View {
         )
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if state.targets.isEmpty {
-                Text(L10n.text("sendsheet.noDevice", fallback: "Connect a device to send. You can still pick files now."))
-                    .font(BrandFont.body(12))
-                    .foregroundStyle(c.on2)
-            } else {
-                HStack(spacing: 8) {
-                    ForEach(state.targets) { target in
-                        SendTargetChip(target: target, selected: target.id == state.targetID) { actions.selectTarget(target.id) }
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
+    private var destination: some View {
+        SendDestination(targets: state.targets, selectedID: state.targetID, select: actions.selectTarget)
+    }
+
+    private var browse: some View {
+        Button(action: actions.browse) {
+            Label(L10n.text("sendsheet.browse", fallback: "Browse…"), systemImage: "folder.badge.plus")
+                .labelStyle(.titleAndIcon)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 14)
-        .padding(.bottom, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { Rectangle().fill(c.olv).frame(height: 1) }
     }
 
     private func section(_ title: String, items: [SendCandidate]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(BrandFont.body(12, .semibold))
-                .foregroundStyle(c.on2)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 100), spacing: 12), count: 5), alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.headline)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 100), spacing: 12), count: 5), alignment: .leading, spacing: 16) {
                 ForEach(items) { item in
                     SendCandidateTile(item: item, position: state.position(of: item.url),
                                       keyboardFocused: (selectionFocus.active || snapshot) && state.focusedURL == item.url, thumbnail: thumbnail) {
@@ -585,8 +602,6 @@ struct SendSheetView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Button(L10n.text("sendsheet.browse", fallback: "Browse\u{2026}"), action: actions.browse)
-                .buttonStyle(PillButtonStyle(kind: .outline, height: 32))
             if let options = state.optimization {
                 OptimizationChipButton(options: options, defaults: state.defaults, saving: state.saving, change: actions.changeOptimization)
             }
@@ -596,57 +611,63 @@ struct SendSheetView: View {
                 .foregroundStyle(c.on2)
                 .lineLimit(1)
             Button(action: actions.send) {
-                Text(L10n.text("sendsheet.send", fallback: "Send"))
+                Label(L10n.text("sendsheet.send", fallback: "Send"), systemImage: "paperplane.fill")
+                    .foregroundStyle(state.canSend ? c.onpri : c.on2)
             }
-            .buttonStyle(PillButtonStyle(kind: .gradient, height: 32))
+            .buttonStyle(PillButtonStyle(kind: .gradient, height: 34))
             .keyboardShortcut(.defaultAction)
             .disabled(!state.canSend)
         }
         .padding(.horizontal, 20)
         .frame(height: 60)
-        .overlay(alignment: .top) { Rectangle().fill(c.olv).frame(height: 1) }
     }
 
     private var summary: String {
         if let status = state.status { return status }
         guard !state.selection.isEmpty else { return L10n.text("sendsheet.pick", fallback: "Pick files, or drop them here") }
-        let size = ByteCountFormatter.string(fromByteCount: state.selectedBytes, countStyle: .file)
-        let count = state.selection.count
-        return count == 1
-            ? String(format: L10n.text("sendsheet.summary.one", fallback: "1 item, %@"), size)
-            : String(format: L10n.text("sendsheet.summary", fallback: "%d items, %@"), count, size)
+        return sendItemSummary(count: state.selection.count, bytes: state.selectedBytes)
     }
 }
 
-struct SendTargetChip: View {
-    let target: SendTarget
-    let selected: Bool
-    let action: () -> Void
-    @Environment(\.brand) private var c
+func sendItemSummary(count: Int, bytes: Int64) -> String {
+    let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    return count == 1
+        ? String(format: L10n.text("sendsheet.summary.one", fallback: "1 item, %@"), size)
+        : String(format: L10n.text("sendsheet.summary", fallback: "%d items, %@"), count, size)
+}
+
+/// Only show a destination control when there is a choice to make.
+struct SendDestination: View {
+    let targets: [SendTarget]
+    let selectedID: String?
+    let select: (String) -> Void
+    @Environment(\.snapshotRendering) private var snapshot
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                MacDeviceIcon(size: 24)
-                Text(target.name)
-                    .font(BrandFont.body(12, .semibold))
-                    .foregroundStyle(c.on)
-                    .lineLimit(1)
-                if let battery = target.battery {
-                    Text("\(battery.level)%")
-                        .font(BrandFont.body(11, .medium))
-                        .foregroundStyle(c.on2)
-                }
+        if targets.count > 1, let current = targets.first(where: { $0.id == selectedID }) ?? targets.first {
+            let label = Label(current.name, systemImage: "iphone")
+                .labelStyle(.titleAndIcon)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 178)
+            if snapshot {
+                label
+            } else {
+                Menu {
+                    ForEach(targets) { target in
+                        Button { select(target.id) } label: {
+                            if target.id == selectedID {
+                                Label(target.name, systemImage: "checkmark")
+                            } else {
+                                Text(target.name)
+                            }
+                        }
+                    }
+                } label: { label }
+                .fixedSize()
+                .help(current.name)
             }
-            .padding(.leading, 4)
-            .padding(.trailing, 10)
-            .frame(height: 32)
-            .background(Capsule().fill(selected ? c.tb : c.s2))
-            .overlay(Capsule().strokeBorder(selected ? c.pri : Color.clear, lineWidth: 1.5))
-            .contentShape(Capsule())
         }
-        .buttonStyle(MacActionStyle(radius: 100))
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -666,13 +687,13 @@ struct SendCandidateTile: View {
         Button(action: toggle) {
             VStack(alignment: .leading, spacing: 4) {
                 ZStack(alignment: .topTrailing) {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(c.s2)
                         .frame(width: 100, height: 80)
                         .overlay(image)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .strokeBorder(c.pri, lineWidth: 2)
                                 .opacity(position == nil ? 0 : 1)
                         )
@@ -708,7 +729,7 @@ struct SendCandidateTile: View {
         if let picture = thumbnail?(item) ?? loaded ?? (snapshot ? nil : SendThumbnails.shared.cached(item.url, size: 160)) {
             Image(nsImage: picture)
                 .resizable()
-                .aspectRatio(contentMode: .fill)
+                .scaledToFit()
                 .frame(width: 100, height: 80)
                 .transition(.opacity)
         } else {
@@ -720,15 +741,15 @@ struct SendCandidateTile: View {
 
     private var badge: some View {
         ZStack {
-            Circle().fill(position == nil ? Color.black.opacity(0.25) : c.pri)
-            Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1.5)
+            Circle().fill(position == nil ? Color.black.opacity(0.16) : c.pri)
+            Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1.25)
             if let position {
                 Text("\(position)")
                     .font(BrandFont.body(11, .semibold))
                     .foregroundStyle(c.onpri)
             }
         }
-        .frame(width: 20, height: 20)
+        .frame(width: 18, height: 18)
         .scaleEffect(position == nil || reduce ? 1 : 1.05)
         .animation(reduce ? nil : BrandMotion.pop, value: position)
     }
@@ -788,27 +809,26 @@ final class SendSelectionKeyView: NSView {
 /// "Original" or "Optimised · −68%"; opens the per-send popover.
 struct OptimizationChip: View {
     let label: String
+    let compactLabel: String
     let action: () -> Void
     @Environment(\.brand) private var c
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: "wand.and.stars")
-                    .font(.system(size: 11, weight: .semibold))
-                Text(label)
-                    .font(BrandFont.body(12, .semibold))
-                    .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    Text(label).fixedSize()
+                    Text(compactLabel)
+                }
+                .font(.callout)
+                .foregroundStyle(c.on)
+                .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .bold))
             }
-            .foregroundStyle(c.tpi)
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(Capsule().fill(c.tp))
-            .contentShape(Capsule())
         }
-        .buttonStyle(MacActionStyle(radius: 100))
+        .buttonStyle(PillButtonStyle(kind: .neutral, height: 32))
+        .help(label)
         .accessibilityLabel(String(format: L10n.text("chip.accessibility", fallback: "Before sending: %@"), label))
     }
 }
@@ -1008,9 +1028,10 @@ final class SendSheetWindowController: NSWindowController, NSWindowDelegate {
 
     init(pairing: PairingCoordinator) {
         model = SendSheetModel(pairing: pairing)
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: SendSheetView.width, height: 560),
-                            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        panel.title = L10n.text("sendsheet.window", fallback: "Send to device")
+        let hosting = NSHostingController(rootView: SendSheetRoot(model: model))
+        let panel = ContinoidWindows.makeWindow(NSPanel.self, content: hosting, title: SendSheetView.windowTitle,
+                                                 size: NSSize(width: SendSheetView.width, height: 560),
+                                                 styleMask: SendSheetView.windowStyle, unifiedToolbar: true)
         panel.isMovableByWindowBackground = true
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
@@ -1019,7 +1040,6 @@ final class SendSheetWindowController: NSWindowController, NSWindowDelegate {
         panel.contentMinSize = NSSize(width: SendSheetView.width, height: 420)
         panel.setFrameAutosaveName("ContinoidSendSheet")
         super.init(window: panel)
-        panel.contentViewController = NSHostingController(rootView: SendSheetRoot(model: model))
         panel.delegate = self
         model.onClose = { [weak self] in self?.close() }
         if panel.frame.origin == .zero { panel.center() }

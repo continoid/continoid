@@ -650,20 +650,17 @@ final class ContinoidSettings: ObservableObject {
         autoClipboardDevices.removeValue(forKey: id)
     }
 
-    func chooseReceiveFolder() {
-        let panel = NSOpenPanel()
-        panel.title = L10n.text("settings.receiveFolder.choose", fallback: "Choose where Continoid saves received files")
-        panel.prompt = L10n.text("settings.receiveFolder.prompt", fallback: "Choose")
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: receiveFolderPath, isDirectory: true)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        defaults.set(url.path, forKey: "settings.receiveFolderPath")
-        if let bookmark = try? url.bookmarkData(options: .withSecurityScope) {
-            defaults.set(bookmark, forKey: "settings.receiveFolderBookmark")
+    /// A local menu selection can change the destination. Synced mode changes use setFolderReceiveMode directly.
+    func selectFolderReceiveMode(_ mode: MacFolderReceiveMode, chooseFolder: (URL) -> URL?) {
+        if mode == .fixed {
+            let current = URL(fileURLWithPath: receiveFolderPath, isDirectory: true)
+            guard let url = chooseFolder(current) else { return }
+            defaults.set(url.path, forKey: "settings.receiveFolderPath")
+            // Clear the previous bookmark if the new location cannot be bookmarked.
+            defaults.set(try? url.bookmarkData(options: .withSecurityScope), forKey: "settings.receiveFolderBookmark")
+            receiveFolderPath = url.path
         }
-        receiveFolderPath = url.path
+        setFolderReceiveMode(mode)
     }
 
     func receiveDirectoryAccess() -> ReceiveDirectoryAccess {

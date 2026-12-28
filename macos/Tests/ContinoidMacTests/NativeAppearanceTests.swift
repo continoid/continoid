@@ -7,12 +7,16 @@ import XCTest
 /// controls and can't catch changes to their sizing or switch state.
 @MainActor
 final class NativeAppearanceTests: XCTestCase {
-    private func mount<V: View>(_ content: V, size: CGSize, dark: Bool, name: String, inspect: (NSView) throws -> Void) throws {
+    private func mount<V: View>(_ content: V, size: CGSize, dark: Bool, name: String,
+                                type: NSWindow.Type = SettingsWindow.self,
+                                style: NSWindow.StyleMask? = nil,
+                                unifiedToolbar: Bool = false, inspect: (NSView) throws -> Void) throws {
         _ = NSApplication.shared
         let host = NSHostingController(rootView: BrandRoot(reduceMotion: true) { content })
         host.sizingOptions = []
-        let window = ContinoidWindows.makeWindow(SettingsWindow.self, content: host, title: "Continoid",
-                                                size: size, styleMask: ContinoidWindows.splitWindowStyle)
+        let window = ContinoidWindows.makeWindow(type, content: host, title: "Continoid",
+                                                 size: size, styleMask: style ?? ContinoidWindows.splitWindowStyle,
+                                                 unifiedToolbar: unifiedToolbar)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         // Capture from the view hierarchy, even when PNG export is enabled.
@@ -55,8 +59,12 @@ final class NativeAppearanceTests: XCTestCase {
     private func checkBackdrop(_ view: NSView, material: NSVisualEffectView.Material) throws {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else { return }
         let window = try XCTUnwrap(view.window)
-        XCTAssertFalse(window.isOpaque)
-        XCTAssertEqual(window.backgroundColor.alphaComponent, 0)
+        if window.styleMask.contains(.fullSizeContentView) {
+            XCTAssertFalse(window.isOpaque)
+            XCTAssertEqual(window.backgroundColor.alphaComponent, 0)
+        } else {
+            XCTAssertGreaterThan(window.backgroundColor.alphaComponent, 0)
+        }
         let backdrop = try XCTUnwrap(descendants(NSVisualEffectView.self, in: view).first {
             $0.material == material && $0.blendingMode == .behindWindow
         })
@@ -107,6 +115,175 @@ final class NativeAppearanceTests: XCTestCase {
         let content = Text("Send").frame(maxWidth: .infinity, maxHeight: .infinity).macWindowBackdrop(.popover)
         try mount(content, size: CGSize(width: 420, height: 280), dark: false, name: "popover") { view in
             try checkBackdrop(view, material: .popover)
+        }
+    }
+
+    private func checkFileWindowBackdrop(_ view: NSView) throws {
+        if #available(macOS 26, *) {
+            let window = try XCTUnwrap(view.window)
+            XCTAssertFalse(window.isOpaque)
+            XCTAssertEqual(window.backgroundColor.alphaComponent, 0)
+            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else { return }
+            let glass = try XCTUnwrap(descendants(NSGlassEffectView.self, in: view).first {
+                $0.bounds.width >= view.bounds.width - 1 && $0.bounds.height >= view.bounds.height - 1
+            })
+            XCTAssertEqual(glass.style, .regular)
+            let bounds = glass.convert(glass.bounds, to: nil)
+            let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
+            XCTAssertTrue(bounds.contains(close.convert(close.bounds, to: nil)), "Glass should extend behind the title bar")
+        } else {
+            try checkBackdrop(view, material: .underWindowBackground)
+        }
+    }
+
+    func testFileWindowsKeepNativeToolbarsAtMinimumSize() throws {
+        func check(_ view: NSView, title: String) throws {
+            let window = try XCTUnwrap(view.window)
+            XCTAssertEqual(window.titleVisibility, .visible)
+            try checkFileWindowBackdrop(view)
+            if #available(macOS 26, *) {
+                XCTAssertEqual(window.title, title)
+                XCTAssertEqual(window.toolbarStyle, .unified)
+                XCTAssertFalse(window.styleMask.contains(.utilityWindow))
+                XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+                XCTAssertTrue(window.toolbar?.isVisible == true)
+                let toolbar = try XCTUnwrap(window.toolbar)
+                XCTAssertFalse(toolbar.items.isEmpty, title)
+                XCTAssertEqual(toolbar.visibleItems?.count, toolbar.items.count, "\(title) has actions in overflow")
+                let frame = try XCTUnwrap(window.contentView?.superview)
+                let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
+                let point = close.convert(NSPoint(x: close.bounds.midX, y: close.bounds.midY), to: frame)
+                let hit = frame.hitTest(point)
+                XCTAssertTrue(hit === close || hit?.isDescendant(of: close) == true, "\(title) close hit intercepted by \(String(describing: hit))")
+            }
+            for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                let button = try XCTUnwrap(window.standardWindowButton(type))
+                XCTAssertFalse(button.isHiddenOrHasHiddenAncestor)
+                XCTAssertGreaterThanOrEqual(button.convert(button.bounds, to: nil).minY, window.contentLayoutRect.maxY)
+            }
+        }
+
+        let phone = SendTarget(id: "phone", name: "Pixel", battery: RemoteBatteryStatus(level: 78, isCharging: false))
+        let history = TransfersWindowState(connected: [TransferDevice(id: phone.id, name: phone.name)])
+        let transfers = TransfersWindowView(state: history, live: TransfersLiveFeed(), filter: .constant(TransfersFilter()),
+                                            selection: .constant(nil), pendingSend: .constant(nil))
+        try mount(transfers, size: TransfersWindowView.minimumSize, dark: true, name: "transfers",
+                  type: TransfersNSWindow.self, style: [.titled, .closable, .miniaturizable, .resizable],
+                  unifiedToolbar: true) { view in
+            try check(view, title: TransfersWindowView.windowTitle)
+        }
+        let fixture = TransfersWindowScreenshots()
+        var single = fixture.state(live: false)
+        single.devices = Array(single.devices.prefix(1))
+        single.connected = single.devices
+        single.items = single.items.filter { $0.deviceID == single.devices.first?.id }
+        let historyView = TransfersWindowView(state: single, live: fixture.feed(false), filter: .constant(TransfersFilter()),
+                                              selection: .constant(nil), pendingSend: .constant(nil))
+        try mount(historyView, size: TransfersWindowView.size, dark: false, name: "history-one",
+                  type: TransfersNSWindow.self, style: [.titled, .closable, .miniaturizable, .resizable],
+                  unifiedToolbar: true) { view in
+            try check(view, title: TransfersWindowView.windowTitle)
+        }
+        let sample = SendDesignScreenshots()
+        for multiple in [false, true] {
+            var files = sample.sheetState
+            if !multiple {
+                files.targets = [phone]
+                files.targetID = phone.id
+                files.clearSelection()
+                files.optimization = .original
+            }
+            let send = SendSheetView(state: files, actions: SendSheetActions(), thumbnail: sample.thumbnail)
+            try mount(send, size: CGSize(width: SendSheetView.width, height: 420), dark: !multiple, name: "send",
+                      type: NSPanel.self, style: SendSheetView.windowStyle, unifiedToolbar: true) { view in
+                try check(view, title: SendSheetView.windowTitle)
+                if #available(macOS 26, *) {
+                    let items = try XCTUnwrap(view.window?.toolbar?.items).filter { $0.itemIdentifier != .space }
+                    XCTAssertEqual(items.count, multiple ? 2 : 1)
+                    let window = try XCTUnwrap(view.window)
+                    let grid = try XCTUnwrap(descendants(NSScrollView.self, in: view).first)
+                    let clip = grid.contentView
+                    let start = clip.bounds.origin
+                    // The third thumbnail would scroll behind the clear space between
+                    // the title and the toolbar actions if the grid weren't clipped.
+                    @MainActor func titleBackground() throws -> NSColor {
+                        let frame = try XCTUnwrap(window.contentView?.superview)
+                        let point = NSPoint(x: window.contentLayoutRect.midX, y: window.contentLayoutRect.maxY + 24)
+                        let sample = frame.convert(NSRect(origin: point, size: NSSize(width: 2, height: 2)), from: nil)
+                        let bitmap = try XCTUnwrap(frame.bitmapImageRepForCachingDisplay(in: sample))
+                        frame.effectiveAppearance.performAsCurrentDrawingAppearance {
+                            frame.cacheDisplay(in: sample, to: bitmap)
+                        }
+                        return try XCTUnwrap(bitmap.colorAt(x: 0, y: 0))
+                    }
+                    let background = try titleBackground()
+                    clip.scroll(to: NSPoint(x: start.x, y: start.y + 137))
+                    grid.reflectScrolledClipView(clip)
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+                    XCTAssertGreaterThan(clip.bounds.minY, start.y)
+                    XCTAssertEqual(try titleBackground(), background)
+                    try captureWindow(window, name: "send-scrolled", dark: !multiple)
+                    clip.scroll(to: start)
+                    grid.reflectScrolledClipView(clip)
+                }
+            }
+            var tray = TrayViewState(targets: files.targets, targetID: files.targetID, optimization: .default)
+            if multiple {
+                tray.items = [TrayItem(id: "1", kind: .folder, name: "Receipts", size: 64000, addedAt: Date())]
+            }
+            try mount(TrayView(state: tray, actions: TrayActions()), size: CGSize(width: TrayView.width, height: 300),
+                      dark: !multiple, name: "tray", type: StatusPanel.self, style: TrayView.windowStyle,
+                      unifiedToolbar: true) { view in
+                try check(view, title: TrayView.windowTitle)
+                XCTAssertTrue(view.window?.styleMask.contains(.nonactivatingPanel) == true)
+            }
+        }
+    }
+
+    func testFileWindowsShowTheSelectedPhoneInTheBrowserTitle() throws {
+        @MainActor func checkBrowserActions(_ window: NSWindow, multiple: Bool) throws {
+            guard #available(macOS 26, *) else { return }
+            let toolbar = try XCTUnwrap(window.toolbar)
+            XCTAssertTrue(toolbar.isVisible)
+            // AppKit also tracks a hidden split-view separator and flexible space.
+            let controls = toolbar.items.filter { $0.view != nil }
+            XCTAssertGreaterThanOrEqual(controls.count, multiple ? 4 : 3)
+            for control in controls {
+                XCTAssertTrue(control.isVisible, "Toolbar action in overflow: \(control.itemIdentifier)")
+            }
+        }
+
+        let pixel = BrowsablePhone(id: "pixel", name: "Pixel", browsable: true, route: .lan)
+        let tablet = BrowsablePhone(id: "tablet", name: "Tablet", browsable: true, route: .relay)
+        let service = UIFakePhoneFiles(phones: [pixel])
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = PhoneFilesModel(service: service, cache: PhoneThumbnailCache(directory: nil), defaults: defaults,
+                                    listingCache: PhoneListingCache(directory: nil))
+        model.start(preferred: pixel.id)
+        defer { model.stop() }
+        let browser = PhoneFilesWindowView(model: model, promises: PhoneFilePromises(model: model))
+        try mount(browser, size: PhoneFilesWindowView.size, dark: true, name: "browse-one",
+                  type: PhoneFilesNSWindow.self, unifiedToolbar: true) { view in
+            try checkFileWindowBackdrop(view)
+            let window = try XCTUnwrap(view.window)
+            XCTAssertEqual(window.title, "Pixel Files")
+            try checkBrowserActions(window, multiple: false)
+            service.phones.append(tablet)
+            service.onPhonesChanged?()
+            model.select(phone: tablet.id)
+            window.setContentSize(NSSize(width: 760, height: 480))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            XCTAssertEqual(window.title, "Tablet Files")
+            try checkFileWindowBackdrop(view)
+            try checkBrowserActions(window, multiple: true)
+            try captureWindow(window, name: "browse-multiple", dark: true)
+            service.phones = [pixel]
+            service.onPhonesChanged?()
+            window.setContentSize(PhoneFilesWindowView.size)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            XCTAssertEqual(window.title, "Pixel Files")
         }
     }
 

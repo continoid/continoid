@@ -481,6 +481,10 @@ struct MacVibrancyView: View {
             override func viewDidMoveToWindow() {
                 super.viewDidMoveToWindow()
                 guard let window else { return }
+                // A standard title bar sits outside the material's bounds. Clearing the
+                // whole window would expose the desktop behind its title and buttons.
+                if window.styleMask.contains(.titled), !window.styleMask.contains(.fullSizeContentView) { return }
+                if !window.isOpaque, window.backgroundColor.alphaComponent == 0 { return }
                 window.isOpaque = false
                 window.backgroundColor = .clear
             }
@@ -565,6 +569,32 @@ struct MacFloatingGlassBackdrop: View {
     }
 }
 
+/// File windows share one material across the content and title bar. AppKit
+/// clips the outer edge to the current window shape, including in full screen.
+private struct FileWindowAppearance: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.snapshotRendering) private var snapshot
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *), !snapshot {
+            content
+                .buttonBorderShape(.capsule)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+                .background {
+                    if reduceTransparency {
+                        Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
+                    } else {
+                        MacFloatingGlassBackdrop(cornerRadius: 0)
+                            .ignoresSafeArea()
+                            .allowsHitTesting(false)
+                    }
+                }
+        } else {
+            content.macWindowBackdrop()
+        }
+    }
+}
+
 private struct MacWindowBackdrop: View {
     let material: NSVisualEffectView.Material
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -579,6 +609,10 @@ private struct MacWindowBackdrop: View {
 }
 
 extension View {
+    func fileWindowAppearance() -> some View {
+        modifier(FileWindowAppearance())
+    }
+
     func macWindowBackdrop(_ material: NSVisualEffectView.Material = .underWindowBackground) -> some View {
         background { MacWindowBackdrop(material: material).ignoresSafeArea() }
     }

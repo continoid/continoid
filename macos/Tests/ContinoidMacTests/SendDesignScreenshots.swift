@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import XCTest
 @testable import ContinoidMac
 
-/// Send UX on the Mac (send sheet, drop tiles, toast, Tray, Before sending, chip popover), rendered with
+/// Send UX on the Mac (send sheet, drop tiles, toast, Tray, chip popover), rendered with
 /// ImageRenderer from sample state. Runs only when CONTINOID_SCREENSHOT_DIR is set.
 final class SendDesignScreenshots: XCTestCase {
     private var directory: URL!
@@ -52,7 +52,7 @@ final class SendDesignScreenshots: XCTestCase {
                       date: now.addingTimeInterval(-minutes * 60), isDirectory: false, isScreenshot: screenshot)
     }
 
-    private var sheetState: SendSheetState {
+    var sheetState: SendSheetState {
         var state = SendSheetState()
         state.targets = [SendTarget(id: phoneID, name: "OnePlus 11", battery: RemoteBatteryStatus(level: 76, isCharging: true)),
                          SendTarget(id: tabletID, name: "Galaxy Tab S9", battery: RemoteBatteryStatus(level: 41, isCharging: false))]
@@ -77,7 +77,7 @@ final class SendDesignScreenshots: XCTestCase {
         return state
     }
 
-    private func thumbnail(_ item: SendCandidate) -> NSImage? {
+    func thumbnail(_ item: SendCandidate) -> NSImage? {
         let lower = item.name.lowercased()
         guard lower.hasSuffix(".heic") || lower.hasSuffix(".jpg") || lower.hasSuffix(".png") else {
             return NSWorkspace.shared.icon(for: UTType(filenameExtension: (item.name as NSString).pathExtension) ?? .data)
@@ -259,19 +259,12 @@ final class SendDesignScreenshots: XCTestCase {
         try write(TrayView(state: sent, actions: TrayActions()).frame(height: 360), scheme: .light, name: "mac-tray-sent-light")
     }
 
-    @MainActor func testOptimizationSettingsAndPopover() throws {
-        let model = SendPreviewModel()
+    @MainActor func testOptimizationPopover() throws {
         var options = SendOptimization.recommended
         options.format = .webp
         options.quality = 70
-        model.update(options)
-        let deadline = Date().addingTimeInterval(10)
-        while model.state.optimizedBytes == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-        XCTAssertNotNil(model.state.optimizedBytes)
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .dark ? "dark" : "light"
-            try write(SendOptimizationSettings(options: options, change: { _ in }, preview: model.state).frame(width: 560).padding(20),
-                      scheme: scheme, name: "mac-settings-before-sending-\(suffix)")
             try write(SendOptimizationPopover(options: options, defaults: .default, change: { _ in }), scheme: scheme, name: "mac-chip-popover-\(suffix)")
         }
     }

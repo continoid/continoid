@@ -346,7 +346,7 @@ final class SetupCenter: ObservableObject {
         case .pairing, .macNotifications, .accessibility, .deviceFeatures, .deviceAutoClipboard, .batteryAlerts,
              .clipboardEagerLimit, .shortcutClipboard, .codesAutoCopy, .codesModel, .codesPhoneLink, .focusShortcuts,
              .shortcutCall, .receiveFolder, .folderIncludeHidden, .folderIncludeSystem, .folderConflict, .tagReceivedFiles,
-             .sendOptionsDetail, .menuBarDropMode, .macActionApps, .macActionShortcuts, .macActionsLog, .shortcutLink,
+             .menuBarDropMode, .macActionApps, .macActionShortcuts, .macActionsLog, .shortcutLink,
              .remoteLog, .loggingDetail, .shortcutShift:
             break
         }

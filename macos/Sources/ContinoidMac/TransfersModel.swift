@@ -78,6 +78,7 @@ struct TransferItem: Identifiable, Equatable {
     let localURL: URL?
     /// Why it stopped, in plain words, and whether it reads Stopped or Failed. Nil for a completed transfer.
     let reason: String?
+    var reasonWithoutDevice: String? = nil
     let chip: TransferFailure.Chip?
     let canRetry: Bool
     let canResume: Bool
@@ -102,6 +103,7 @@ enum TransferItems {
                 direction: entry.direction, deviceID: entry.deviceID, deviceName: entry.deviceName, bytes: entry.bytes,
                 fileCount: entry.fileCount, outcome: outcome, localURL: entry.localURL,
                 reason: outcome == .completed ? nil : TransferFailure.reason(row: row, outcome: outcome, deviceName: entry.deviceName, isFolder: entry.isFolder),
+                reasonWithoutDevice: outcome == .completed ? nil : TransferFailure.reason(row: row, outcome: outcome, deviceName: "", isFolder: entry.isFolder),
                 chip: outcome == .completed ? nil : TransferFailure.chip(row: row, outcome: outcome),
                 canRetry: outcome != .completed && (row.map(canRetry) ?? false),
                 canResume: outcome != .completed && row?.folder?.canResume == true,
@@ -118,7 +120,9 @@ enum TransferItems {
                 direction: row.incoming || row.folder?.incoming == true ? .received : .sent, deviceID: row.deviceID ?? "",
                 deviceName: device, bytes: row.bytesDone ?? row.folder?.progress.bytesDone ?? 0,
                 fileCount: max(1, row.folder?.progress.filesTotal ?? 1), outcome: outcome, localURL: row.localURL,
-                reason: TransferFailure.reason(row: row, outcome: outcome, deviceName: device, isFolder: row.folder != nil), chip: chip,
+                reason: TransferFailure.reason(row: row, outcome: outcome, deviceName: device, isFolder: row.folder != nil),
+                reasonWithoutDevice: TransferFailure.reason(row: row, outcome: outcome, deviceName: "", isFolder: row.folder != nil),
+                chip: chip,
                 canRetry: canRetry(row), canResume: row.folder?.canResume == true, sessionOnly: true
             ))
         }
@@ -485,39 +489,6 @@ enum TransferLiveList {
     }
 }
 
-// MARK: - Route chip
-
-/// How a connected device is reached, for the live card's chip.
-struct TransferRouteChip: Equatable {
-    enum Style: Equatable { case lan, privateNetwork, direct, relay }
-    let text: String
-    let style: Style
-}
-
-/// The chip from what the session knows: Same Wi-Fi for a LAN socket, Tailscale or Private network for another
-/// socket, and a tunnel's own route (Same Wi-Fi, Private network, Direct, or Relay with its place).
-func makeTransferRouteChip(tier: SessionTier, socketRoute: ConnectionRoute, tunnelRoute: String?, relay: String?) -> TransferRouteChip? {
-    switch tier {
-    case .usb:
-        return TransferRouteChip(text: L10n.text("connect.route.usb", fallback: "USB"), style: .lan)
-    case .lan:
-        return TransferRouteChip(text: L10n.text("connect.route.lan", fallback: "Same Wi-Fi"), style: .lan)
-    case .socket:
-        if socketRoute == .privateNetwork { return TransferRouteChip(text: L10n.text("connect.route.tailscale", fallback: "Tailscale"), style: .privateNetwork) }
-        return TransferRouteChip(text: L10n.text("connect.route.vpn", fallback: "Private network"), style: .privateNetwork)
-    case .tunnel:
-        guard let text = connectRouteChipText(tunnelRoute: tunnelRoute, relay: relay, legacy: .unknown) else { return nil }
-        let style: TransferRouteChip.Style
-        switch tunnelRoute.flatMap(ConnectRouteKind.init(rawValue:)) {
-        case .lan: style = .lan
-        case .vpn: style = .privateNetwork
-        case .direct: style = .direct
-        case .relay, nil: style = .relay
-        }
-        return TransferRouteChip(text: text, style: style)
-    }
-}
-
 // MARK: - Words
 
 enum TransfersText {
@@ -556,7 +527,11 @@ enum TransfersText {
     }
 
     static func device(_ name: String, incoming: Bool) -> String {
-        incoming ? String(format: L10n.text("history.from", fallback: "From %@"), name)
+        if name.isEmpty {
+            return incoming ? L10n.text("history.filter.received", fallback: "Received")
+                : L10n.text("history.filter.sent", fallback: "Sent")
+        }
+        return incoming ? String(format: L10n.text("history.from", fallback: "From %@"), name)
             : String(format: L10n.text("history.to", fallback: "To %@"), name)
     }
 

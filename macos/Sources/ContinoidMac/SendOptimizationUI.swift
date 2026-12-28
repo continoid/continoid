@@ -3,16 +3,22 @@ import Combine
 import SwiftUI
 
 // The optimisation chip ("Original", "Optimised · −68%") with its per-send popover, the estimate behind
-// it, and Settings > Files > Before sending with the live side-by-side preview of a sample photo.
+// it and the per-transfer overrides shared by the send window and Tray.
 
 // MARK: - Chip label and estimate
 
 enum OptimizationLabel {
     /// The chip text for `options`, with the measured or estimated saving when known.
-    static func chip(_ options: SendOptimization, saving: Double?) -> String {
-        if options.isOriginal { return L10n.text("chip.unchanged", fallback: "Unchanged copies") }
+    static func chip(_ options: SendOptimization, saving: Double?, compact: Bool = false) -> String {
+        if options.isOriginal { return L10n.text("chip.original", fallback: "Original") }
         if options.imageMode == .original && options.videoMode == .original && options.folderMode == .asIs {
-            return options.stripLocation && !options.stripCamera && !options.stripDates
+            let locationOnly = options.stripLocation && !options.stripCamera && !options.stripDates
+            if compact {
+                return locationOnly
+                    ? L10n.text("chip.noLocation", fallback: "Original, no location")
+                    : L10n.text("chip.noMetadata", fallback: "Original, metadata removed")
+            }
+            return locationOnly
                 ? L10n.text("chip.fullSizeNoLocation", fallback: "Full size · remove photo location")
                 : L10n.text("chip.fullSizeNoMetadata", fallback: "Full size · remove photo metadata")
         }
@@ -155,7 +161,7 @@ struct SendOptimizationPopover: View {
                 .foregroundStyle(c.on2)
                 .fixedSize(horizontal: false, vertical: true)
             if defaults != options {
-                Button(L10n.text("chip.useDefaults", fallback: "Use Settings defaults")) { change(defaults) }
+                Button(L10n.text("chip.useDefaults", fallback: "Use defaults")) { change(defaults) }
                     .buttonStyle(PillButtonStyle(kind: .outline, height: 24))
             }
         }
@@ -202,8 +208,8 @@ func videoTitle(_ mode: SendOptimization.VideoMode) -> String {
 
 func folderTitle(_ mode: SendOptimization.FolderMode) -> String {
     switch mode {
-    case .asIs: L10n.text("optimize.folders.asIs", fallback: "As they are")
-    case .zip: L10n.text("optimize.folders.zip", fallback: "As a zip file")
+    case .asIs: L10n.text("optimize.folders.asIs", fallback: "Keep as folder")
+    case .zip: L10n.text("optimize.folders.zip", fallback: "ZIP archive")
     }
 }
 
@@ -216,243 +222,12 @@ struct OptimizationChipButton: View {
     @State private var open = false
 
     var body: some View {
-        OptimizationChip(label: OptimizationLabel.chip(options, saving: saving)) { open.toggle() }
+        OptimizationChip(label: OptimizationLabel.chip(options, saving: saving),
+                         compactLabel: OptimizationLabel.chip(options, saving: saving, compact: true)) { open.toggle() }
             .popover(isPresented: $open, arrowEdge: .top) {
                 BrandRoot(reduceMotion: UserDefaults.standard.bool(forKey: "settings.reduceMotion")) {
                     SendOptimizationPopover(options: options, defaults: defaults, change: change)
                 }
             }
-    }
-}
-
-// MARK: - Settings > Files > Before sending
-
-struct SendOptimizationSettings: View {
-    let options: SendOptimization
-    let change: (SendOptimization) -> Void
-    var preview: SendPreviewState
-    @Environment(\.brand) private var c
-
-    var body: some View {
-        SettingsCard(title: L10n.text("optimize.title", fallback: "Before sending"),
-                     info: L10n.text("optimize.note", fallback: "Copies are made on this Mac before sending; originals never change. The chip in the send sheet and the Tray changes this for one send.")) {
-            SendPreviewView(state: preview)
-                .padding(.vertical, 10)
-            SettingsRow(title: L10n.text("optimize.images", fallback: "Photos"), subtitle: nil) {
-                ChoiceButton(value: imageTitle(options)) {
-                    [PopUpMenuItem(title: L10n.text("optimize.images.original", fallback: "Original size"), checked: options.imageMode == .original) {
-                        var next = options; next.imageMode = .original; change(next)
-                    }] + SendOptimization.maxEdgeChoices.map { edge in
-                        PopUpMenuItem(title: edgeTitle(edge), checked: options.imageMode == .optimize && options.maxEdge == edge) {
-                            var next = options; next.imageMode = .optimize; next.maxEdge = edge; change(next)
-                        }
-                    }
-                }
-            }
-            if options.imageMode == .optimize {
-                SettingsRow(title: L10n.text("optimize.format", fallback: "Format"), subtitle: nil) {
-                    ChoiceButton(value: formatTitle(options.format)) {
-                        SendOptimization.ImageFormat.allCases.map { format in
-                            PopUpMenuItem(title: formatTitle(format), checked: options.format == format) { var next = options; next.format = format; change(next) }
-                        }
-                    }
-                }
-                SettingsRow(title: L10n.text("optimize.quality", fallback: "Quality"), subtitle: nil) {
-                    HStack(spacing: 4) {
-                        ForEach(SendOptimization.qualityChoices, id: \.self) { quality in
-                            Button("\(quality)") { var next = options; next.quality = quality; change(next) }
-                                .buttonStyle(PillButtonStyle(kind: options.quality == quality ? .tonal : .neutral, height: 26))
-                        }
-                    }
-                }
-            }
-            SettingsToggle(title: L10n.text("optimize.strip.location", fallback: "Remove location"),
-                           info: L10n.text("optimize.strip.location.detail", fallback: "Where a photo was taken. On by default."),
-                           isOn: options.stripLocation) { var next = options; next.stripLocation = $0; change(next) }
-            SettingsToggle(title: L10n.text("optimize.strip.camera", fallback: "Remove camera details"),
-                           info: L10n.text("optimize.strip.camera.detail", fallback: "Make, model, lens and serial numbers."),
-                           isOn: options.stripCamera) { var next = options; next.stripCamera = $0; change(next) }
-            SettingsToggle(title: L10n.text("optimize.strip.dates", fallback: "Remove dates"),
-                           info: L10n.text("optimize.strip.dates.detail", fallback: "When it was taken. The device's gallery sorts by this."),
-                           isOn: options.stripDates) { var next = options; next.stripDates = $0; change(next) }
-            SettingsRow(title: L10n.text("optimize.videos", fallback: "Videos"),
-                        info: L10n.text("optimize.videos.detail", fallback: "HEVC with this Mac's hardware encoder")) {
-                ChoiceButton(value: videoTitle(options.videoMode)) {
-                    SendOptimization.VideoMode.allCases.map { mode in
-                        PopUpMenuItem(title: videoTitle(mode), checked: options.videoMode == mode) { var next = options; next.videoMode = mode; change(next) }
-                    }
-                }
-            }
-            SettingsRow(title: L10n.text("optimize.folders", fallback: "Folders"), subtitle: nil) {
-                ChoiceButton(value: folderTitle(options.folderMode)) {
-                    SendOptimization.FolderMode.allCases.map { mode in
-                        PopUpMenuItem(title: folderTitle(mode), checked: options.folderMode == mode) { var next = options; next.folderMode = mode; change(next) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// The live preview's content: the same crop of the sample, as sent and as optimised.
-struct SendPreviewState: Equatable {
-    var original: NSImage?
-    var optimized: NSImage?
-    var originalBytes: Int64 = 0
-    var optimizedBytes: Int64?
-    var working = false
-    var detail = ""
-
-    static func == (a: SendPreviewState, b: SendPreviewState) -> Bool {
-        a.original === b.original && a.optimized === b.optimized && a.originalBytes == b.originalBytes
-            && a.optimizedBytes == b.optimizedBytes && a.working == b.working && a.detail == b.detail
-    }
-}
-
-struct SendPreviewView: View {
-    let state: SendPreviewState
-    @Environment(\.brand) private var c
-    @Environment(\.brandReduceMotion) private var reduce
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                pane(L10n.text("optimize.preview.original", fallback: "Original"), image: state.original,
-                     bytes: ByteCountFormatter.string(fromByteCount: state.originalBytes, countStyle: .file))
-                pane(L10n.text("optimize.preview.sent", fallback: "Sent"), image: state.optimized ?? state.original,
-                     bytes: state.optimizedBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "\u{2026}",
-                     badge: badge)
-                    .opacity(state.working ? 0.6 : 1)
-                    .animation(BrandMotion.animation(BrandMotion.fade, reduce: reduce), value: state.working)
-            }
-            Text(state.detail)
-                .font(BrandFont.body(11))
-                .foregroundStyle(c.on2)
-                .lineLimit(2)
-        }
-    }
-
-    private var badge: String? {
-        guard let bytes = state.optimizedBytes, let saving = OptimizationLabel.saving(original: state.originalBytes, optimized: bytes),
-              saving >= 0.01 else { return nil }
-        return "\u{2212}\(Int((saving * 100).rounded()))%"
-    }
-
-    private func pane(_ title: String, image: NSImage?, bytes: String, badge: String? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack(alignment: .topTrailing) {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(c.s2)
-                    .overlay {
-                        if let image {
-                            Image(nsImage: image)
-                                .resizable()
-                                .interpolation(.none)
-                                .aspectRatio(contentMode: .fill)
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                if let badge {
-                    Text(badge)
-                        .font(BrandFont.body(11, .semibold))
-                        .foregroundStyle(c.tgi)
-                        .padding(.horizontal, 8)
-                        .frame(height: 22)
-                        .background(Capsule().fill(c.tg))
-                        .padding(6)
-                }
-            }
-            .frame(height: 150)
-            HStack {
-                Text(title).font(BrandFont.body(12, .semibold)).foregroundStyle(c.on)
-                Spacer()
-                Text(bytes).font(BrandFont.body(12)).foregroundStyle(c.on2)
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-}
-
-/// Runs the sample photo through the current settings (debounced) and crops the same detail of both, at
-/// the original's pixel scale, so resizing and compression show.
-@MainActor
-final class SendPreviewModel: ObservableObject {
-    @Published private(set) var state = SendPreviewState()
-    private var task: Task<Void, Never>?
-    private var last: SendOptimization?
-    private let sample: URL?
-
-    init(sample: URL? = SendPreviewModel.sampleURL()) {
-        self.sample = sample
-        if let sample {
-            state.originalBytes = Int64((try? sample.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            state.original = Self.crop(sample, longEdge: nil)
-        }
-    }
-
-    /// The bundled sample (Resources/send-preview-sample.jpg; source and licence in the docs).
-    nonisolated static func sampleURL() -> URL? {
-        if let bundled = Bundle.main.url(forResource: "send-preview-sample", withExtension: "jpg") { return bundled }
-        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Resources/send-preview-sample.jpg")
-        return FileManager.default.fileExists(atPath: source.path) ? source : nil
-    }
-
-    func update(_ options: SendOptimization) {
-        guard options != last, let sample else { return }
-        last = options
-        task?.cancel()
-        state.working = true
-        let cache = FileManager.default.temporaryDirectory.appendingPathComponent("continoid-send-preview", isDirectory: true)
-        task = Task.detached(priority: .userInitiated) { [weak self] in
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            if Task.isCancelled { return }
-            let started = Date()
-            let item = try? await SendOptimizer.optimize(sample, with: options, cache: cache)
-            let elapsed = Date().timeIntervalSince(started)
-            let output = item?.output ?? sample
-            let longEdge = options.imageMode == .optimize ? options.maxEdge : nil
-            // CGImage is Sendable on every SDK we build with; NSImage is not on the macOS 15 SDK
-            // (Xcode 16, GitHub's macos-15 runners), so the NSImage is made on the main actor.
-            let pixels = Self.cropPixels(output, longEdge: longEdge)
-            let bytes = item?.outputBytes ?? Int64((try? output.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            let dimensions = Self.dimensions(output)
-            await MainActor.run { [weak self] in
-                guard let self, !Task.isCancelled else { return }
-                self.state.optimized = pixels.map(Self.previewImage)
-                self.state.optimizedBytes = bytes
-                self.state.working = false
-                self.state.detail = String(format: L10n.text("optimize.preview.detail", fallback: "Sample photo, %@ sent as %@ (%d ms on this Mac)"),
-                                           "2400 \u{00D7} 1600", dimensions, Int(elapsed * 1000))
-            }
-        }
-    }
-
-    nonisolated private static func dimensions(_ url: URL) -> String {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { return "" }
-        return "\(width) \u{00D7} \(height) \(url.pathExtension.uppercased())"
-    }
-
-    /// The centre 360 x 240 of the original's pixel grid (a resized copy is scaled back up to match).
-    nonisolated static func crop(_ url: URL, longEdge: Int?) -> NSImage? {
-        cropPixels(url, longEdge: longEdge).map(previewImage)
-    }
-
-    nonisolated static func cropPixels(_ url: URL, longEdge: Int?) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        let sampleWidth = 2400.0
-        let scale = Double(image.width) / sampleWidth
-        let cropWidth = 360.0 * scale
-        let cropHeight = 240.0 * scale
-        let rect = CGRect(x: (Double(image.width) - cropWidth) / 2 + Double(image.width) * 0.12, y: (Double(image.height) - cropHeight) / 2,
-                          width: cropWidth, height: cropHeight).integral
-        _ = longEdge
-        return image.cropping(to: rect)
-    }
-
-    nonisolated static func previewImage(_ pixels: CGImage) -> NSImage {
-        NSImage(cgImage: pixels, size: NSSize(width: 360, height: 240))
     }
 }

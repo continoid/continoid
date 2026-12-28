@@ -155,7 +155,6 @@ enum SettingsSearchRegistry {
         let focusCard = L10n.text("focus.title", fallback: "Focus")
         let historyCard = L10n.text("settings.history", fallback: "Notification history")
         let smsCard = L10n.text("sms.onThisMac", fallback: "On this Mac")
-        let beforeSending = L10n.text("optimize.title", fallback: "Before sending")
         let quickActions = L10n.text("settings.quickActions", fallback: "Quick actions")
         let macActionsCard = L10n.text("settings.macActions", fallback: "Mac actions")
         let remoteDevices = L10n.text("remote.devices", fallback: "Devices allowed to control this Mac")
@@ -167,9 +166,6 @@ enum SettingsSearchRegistry {
         let developerOn: (SettingsModel) -> Bool = { $0.developerMenu }
         let smsSwitch = L10n.text("sms.toggle", fallback: "Your device’s texts on this Mac")
         let bySms: (title: String, shown: (SettingsModel) -> Bool) = (smsSwitch, { $0.smsEnabled })
-        let optimizing: (SettingsModel) -> Bool = { _ in
-            MainActor.assumeIsolated { SendPreferences.shared.optimization.imageMode == .optimize }
-        }
 
         var entries: [SettingsSearchEntry] = [
             // This Mac
@@ -290,38 +286,26 @@ enum SettingsSearchRegistry {
 
             // Files
             feature(.files, .files, .files, files),
-            row("files.received", .files, L10n.text("settings.receivedFiles", fallback: "Received files"), nil, files + ["download", "save", "папка"]),
             row("files.autoResume", .files, L10n.text("settings.files.autoResume", fallback: "Resume interrupted files automatically"), nil,
                 ["resume", "continue", "retry", "interrupted", "продолжить", "прерванные"]),
-            row("files.hidden", .files, more: true, L10n.text("settings.folders.hidden", fallback: "Include hidden files when sending folders"),
+            row("files.hidden", .files, L10n.text("settings.folders.hidden", fallback: "Include hidden files when sending folders"),
                 L10n.text("settings.folders.hidden.detail", fallback: "Files and folders whose names start with a dot, such as .gitignore or .config."),
                 ["dotfiles", "hidden", "скрытые"], sync: .folderIncludeHidden),
-            row("files.system", .files, more: true, L10n.text("settings.folders.system", fallback: "Include system files when sending folders"),
+            row("files.system", .files, L10n.text("settings.folders.system", fallback: "Include system files when sending folders"),
                 L10n.text("settings.folders.system.detail", fallback: "Clutter the system makes, such as .DS_Store, ._ files and Thumbs.db."),
                 ["ds_store", "thumbs.db", "системные"], sync: .folderIncludeSystem),
-            row("files.foldersMode", .files, more: true, L10n.text("settings.folders.receive", fallback: "Folders sent to this Mac"), nil,
-                files + ["save", "where", "сохранять"], sync: .folderDestination),
+            row("files.foldersMode", .files, L10n.text("settings.folders.receive", fallback: "Folders sent to this Mac"), nil,
+                files + ["download", "save", "where", "choose folder", "ask each time",
+                         "папка", "сохранять", "выбрать папку", "каждый раз спрашивать"], sync: .folderDestination),
             row("files.conflict", .files, more: true, L10n.text("settings.folders.conflict", fallback: "When a folder already exists"), nil,
                 ["merge", "replace", "conflict", "заменить"], sync: .folderConflict),
             row("files.tag", .files, more: true, L10n.text("settings.files.tag", fallback: "Tag received files in Finder"),
                 L10n.text("settings.files.tag.detail", fallback: "Adds the Continoid tag, so Finder can list everything received from other devices."), ["finder", "tag", "метка"]),
-            row("files.camera", .files, more: true, L10n.text("camera.settings.clipboard", fallback: "Copy photos from the device camera to the clipboard"),
-                L10n.text("camera.settings.clipboard.detail", fallback: "Ready to paste as soon as the photo arrives"), ["camera", "photo", "take photo", "камера", "фото"]),
-            row("files.phoneQuality", .files, more: true, L10n.text("settings.phoneFiles.quality", fallback: "Copy and download from the device"), nil,
+            row("files.camera", .files, more: true, L10n.text("camera.settings.clipboard", fallback: "Copy to clipboard when using “Take Photo”"), nil,
+                ["camera", "photos", "take photo", "clipboard", "камера", "фото", "буфер обмена"]),
+            row("files.phoneQuality", .files, more: true, L10n.text("settings.phoneFiles.quality", fallback: "Copy and download quality"), nil,
                 ["phone files", "tablet files", "device files", "планшет", "copy", "download", "optimize", "optimise", "original", "compress", "копировать", "загрузить", "оригинал", "сжать"]),
-            row("files.photos", .files, more: true, section: beforeSending, L10n.text("optimize.images", fallback: "Photos"), nil, ["resize", "compress", "optimise", "optimize", "сжать"]),
-            row("files.format", .files, more: true, section: beforeSending, L10n.text("optimize.format", fallback: "Format"), nil, ["webp", "jpeg", "heic"], visible: optimizing),
-            row("files.quality", .files, more: true, section: beforeSending, L10n.text("optimize.quality", fallback: "Quality"), nil, ["compress", "качество"], visible: optimizing),
-            row("files.stripLocation", .files, more: true, section: beforeSending, L10n.text("optimize.strip.location", fallback: "Remove location"),
-                L10n.text("optimize.strip.location.detail", fallback: "Where a photo was taken. On by default."), ["gps", "exif", "metadata", "privacy", "геолокация"]),
-            row("files.stripCamera", .files, more: true, section: beforeSending, L10n.text("optimize.strip.camera", fallback: "Remove camera details"),
-                L10n.text("optimize.strip.camera.detail", fallback: "Make, model, lens and serial numbers."), ["exif", "metadata"]),
-            row("files.stripDates", .files, more: true, section: beforeSending, L10n.text("optimize.strip.dates", fallback: "Remove dates"),
-                L10n.text("optimize.strip.dates.detail", fallback: "When it was taken. The device's gallery sorts by this."), ["exif", "metadata", "date"]),
-            row("files.videos", .files, more: true, section: beforeSending, L10n.text("optimize.videos", fallback: "Videos"),
-                L10n.text("optimize.videos.detail", fallback: "HEVC with this Mac's hardware encoder"), ["hevc", "compress", "video", "видео"]),
-            row("files.folders", .files, more: true, section: beforeSending, L10n.text("optimize.folders", fallback: "Folders"), nil, ["zip", "folder", "папки"]),
-            row("files.drop", .files, more: true, L10n.text("settings.drop", fallback: "When I drop on the menu-bar icon"), nil, ["drag", "drop", "tray", "menu bar", "перетащить"]),
+            row("files.drop", .files, more: true, L10n.text("settings.drop", fallback: "Menu bar drop action"), nil, ["drag", "drop", "tray", "menu bar", "icon", "перетащить", "лоток"]),
 
             // Media and quick actions
             feature(.media, .media, .media, media),
@@ -537,6 +521,9 @@ enum SettingsSearchRegistry {
             }
             if entry.id == "general.menuBarIcon" {
                 entry.intentAliases = ["menu bar", "menu bar icon", "строка меню", "значок в строке меню"]
+            }
+            if entry.id == "files.foldersMode" {
+                entry.intentAliases = ["received files", "полученные файлы"]
             }
             if let key = entry.syncKey, model.syncs(key) {
                 entry.keywords += synced

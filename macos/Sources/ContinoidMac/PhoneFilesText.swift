@@ -5,6 +5,11 @@ import UniformTypeIdentifiers
 // Localizable.strings).
 
 enum PhoneFilesText {
+    static func windowTitle(_ phone: BrowsablePhone?) -> String {
+        guard let phone else { return L10n.text("phonefiles.deviceFiles", fallback: "Device Files") }
+        return String(format: L10n.text("phonefiles.namedFiles", fallback: "%@ Files"), phone.name)
+    }
+
     static func sectionTitle(_ section: PhoneFilesSection) -> String {
         switch section {
         case .media: L10n.text("phonefiles.section.media", fallback: "Photos and Videos")

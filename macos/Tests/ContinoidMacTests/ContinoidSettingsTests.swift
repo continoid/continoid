@@ -26,6 +26,38 @@ final class ContinoidSettingsTests: XCTestCase {
     }
 
     @MainActor
+    func testReceiveFolderSelectionOnlyCommitsAfterConfirmation() throws {
+        let suite = "ReceiveFolder.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = ContinoidSettings(defaults: defaults)
+        let original = settings.receiveFolderPath
+        settings.selectFolderReceiveMode(.ask) { _ in
+            XCTFail("Ask each time should not open the picker")
+            return nil
+        }
+        settings.selectFolderReceiveMode(.fixed) { current in
+            XCTAssertEqual(current.path, original)
+            return nil
+        }
+        let cancelled = ContinoidSettings(defaults: defaults)
+        XCTAssertEqual(cancelled.folderReceiveMode, .ask)
+        XCTAssertEqual(cancelled.receiveFolderPath, original)
+
+        let folder = FileManager.default.temporaryDirectory
+        settings.selectFolderReceiveMode(.fixed) { _ in folder }
+        let saved = ContinoidSettings(defaults: defaults)
+        XCTAssertEqual(saved.folderReceiveMode, .fixed)
+        XCTAssertEqual(saved.receiveFolderPath, folder.path)
+        let replacement = folder.deletingLastPathComponent()
+        saved.selectFolderReceiveMode(.fixed) { current in
+            XCTAssertEqual(current.path, folder.path)
+            return replacement
+        }
+        XCTAssertEqual(saved.receiveFolderPath, replacement.path)
+    }
+
+    @MainActor
     func testActivitySharingDefaultsOnAndAnExplicitOffSurvivesReload() {
         let settings = ContinoidSettings()
         XCTAssertTrue(settings.shareActivityStatus)

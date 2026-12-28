@@ -122,7 +122,7 @@ final class MacAuditFixTests: XCTestCase {
         XCTAssertTrue(OptimizationLabel.chip(options, saving: nil).contains("photo location"))
         options.stripLocation = false
         XCTAssertEqual(options.imageMode, .original)
-        XCTAssertEqual(OptimizationLabel.chip(options, saving: nil), "Unchanged copies")
+        XCTAssertEqual(OptimizationLabel.chip(options, saving: nil), "Original")
         options.imageMode = .optimize
         XCTAssertFalse(options.stripLocation)
     }

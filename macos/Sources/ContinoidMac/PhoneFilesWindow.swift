@@ -34,6 +34,7 @@ enum PhoneFilesWindowController {
         let window = PhoneFilesNSWindow(contentRect: NSRect(origin: .zero, size: PhoneFilesWindowView.size),
                                         styleMask: ContinoidWindows.splitWindowStyle,
                                         backing: .buffered, defer: false)
+        ContinoidWindows.configureFileWindow(window)
         let root = PhoneFilesLiveView(model: model, promises: promises,
                                       quickLook: { [weak window] entries in quickLook(entries, model: model, window: window) },
                                       showInFinder: { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
@@ -41,7 +42,6 @@ enum PhoneFilesWindowController {
         let hosting = NSHostingController(rootView: root)
         hosting.sizingOptions = []
         window.contentViewController = hosting
-        window.title = L10n.text("phonefiles.window", fallback: "Android files")
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 760, height: 480)
         window.setContentSize(PhoneFilesWindowView.size)
@@ -82,6 +82,7 @@ enum PhoneFilesWindowController {
         self.model = model
         self.promises = promises
         model.start(preferred: phoneID)
+        window.title = PhoneFilesText.windowTitle(model.phone)
         if let preview { model.openPreview(preview) }
         ContinoidWindows.activateAndShow(window)
     }

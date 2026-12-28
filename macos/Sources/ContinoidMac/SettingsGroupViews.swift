@@ -252,15 +252,12 @@ struct FilesCard: View {
     var body: some View {
         FeatureCard(card: .files, toggle: featureToggle(.files, model, actions)) {
             FeatureSyncLine(feature: .files, model: model, actions: actions)
-            ReceiveFolderRow(path: model.receiveFolderPath, choose: actions.chooseReceiveFolder)
             SettingsToggle(title: L10n.text("settings.files.autoResume", fallback: "Resume interrupted files automatically"),
                            isOn: model.autoResumeFiles, set: actions.setAutoResumeFiles)
             if model.showsDeviceChoices {
                 DeviceChoicesRow(feature: SettingsCardID.files.title, chips: DeviceChoices.feature(.files, model, actions))
             }
-        } more: {
-            SettingsCard(title: L10n.text("settings.folders.sending", fallback: "Sending folders"),
-                         info: L10n.text("settings.folders.note", fallback: "These are the defaults; the send sheet can change them for one folder. Links and Finder aliases are never sent.")) {
+            SettingsCard(title: L10n.text("settings.folders.sending", fallback: "Sending folders")) {
                 SettingsToggle(title: L10n.text("settings.folders.hidden", fallback: "Include hidden files when sending folders"),
                                info: L10n.text("settings.folders.hidden.detail", fallback: "Files and folders whose names start with a dot, such as .gitignore or .config."),
                                divider: false, isOn: model.folderIncludeHidden, set: actions.setFolderIncludeHidden)
@@ -270,40 +267,34 @@ struct FilesCard: View {
                                isOn: model.folderIncludeSystem, set: actions.setFolderIncludeSystem)
                 SyncStatusLine(key: .folderIncludeSystem, model: model, actions: actions)
             }
-            SettingsCard(title: L10n.text("settings.folders.receiving", fallback: "Receiving folders"),
-                         info: L10n.text("settings.folders.receive.note", fallback: "Folders from other devices keep their structure. Received files get a Where from line in Finder.")) {
+            SettingsCard(title: L10n.text("settings.folders.receiving", fallback: "Receiving folders")) {
                 SettingsRow(title: L10n.text("settings.folders.receive", fallback: "Folders sent to this Mac"),
-                            subtitle: nil, divider: false) {
+                            subtitle: model.folderReceiveMode == .fixed ? (model.receiveFolderPath as NSString).abbreviatingWithTildeInPath : nil,
+                            divider: false) {
                     ChoiceButton(value: folderReceiveModeTitle(model.folderReceiveMode)) {
                         MacFolderReceiveMode.allCases.map { mode in
-                            PopUpMenuItem(title: folderReceiveModeTitle(mode), checked: mode == model.folderReceiveMode) { actions.setFolderReceiveMode(mode) }
+                            PopUpMenuItem(title: folderReceiveModeTitle(mode), checked: mode == model.folderReceiveMode) { actions.selectFolderReceiveMode(mode) }
                         }
                     }
                 }
                 SyncStatusLine(key: .folderDestination, model: model, actions: actions)
-                SettingsRow(title: L10n.text("settings.folders.conflict", fallback: "When a folder already exists"), subtitle: nil) {
-                    ChoiceButton(value: folderConflictTitle(model.folderConflictPolicy)) {
-                        MacFolderConflictPolicy.allCases.map { policy in
-                            PopUpMenuItem(title: folderConflictTitle(policy), checked: policy == model.folderConflictPolicy) { actions.setFolderConflictPolicy(policy) }
-                        }
+            }
+        } more: {
+            SettingsRow(title: L10n.text("settings.folders.conflict", fallback: "When a folder already exists"), divider: false) {
+                ChoiceButton(value: folderConflictTitle(model.folderConflictPolicy)) {
+                    MacFolderConflictPolicy.allCases.map { policy in
+                        PopUpMenuItem(title: folderConflictTitle(policy), checked: policy == model.folderConflictPolicy) { actions.setFolderConflictPolicy(policy) }
                     }
                 }
-                SyncStatusLine(key: .folderConflict, model: model, actions: actions)
-                SettingsToggle(title: L10n.text("settings.files.tag", fallback: "Tag received files in Finder"),
-                               info: L10n.text("settings.files.tag.detail", fallback: "Adds the Continoid tag, so Finder can list everything received from other devices."),
-                               isOn: model.tagReceivedFiles, set: actions.setTagReceivedFiles)
             }
-            SettingsCard {
-                SettingsToggle(title: L10n.text("camera.settings.clipboard", fallback: "Copy photos from the device camera to the clipboard"),
-                               info: [
-                                   L10n.text("camera.settings.clipboard.detail", fallback: "Ready to paste as soon as the photo arrives"),
-                                   L10n.text("camera.settings.note", fallback: "In the menu bar panel, File > Take Photo with your device. The device opens its camera once it is unlocked; the photo lands in Received files."),
-                               ].joined(separator: "\n\n"),
-                               divider: false, isOn: model.cameraCopyToClipboard, set: actions.setCameraCopyToClipboard)
-            }
+            SyncStatusLine(key: .folderConflict, model: model, actions: actions)
+            SettingsToggle(title: L10n.text("settings.files.tag", fallback: "Tag received files in Finder"),
+                           info: L10n.text("settings.files.tag.detail", fallback: "Adds the Continoid tag, so Finder can list everything received from other devices."),
+                           isOn: model.tagReceivedFiles, set: actions.setTagReceivedFiles)
+            SettingsToggle(title: L10n.text("camera.settings.clipboard", fallback: "Copy to clipboard when using “Take Photo”"),
+                           isOn: model.cameraCopyToClipboard, set: actions.setCameraCopyToClipboard)
             PhoneFilesQualitySettingsCard()
-            // Send options (Before sending, menu-bar drops): SendOptionsSettings.swift.
-            SendOptionsSettingsSection()
+            MenuBarDropSettingsCard()
         }
     }
 }

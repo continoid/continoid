@@ -217,8 +217,6 @@ cp Resources/ContinoidMark.png "$APP_PATH/Contents/Resources/ContinoidMark.png"
 if [ -n "$CODE_MODEL_MANIFEST_URL" ]; then
   cp Resources/otp-model.json "$APP_PATH/Contents/Resources/otp-model.json"
 fi
-# Settings > Files > Before sending: the live preview's sample photo (CC BY 4.0, see docs).
-cp Resources/send-preview-sample.jpg "$APP_PATH/Contents/Resources/send-preview-sample.jpg"
 mkdir -p "$APP_PATH/Contents/Resources/Licences"
 cp ../NOTICE "$APP_PATH/Contents/Resources/Licences/NOTICE.txt"
 cp ../LICENSE "$APP_PATH/Contents/Resources/Licences/LICENSE.txt"

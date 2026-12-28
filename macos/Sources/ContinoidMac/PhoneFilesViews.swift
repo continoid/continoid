@@ -10,8 +10,6 @@ struct PhoneFilesWindowView: View {
     var quickLook: ([PhoneFileEntry]) -> Void = { _ in }
     var showInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     var openDevices: () -> Void = {}
-    @Environment(\.brand) private var c
-
     static let size = CGSize(width: 1000, height: 660)
 
     var body: some View {
@@ -20,14 +18,16 @@ struct PhoneFilesWindowView: View {
         } detail: {
             VStack(spacing: 0) {
                 PhoneFilesToolbar(model: model, quickLook: quickLook, showInFinder: showInFinder)
-                Rectangle().fill(c.olv).frame(height: 1)
+                if #unavailable(macOS 26) { Divider() }
                 PhoneFilesContent(model: model, promises: promises, quickLook: quickLook, showInFinder: showInFinder, openDevices: openDevices)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
                 PhoneFilesStatusStrip(model: model)
             }
             .frame(minWidth: 530)
+            .modifier(PhoneFilesTitle(model: model))
         }
-        .macWindowBackdrop()
+        .fileWindowAppearance()
         .overlay {
             if model.preview != nil {
                 PhonePreviewOverlay(model: model, quickLook: quickLook, showInFinder: showInFinder)
@@ -38,12 +38,54 @@ struct PhoneFilesWindowView: View {
     }
 }
 
+/// Keep the window title in sync for the Window menu and accessibility, even
+/// when a device menu takes the title's place in the toolbar.
+private struct PhoneFilesTitle: ViewModifier {
+    @ObservedObject var model: PhoneFilesModel
+
+    func body(content: Content) -> some View {
+        let title = PhoneFilesText.windowTitle(model.phone)
+        let multiple = model.phones.count > 1
+        if #available(macOS 15, *) {
+            content
+                .navigationTitle(title)
+                .toolbar(removing: multiple ? .title : nil)
+                .toolbar {
+                    if multiple {
+                        ToolbarItem(placement: .navigation) {
+                            Menu { phones } label: {
+                                Text(title).font(.headline).lineLimit(1)
+                            }
+                            .menuIndicator(.visible)
+                        }
+                    }
+                }
+        } else {
+            content
+                .navigationTitle(title)
+                .toolbar {
+                    if multiple { ToolbarTitleMenu { phones } }
+                }
+        }
+    }
+
+    private var phones: some View {
+        ForEach(model.phones, id: \.id) { phone in
+            Button { model.select(phone: phone.id) } label: {
+                if phone.id == model.phoneID {
+                    Label(phone.name, systemImage: "checkmark")
+                } else {
+                    Text(phone.name)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Sidebar
 
 private struct PhoneFilesSidebar: View {
     @ObservedObject var model: PhoneFilesModel
-    @Environment(\.brand) private var c
-
     @Environment(\.snapshotRendering) private var snapshot
 
     private enum Destination: Hashable {
@@ -70,15 +112,6 @@ private struct PhoneFilesSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Group {
-                if model.phones.count > 1 {
-                    PopUpMenuButton(items: phoneItems) { phoneLabel }
-                } else {
-                    phoneLabel
-                }
-            }
-            .padding(.horizontal, 6)
-            .padding(.top, 6)
             if snapshot {
                 destinations.padding(.horizontal, 12)
                 Spacer()
@@ -109,47 +142,6 @@ private struct PhoneFilesSidebar: View {
                         .tag(Destination.place(place.id))
                 }
             }
-        }
-    }
-
-    private var phoneLabel: some View {
-        HStack(spacing: 10) {
-            MacDeviceIcon(size: 32)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.phone?.name ?? L10n.text("phonefiles.noPhone", fallback: "No Android device connected"))
-                    .font(BrandFont.body(13, .semibold))
-                    .foregroundStyle(c.on)
-                    .lineLimit(1)
-                Text(phoneDetail)
-                    .font(BrandFont.body(11))
-                    .foregroundStyle(c.on2)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            if model.phones.count > 1 {
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(c.on2)
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 52)
-        .contentShape(Rectangle())
-    }
-
-    private var phoneDetail: String {
-        guard let phone = model.phone else { return L10n.text("phonefiles.connectHint", fallback: "Connect an Android device to browse it") }
-        if !phone.browsable { return L10n.text("phonefiles.browseOff", fallback: "Browsing is off") }
-        switch phone.route {
-        case .lan: return L10n.text("phonefiles.route.lan", fallback: "Same network")
-        case .relay: return L10n.text("phonefiles.route.relay", fallback: "Through the relay")
-        case .unknown: return L10n.text("phonefiles.route.connected", fallback: "Connected")
-        }
-    }
-
-    private func phoneItems() -> [PopUpMenuItem] {
-        model.phones.map { phone in
-            PopUpMenuItem(title: phone.name, checked: phone.id == model.phoneID, symbol: "iphone") { model.select(phone: phone.id) }
         }
     }
 }
@@ -183,6 +175,13 @@ private struct PhoneFilesToolbar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
+        .toolbar {
+            if #available(macOS 26, *), !snapshot {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    fileActions
+                }
+            }
+        }
     }
 
     private var controls: some View {
@@ -220,29 +219,37 @@ private struct PhoneFilesToolbar: View {
                 .macClickPointer()
                 .help(PhoneFilesText.sortTitle(model.sort))
             }
-            Button {
-                model.togglePreview()
-            } label: { Image(systemName: "eye") }
-                .macClickPointer()
-                .disabled(!model.selectedEntries.contains(where: { !$0.isDirectory }))
-                .help(L10n.text("phonefiles.preview.help", fallback: "Preview (Space)"))
-                .accessibilityLabel(L10n.text("phonefiles.preview", fallback: "Preview"))
-            if let url = model.selectedEntries.count == 1 ? model.savedURL(model.selectedEntries[0]) : nil {
-                Button { showInFinder(url) } label: { Image(systemName: "folder.badge.magnifyingglass") }
-                    .macClickPointer()
-                    .accessibilityLabel(L10n.text("phonefiles.showInFinder", fallback: "Show in Finder"))
-                    .help(L10n.text("phonefiles.showInFinder", fallback: "Show in Finder"))
+            if #unavailable(macOS 26) {
+                fileActions
+            } else if snapshot {
+                fileActions
             }
-            PhoneDownloadButton(model: model) { model.downloadSelection($0) }
-                .labelStyle(.titleOnly)
-                .disabled(model.selection.isEmpty)
-            Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }
-                .macClickPointer()
-                .keyboardShortcut("r", modifiers: .command)
-                .disabled(model.phone?.browsable != true)
-                .help(L10n.text("phonefiles.refresh", fallback: "Refresh"))
-                .accessibilityLabel(L10n.text("phonefiles.refresh", fallback: "Refresh"))
         }
+    }
+
+    @ViewBuilder private var fileActions: some View {
+        Button {
+            model.togglePreview()
+        } label: { Image(systemName: "eye") }
+            .macClickPointer()
+            .disabled(!model.selectedEntries.contains(where: { !$0.isDirectory }))
+            .help(L10n.text("phonefiles.preview.help", fallback: "Preview (Space)"))
+            .accessibilityLabel(L10n.text("phonefiles.preview", fallback: "Preview"))
+        if let url = model.selectedEntries.count == 1 ? model.savedURL(model.selectedEntries[0]) : nil {
+            Button { showInFinder(url) } label: { Image(systemName: "folder.badge.magnifyingglass") }
+                .macClickPointer()
+                .accessibilityLabel(L10n.text("phonefiles.showInFinder", fallback: "Show in Finder"))
+                .help(L10n.text("phonefiles.showInFinder", fallback: "Show in Finder"))
+        }
+        PhoneDownloadButton(model: model) { model.downloadSelection($0) }
+            .labelStyle(.titleOnly)
+            .disabled(model.selection.isEmpty)
+        Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }
+            .macClickPointer()
+            .keyboardShortcut("r", modifiers: .command)
+            .disabled(model.phone?.browsable != true)
+            .help(L10n.text("phonefiles.refresh", fallback: "Refresh"))
+            .accessibilityLabel(L10n.text("phonefiles.refresh", fallback: "Refresh"))
     }
 
     @ViewBuilder private var title: some View {

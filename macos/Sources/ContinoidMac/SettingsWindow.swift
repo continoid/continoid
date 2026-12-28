@@ -264,7 +264,6 @@ struct SettingsActions {
     var disconnect: () -> Void = {}
     var setLaunchAtLogin: (Bool) -> Void = { _ in }
     var openLoginItems: () -> Void = {}
-    var chooseReceiveFolder: () -> Void = {}
     var setGlobal: (ContinoidFeature, Bool) -> Void = { _, _ in }
     var setForDevice: (String, ContinoidFeature, Bool) -> Void = { _, _, _ in }
     var setAutoClipboard: (Bool) -> Void = { _ in }
@@ -278,7 +277,7 @@ struct SettingsActions {
     var reapplyHandoffTakeover: () -> Void = {}
     var setFolderIncludeHidden: (Bool) -> Void = { _ in }
     var setFolderIncludeSystem: (Bool) -> Void = { _ in }
-    var setFolderReceiveMode: (MacFolderReceiveMode) -> Void = { _ in }
+    var selectFolderReceiveMode: (MacFolderReceiveMode) -> Void = { _ in }
     var setFolderConflictPolicy: (MacFolderConflictPolicy) -> Void = { _ in }
     var setTagReceivedFiles: (Bool) -> Void = { _ in }
     var setAutoResumeFiles: (Bool) -> Void = { _ in }
@@ -1001,8 +1000,8 @@ func eagerLimitTitle(_ limit: ClipboardEagerLimit) -> String {
 
 func folderReceiveModeTitle(_ mode: MacFolderReceiveMode) -> String {
     switch mode {
-    case .fixed: return L10n.text("settings.folders.receive.fixed", fallback: "Always save to Received files")
-    case .ask: return L10n.text("settings.folders.receive.ask", fallback: "Ask on this Mac each time")
+    case .fixed: return L10n.text("settings.folders.receive.fixed", fallback: "Choose Folder…")
+    case .ask: return L10n.text("settings.folders.receive.ask", fallback: "Ask each time")
     }
 }
 
@@ -1090,18 +1089,17 @@ struct DeviceNameRow: View {
     }
 }
 
-struct ReceiveFolderRow: View {
-    let path: String
-    let choose: () -> Void
-    var divider = true
-
-    var body: some View {
-        SettingsRow(title: L10n.text("settings.receivedFiles", fallback: "Received files"),
-                    subtitle: (path as NSString).abbreviatingWithTildeInPath, divider: divider) {
-            Button(L10n.text("action.choose", fallback: "Choose\u{2026}"), action: choose)
-                .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
-        }
-    }
+@MainActor
+private func chooseReceiveFolder(current: URL) -> URL? {
+    let panel = NSOpenPanel()
+    panel.title = L10n.text("settings.receiveFolder.choose", fallback: "Choose where Continoid saves received files and folders")
+    panel.prompt = L10n.text("settings.receiveFolder.prompt", fallback: "Choose")
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.canCreateDirectories = true
+    panel.allowsMultipleSelection = false
+    panel.directoryURL = current
+    return panel.runModal() == .OK ? panel.url : nil
 }
 
 struct PhoneLinksRow: View {
@@ -2035,7 +2033,6 @@ struct LiveSettingsView: View {
         actions.disconnect = { pairing.dismiss() }
         actions.setLaunchAtLogin = { settings.setLaunchAtLogin($0) }
         actions.openLoginItems = { settings.openLoginItemSettings() }
-        actions.chooseReceiveFolder = { settings.chooseReceiveFolder() }
         actions.setGlobal = { feature, enabled in
             settings.setGlobal(feature, enabled: enabled)
             if feature == .remoteInput { remoteControlChanged(enabled: enabled) }
@@ -2100,7 +2097,7 @@ struct LiveSettingsView: View {
         actions.reapplyHandoffTakeover = { handoff.reapply() }
         actions.setFolderIncludeHidden = { settings.setFolderIncludeHidden($0) }
         actions.setFolderIncludeSystem = { settings.setFolderIncludeSystem($0) }
-        actions.setFolderReceiveMode = { settings.setFolderReceiveMode($0) }
+        actions.selectFolderReceiveMode = { settings.selectFolderReceiveMode($0, chooseFolder: chooseReceiveFolder) }
         actions.setFolderConflictPolicy = { settings.setFolderConflictPolicy($0) }
         actions.setTagReceivedFiles = { settings.setTagReceivedFiles($0) }
         actions.setAutoResumeFiles = { settings.setAutoResumeFiles($0) }

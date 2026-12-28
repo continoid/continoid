@@ -2103,8 +2103,8 @@ here" is off, and `policy` while browsing is off. Ordinary folders sent from the
 Mac's send sheet are unchanged (the phone's folder destination mode governs them).
 
 Folders from the phone to the Mac (no `into`): phones send no `destination` (a Mac
-serves no places). The Mac's own setting decides: "Always save to Received files"
-(`fixed`, the default) or "Ask on this Mac each time" (`receiver_asks`, a Save
+serves no places). The Mac uses "Choose Folder…" to set a saved destination
+(`fixed`, the default) or "Ask each time" (`receiver_asks`, a Save
 panel). "When a folder already exists" works as on the phone; the Mac asks its own
 user and answers `folders.waiting` meanwhile. Same timeouts, journal and resume.
 
