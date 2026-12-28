@@ -116,8 +116,7 @@ struct PermissionsPane: View {
     @Environment(\.brand) private var c
 
     var body: some View {
-        FeatureCard(card: .permissions, headerAnchor: SettingsCardID.permissions.title,
-                    info: L10n.setup("permissions.note", fallback: "Continoid asks for access when a feature needs it. Choose Revoke access to open System Settings, then turn off access for Continoid.")) {
+        FeatureCard(card: .permissions, headerAnchor: SettingsCardID.permissions.title) {
             ForEach(model.setup.permissions, id: \.id) { status in
                 PermissionRow(status: status, divider: true, openURL: actions.openURL,
                               manage: { actions.setup.managePermission(status.permission) },

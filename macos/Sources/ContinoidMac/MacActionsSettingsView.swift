@@ -229,7 +229,7 @@ func macActionOutcomeText(_ outcome: String) -> String {
 
 /// Settings > Devices > [phone]: how the connection is doing. No addresses.
 struct ConnectionHealthRow: View {
-    let health: ConnectionHealthSnapshot?
+    let health: ConnectionHealthSnapshot
     let now: Date
 
     var body: some View {
@@ -237,7 +237,6 @@ struct ConnectionHealthRow: View {
     }
 
     private var lines: [String] {
-        guard let health else { return [L10n.text("health.none", fallback: "Nothing measured yet")] }
         var lines: [String] = []
         if health.connected {
             var first = [routeText(health.route)]

@@ -7,9 +7,9 @@ import SwiftUI
  * `SettingsPane`, the id deep links, notifications and setup still use: each maps to a group and a card.
  */
 
-/// The sidebar: what people come to change.
+/// The destinations in the Settings sidebar.
 enum SettingsGroup: String, CaseIterable, Identifiable {
-    case devices, sharing, phone, control, privacy, app
+    case devices, sharing, phone, control, privacy, support, app
 
     var id: String { rawValue }
 
@@ -20,6 +20,7 @@ enum SettingsGroup: String, CaseIterable, Identifiable {
         case .phone: L10n.text("settings.group.phone", fallback: "Device")
         case .control: L10n.text("settings.group.control", fallback: "Control")
         case .privacy: L10n.text("settings.group.privacy", fallback: "Privacy")
+        case .support: L10n.text("settings.group.support", fallback: "Support")
         case .app: L10n.text("settings.group.app", fallback: "App")
         }
     }
@@ -31,13 +32,14 @@ enum SettingsGroup: String, CaseIterable, Identifiable {
         case .phone: "iphone"
         case .control: "cursorarrow"
         case .privacy: "shield"
+        case .support: "heart.fill"
         case .app: "gearshape"
         }
     }
 
     var tint: TileTint {
         switch self {
-        case .devices, .sharing: .blue
+        case .devices, .sharing, .support: .blue
         case .phone: .purple
         case .control: .green
         case .privacy, .app: .neutral

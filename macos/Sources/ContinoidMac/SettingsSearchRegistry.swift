@@ -197,8 +197,7 @@ enum SettingsSearchRegistry {
                 L10n.text("clipboardHistory.detail", fallback: "Find a clip again for 7 days and put it back on both devices. Concealed clips are never kept. This Mac only."),
                 clipboard + ["history", "search", "история", "поиск"]),
             row("clipboard.screenshots", .clipboard, more: true,
-                L10n.text("settings.autoScreenshot", fallback: "Send screenshots automatically"),
-                L10n.text("settings.autoScreenshot.detail", fallback: "New screenshots on this Mac go to the selected device through Files. To send them in the other direction, turn this on on the device."),
+                AutomaticScreenshotText.title, AutomaticScreenshotText.detail,
                 clipboard + ["screenshot", "screenshot sync", "screen shot", "скриншот", "снимок экрана"]),
             row("clipboard.handoff", .clipboard, more: true, HandoffText.title, HandoffText.detail, ["handoff", "universal clipboard", "apple"], sync: .handoffTakeover),
             row("clipboard.eager", .clipboard, more: true, L10n.text("settings.clipboardEager", fallback: "Send right away up to"),
@@ -559,6 +558,8 @@ enum SettingsSearchRegistry {
                                            keywords: ["device", "permissions", "устройство", "разрешения"] + forget, scope: device.id))
             for (index, row) in deviceRows(device, restricted: model.restrictedDevices.contains(device.id)).enumerated()
                 where model.showsDeviceChoices || !row.chip {
+                // Connection health is the only scoped row that lives in the paired device card itself.
+                if row.card == .pairedDevices && model.health[device.id] == nil { continue }
                 out.append(SettingsSearchEntry(id: "device.\(device.id).\(index)", card: row.card, title: row.title,
                                                keywords: row.keywords + [device.name, permissions], scope: row.scope ?? device.id, place: device.name,
                                                anchor: singleScreen && row.card == .macScreen ? nil : row.anchor, more: row.more))

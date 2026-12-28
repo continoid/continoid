@@ -146,7 +146,6 @@
 "devices.forget.body" = "Этот Mac перестанет ему доверять. Чтобы снова пользоваться им, свяжите устройства и ещё раз сравните код.";
 "devices.forget.title" = "Забыть %@?";
 "devices.none" = "Пока нет связанных устройств";
-"devices.none.detail" = "Свяжите устройство ниже. На обоих экранах появится код; подтверждайте, только если он совпадает.";
 "devices.pair" = "Связать новое устройство";
 "devices.pair.detail" = "Откройте Continoid на обоих устройствах в одной сети Wi-Fi или Tailscale. Подтверждайте сопряжение, только если коды совпадают.";
 "devices.pair.discovery" = "Поиск устройств";
@@ -493,8 +492,6 @@
 "settings.reduceMotion.detail" = "Плавная смена экранов без движения и отскоков";
 "settings.remoteControl" = "Удалённое управление";
 "settings.shortcut" = "Сочетание клавиш";
-"settings.shortcuts.detail" = "Сочетания: Control + Option и выбранная клавиша.";
-"settings.shortcuts.detail.shift" = "Сочетания: Control + Option + Shift и выбранная клавиша.";
 "settings.shortcuts.shift" = "Также требовать Shift для сочетаний";
 "settings.thisMac" = "Этот Mac";
 "settings.updates" = "Обновления";
@@ -1259,7 +1256,6 @@
 "health.drop.user" = "Отключено на этом Mac";
 "health.lastDrop" = "Последнее отключение: %@";
 "health.ms" = "%d мс";
-"health.none" = "Пока ничего не измерено";
 "health.offline" = "Не подключено";
 "health.reconnects" = "Переподключений сегодня: %d";
 "health.route.other" = "Другая сеть";
@@ -1799,8 +1795,6 @@
 "speed.with" = "С %@, по соединению, которым идут файлы";
 
 /* Developer and experimental pane (DeveloperMenu.swift) */
-"developer.experimental" = "Экспериментальные функции";
-"developer.experimental.empty" = "Сейчас пробовать нечего. Новые эксперименты появятся здесь раньше, чем у всех.";
 "developer.hide" = "Скрыть настройки для разработчиков";
 "developer.hide.action" = "Скрыть";
 "developer.hide.detail" = "Чтобы вернуть его, нажмите на версию в разделе «О программе» пять раз";
@@ -1982,7 +1976,14 @@
 "settings.group.phone" = "Устройство";
 "settings.group.control" = "Управление";
 "settings.group.privacy" = "Конфиденциальность";
+"settings.group.support" = "Поддержка";
 "settings.group.app" = "Приложение";
+"settings.support.heading" = "Помогите Continoid развиваться";
+"settings.support.detail" = "Приложение Continoid бесплатно, а его исходный код открыт. Если оно упрощает работу с несколькими устройствами, вы можете помочь с его разработкой.";
+"settings.support.coffee" = "Buy Me a Coffee";
+"settings.support.github.heading" = "Поставьте Continoid звезду";
+"settings.support.github.detail" = "Звезда на GitHub ничего не стоит и помогает другим узнать о проекте.";
+"settings.support.github" = "Открыть на GitHub";
 "settings.group.devices.count" = "%1$@, связано: %2$d";
 "settings.card.paired" = "Связанные устройства";
 "settings.card.battery" = "Батарея";
@@ -2244,7 +2245,7 @@
 
 /* Clipboard > Send screenshots automatically (ScreenshotAutoSync.swift). */
 "settings.autoScreenshot" = "Автоматически отправлять скриншоты";
-"settings.autoScreenshot.detail" = "Новые снимки экрана с Mac отправляются на выбранное устройство через функцию «Файлы». Для отправки в обратную сторону включите эту настройку на устройстве.";
+"settings.autoScreenshot.detail" = "Continoid отправляет новые снимки экрана, сохранённые на этом Mac, на устройство, выбранное в панели строки меню. Устройства должны быть подключены друг к другу, а функция «Файлы» должна быть включена на обоих. Чтобы отправлять снимки экрана на этот Mac, включите эту настройку на другом устройстве.";
 "phoneNotifications.unlock" = "Показать уведомления устройства";
 "phoneNotifications.unavailable" = "Подключите устройство и разрешите доступ к уведомлениям.";
 "phoneNotifications.timeout" = "Устройство не ответило. Нажмите «Обновить».";

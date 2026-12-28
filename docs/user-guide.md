@@ -101,6 +101,9 @@ The apps use the same six settings categories.
 - **Privacy:** activity, permissions, logging and reset.
 - **App:** updates, general preferences (including Launch at login), settings sync and about.
 
+On Mac, click **Continoid** at the bottom of the Settings sidebar to open the App category.
+The **Support** button just above it links to Buy Me a Coffee and the project on GitHub.
+
 On Android, with one paired Mac, turning on a feature such as **Calls window** allows that Mac
 in the same step. With multiple paired devices, choose which ones to allow. A checkmark means
 the feature is allowed. An empty box with a red outline means you can tap to allow it.
@@ -363,7 +366,8 @@ and pairing. This method is independent of the Continoid service switch above.
 
 ## Update channels and updates
 
-Continoid updates itself. Open **Settings > App > Updates** on either device.
+Continoid updates itself. On Mac, click **Continoid** at the bottom of the Settings sidebar to find **Updates**.
+On Android, open **Settings > App > Updates**.
 
 | Channel | For |
 | --- | --- |
@@ -383,7 +387,7 @@ installed app. On the Mac the update must carry a valid EdDSA signature. Details
 ### Update all
 
 When one of your devices has an update, **Update all** appears on the phone's home screen and in the
-Mac's menu-bar panel, and in **Settings > App > Updates** on both. It updates every device connected to the
+Mac's menu-bar panel, and in **Updates** on both. It updates every device connected to the
 one you are using: on the phone, all connected Macs and the phone; on a Mac, its connected phones and
 that Mac, plus any Mac it is paired with (Macs can pair with each other on the same Wi-Fi, or over your
 tailnet). A Mac reached only through another device is not included; start Update all on the phone to
@@ -400,11 +404,11 @@ reach every Mac it is connected to.
 Each device stays on its own channel and only installs its own signed update. If a device starts again
 on its old version, Continoid says "Update didn't apply" and does not try that version again by itself.
 To stop other devices from starting updates on one device, turn off **Let paired devices start updates
-on this device** in its Settings > App > Updates (More options).
+on this device** under **Updates > More options**.
 
 ### Update all devices automatically
 
-With **Update all devices automatically** on (Settings > App > Updates; on by default for Beta,
+With **Update all devices automatically** on (under **Updates**, on by default for Beta,
 off for Stable), a new version reaches every connected device without a tap. Your devices check every
 30 minutes on all channels, and when they start or wake up (at least 10 minutes between checks). When one finds a new
 version, the other connected devices update first and it restarts last.
@@ -418,7 +422,7 @@ version, the other connected devices update first and it restarts last.
 - A device updated this way says "Started automatically by" the device that started it, and the
   activity stream lists what happened, for example "Updated automatically to 1.0 Beta 2"
   or "Waiting: call in progress".
-- Settings > App > Updates shows what it is doing now and how the last automatic update went.
+- **Updates** shows what it is doing now and how the last automatic update went.
 - With settings sync on, turning it on or off on one device does the same on your other devices.
 
 On a Mac you can also start it from Terminal: `"/Applications/Continoid.app/Contents/MacOS/ContinoidMac" --update-all`

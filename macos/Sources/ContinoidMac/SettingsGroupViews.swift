@@ -14,7 +14,11 @@ struct SettingsGroupView: View {
     var startCard: SettingsCardID?
 
     var body: some View {
-        SettingsCardsView(cards: cards, model: model, actions: actions)
+        if group == .support {
+            SettingsSupportView(openURL: actions.openURL)
+        } else {
+            SettingsCardsView(cards: cards, model: model, actions: actions)
+        }
     }
 
     private var cards: [SettingsCardID] {
@@ -156,7 +160,7 @@ struct PairedDevicesSection: View {
             if model.trustedDevices.isEmpty {
                 SettingsCard {
                     SettingsRow(title: L10n.text("devices.none", fallback: "No paired devices yet"),
-                                subtitle: L10n.text("devices.none.detail", fallback: "Pair a device below. Both screens show a code; confirm it only if they match."),
+                                subtitle: nil,
                                 divider: false) { EmptyView() }
                 }
                 .settingsSearchSkip()
@@ -175,8 +179,7 @@ struct BatteryCard: View {
     let actions: SettingsActions
 
     var body: some View {
-        FeatureCard(card: .battery, toggle: featureToggle(.battery, model, actions),
-                    info: L10n.text("battery.alerts.detail", fallback: "A notification when the device runs low, and when it has charged. Once per charge.")) {
+        FeatureCard(card: .battery, toggle: featureToggle(.battery, model, actions)) {
             FeatureSyncLine(feature: .battery, model: model, actions: actions)
             if model.showsDeviceChoices {
                 DeviceChoicesRow(feature: SettingsCardID.battery.title, chips: DeviceChoices.feature(.battery, model, actions))
@@ -192,6 +195,14 @@ struct BatteryCard: View {
 
 // MARK: - Sharing
 
+enum AutomaticScreenshotText {
+    static var title: String { L10n.text("settings.autoScreenshot", fallback: "Send screenshots automatically") }
+    static var detail: String {
+        L10n.text("settings.autoScreenshot.detail",
+                  fallback: "Continoid sends new screenshots you save on this Mac to the device selected in the menu bar panel. The devices must be connected with Files enabled on both. To send screenshots to this Mac, turn on this setting on the other device.")
+    }
+}
+
 struct ClipboardCard: View {
     let model: SettingsModel
     let actions: SettingsActions
@@ -201,11 +212,11 @@ struct ClipboardCard: View {
         FeatureCard(card: .clipboard, toggle: featureToggle(.clipboard, model, actions),
                     info: L10n.text("settings.autoClipboard.note", fallback: "Works while both devices are connected and Clipboard is on for both. Passwords and other concealed clips are never sent.")) {
             FeatureSyncLine(feature: .clipboard, model: model, actions: actions)
-            AutoClipboardToggle(isOn: model.autoClipboard, set: actions.setAutoClipboard)
+            SettingsToggle(title: L10n.text("settings.autoClipboard", fallback: "Automatic clipboard"),
+                           isOn: model.autoClipboard, set: actions.setAutoClipboard)
                 .disabled(!on)
             SyncStatusLine(key: .autoClipboard, model: model, actions: actions)
             SettingsToggle(title: L10n.text("settings.clipboardFiles", fallback: "Copy images and files"),
-                           info: L10n.text("settings.clipboardFiles.detail", fallback: "Images, videos, files and long text. Big items move when you paste."),
                            isOn: model.clipboardFiles, set: actions.setClipboardFiles)
                 .disabled(!on)
             SyncStatusLine(key: .clipboardFiles, model: model, actions: actions)
@@ -217,8 +228,8 @@ struct ClipboardCard: View {
                            info: L10n.text("clipboardHistory.settings.detail", fallback: "Keep clips for 7 days on this Mac. Turning this off deletes saved clips. Concealed clips are never kept."),
                            isOn: model.clipboardHistory, set: actions.setClipboardHistory)
                 .disabled(!on)
-            SettingsToggle(title: L10n.text("settings.autoScreenshot", fallback: "Send screenshots automatically"),
-                           info: L10n.text("settings.autoScreenshot.detail", fallback: "New screenshots on this Mac go to the selected device through Files. To send them in the other direction, turn this on on the device."),
+            SettingsToggle(title: AutomaticScreenshotText.title,
+                           info: AutomaticScreenshotText.detail,
                            isOn: model.autoScreenshotSync, set: actions.setAutoScreenshotSync)
                 .disabled(!on)
             HandoffTakeoverRows(model: model, actions: actions)
@@ -361,7 +372,6 @@ struct NotificationsCard: View {
                 .frame(maxWidth: 220)
             }
             SettingsToggle(title: L10n.text("settings.presence.share", fallback: "Share when I'm using this device"),
-                           info: L10n.text("settings.presence.detail", fallback: "Helps other devices send here. Only activity status and time since input are shared."),
                            isOn: model.shareActivityStatus, set: actions.setShareActivityStatus)
             if model.showsDeviceChoices {
                 DeviceChoicesRow(feature: SettingsCardID.notifications.title, chips: DeviceChoices.feature(.notifications, model, actions))

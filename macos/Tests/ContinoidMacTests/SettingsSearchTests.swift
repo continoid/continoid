@@ -583,8 +583,8 @@ final class SettingsGroupTests: XCTestCase {
         let listed = SettingsGroup.allCases.flatMap { $0.cards(developer: true) }
         XCTAssertEqual(listed.count, SettingsCardID.allCases.count)
         XCTAssertEqual(Set(listed), Set(SettingsCardID.allCases))
-        XCTAssertEqual(SettingsGroup.allCases.map(\.rawValue), ["devices", "sharing", "phone", "control", "privacy", "app"])
-        XCTAssertEqual(SettingsGroup.allCases.map(\.title), ["Devices", "Sharing", "Device", "Control", "Privacy", "App"])
+        XCTAssertEqual(SettingsGroup.allCases.map(\.rawValue), ["devices", "sharing", "phone", "control", "privacy", "support", "app"])
+        XCTAssertEqual(SettingsGroup.allCases.map(\.title), ["Devices", "Sharing", "Device", "Control", "Privacy", "Support", "App"])
     }
 
     /// The notification that opens Settings (email code model) and the test hooks name panes by raw value: they still parse.

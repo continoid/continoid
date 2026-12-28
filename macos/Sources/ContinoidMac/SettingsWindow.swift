@@ -407,6 +407,8 @@ struct SettingsActions {
 
 enum SettingsLinks {
     static let releases = URL(string: "https://github.com/continoid/continoid/releases")!
+    static let repository = URL(string: "https://github.com/continoid/continoid")!
+    static let buyMeACoffee = URL(string: "https://buymeacoffee.com/continoid")!
 }
 
 struct SettingsWindowView: View {
@@ -460,7 +462,7 @@ struct SettingsWindowView: View {
                             choose: { target = nil })
         } detail: {
             VStack(alignment: .leading, spacing: 0) {
-                if snapshot || !usesNavigationTitle {
+                if group != .support && (snapshot || !usesNavigationTitle) {
                     detailHeader
                 }
                 ScrollViewReader { proxy in
@@ -492,7 +494,7 @@ struct SettingsWindowView: View {
             if snapshot {
                 content.frame(width: Self.size.width, height: Self.size.height)
             } else {
-                content.frame(minWidth: 700, maxWidth: .infinity, minHeight: 500, maxHeight: .infinity)
+                content.frame(minWidth: 700, maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .onChange(of: query) { _ in
@@ -627,6 +629,10 @@ struct SettingsWindowView: View {
 // MARK: - Sidebar
 
 private struct SettingsSidebar: View {
+    private static let rows = SettingsGroup.allCases.filter { $0 != .support && $0 != .app }
+    // Allow for a 32-point label, sidebar row padding, and the list's own insets.
+    private static let navigationHeight = CGFloat(rows.count) * 44 + 16
+
     let model: SettingsModel
     @Binding var group: SettingsGroup
     @Binding var query: String
@@ -649,11 +655,15 @@ private struct SettingsSidebar: View {
     }
 
     private var selection: Binding<SettingsGroup?> {
-        Binding(get: { group }, set: { item in
+        Binding(get: { Self.rows.contains(group) ? group : nil }, set: { item in
             guard let item else { return }
-            choose()
-            group = item
+            select(item)
         })
+    }
+
+    private func select(_ item: SettingsGroup) {
+        choose()
+        group = item
     }
 
     var body: some View {
@@ -665,8 +675,9 @@ private struct SettingsSidebar: View {
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 SettingsSearchResultsList(query: query, outcome: outcome, selected: selected, open: open, hover: hover)
                     .padding(.horizontal, 8)
+                footer()
             } else if snapshot {
-                ForEach(SettingsGroup.allCases) { item in
+                ForEach(Self.rows) { item in
                     groupLabel(item)
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -674,31 +685,72 @@ private struct SettingsSidebar: View {
                 }
                 .padding(.horizontal, 10)
                 Spacer()
+                footer()
             } else {
-                List(selection: selection) {
-                    ForEach(SettingsGroup.allCases) { item in
-                        groupLabel(item)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                            .badge(item == .devices ? model.trustedDevices.count : 0)
-                            .macSelectableRow()
-                            .tag(item)
+                ViewThatFits(in: .vertical) {
+                    VStack(spacing: 0) {
+                        navigationList()
+                            .frame(minHeight: Self.navigationHeight)
+                        footer()
                     }
-                }
-                .listStyle(.sidebar)
-                .scrollContentBackground(.hidden)
-            }
-            HStack(spacing: 9) {
-                AuroraMark(size: 28)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(Edition.displayName).font(.body.weight(.medium))
-                    Text(UpdateFlowText.label(model.shortVersion)).font(.caption).foregroundStyle(.secondary)
+                    navigationList(includesFooter: true)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
         }
         .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func navigationList(includesFooter: Bool = false) -> some View {
+        List(selection: selection) {
+            ForEach(Self.rows) { item in
+                groupLabel(item)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .badge(item == .devices ? model.trustedDevices.count : 0)
+                    .macSelectableRow()
+                    .tag(item)
+            }
+            if includesFooter {
+                footer(inset: 0)
+                    .listRowBackground(Color.clear)
+            }
+        }
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+    }
+
+    private func footer(inset: CGFloat = 8) -> some View {
+        VStack(spacing: 2) {
+            footerButton(.support, inset: inset) { groupLabel(.support) }
+            footerButton(.app, inset: inset) {
+                HStack(spacing: 9) {
+                    AuroraMark(size: 28)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(Edition.displayName).font(.body.weight(.medium))
+                        Text(UpdateFlowText.label(model.shortVersion)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, inset)
+    }
+
+    private func footerButton<Label: View>(_ item: SettingsGroup, inset: CGFloat, @ViewBuilder label: () -> Label) -> some View {
+        Button {
+            focused = false
+            query = ""
+            select(item)
+        } label: {
+            label()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, inset)
+                .padding(.vertical, 6)
+                .background(group == item ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(MacActionStyle(highlightsHover: false))
+        .accessibilityAddTraits(group == item ? .isSelected : [])
     }
 }
 
@@ -976,21 +1028,6 @@ struct SettingsPaneView: View {
     }
 }
 
-struct AutoClipboardToggle: View {
-    let isOn: Bool
-    var subtitle: String?
-    var subtitleIsWarning = false
-    let set: (Bool) -> Void
-
-    var body: some View {
-        SettingsToggle(title: L10n.text("settings.autoClipboard", fallback: "Automatic clipboard"),
-                       subtitle: subtitle,
-                       subtitleIsWarning: subtitleIsWarning,
-                       info: L10n.text("settings.autoClipboard.detail", fallback: "Copy on one device, paste on the other."),
-                       isOn: isOn, set: set)
-    }
-}
-
 func eagerLimitTitle(_ limit: ClipboardEagerLimit) -> String {
     switch limit {
     case .fiveMB: L10n.text("settings.clipboardEager.5", fallback: "5 MB")
@@ -1111,7 +1148,6 @@ struct ShortcutsCard: View {
     var body: some View {
         let prefix = ShortcutSettings.prefix(shift: model.shortcutShift)
         SettingsCard(title: L10n.text("settings.shortcut", fallback: "Keyboard shortcut"),
-                     info: shortcutDetail,
                      footnote: model.shortcutError) {
             ForEach(Array(only.enumerated()), id: \.element) { index, action in
                 SettingsRow(title: action.displayTitle, divider: index > 0) {
@@ -1130,12 +1166,6 @@ struct ShortcutsCard: View {
 
     private func shortcutLabel(_ action: ShortcutAction) -> String {
         ShortcutSettings.label(for: key(action), shift: model.shortcutShift) ?? L10n.text("shortcut.off", fallback: "Off")
-    }
-
-    private var shortcutDetail: String {
-        model.shortcutShift
-            ? L10n.text("settings.shortcuts.detail.shift", fallback: "Shortcuts use Control + Option + Shift and the key you choose.")
-            : L10n.text("settings.shortcuts.detail", fallback: "Shortcuts use Control + Option and the key you choose.")
     }
 }
 
@@ -1211,7 +1241,9 @@ struct DeviceCard: View {
             }
             .padding(.vertical, 8)
             .settingsSearchAnchor(device.name)
-            ConnectionHealthRow(health: model.health[device.id], now: model.now)
+            if let health = model.health[device.id] {
+                ConnectionHealthRow(health: health, now: model.now)
+            }
             // What this Mac shares with the device is now chosen in each feature's card (its Devices row).
         }
         // Rows here have the same titles in every device's card: search tells them apart by device.
@@ -1559,8 +1591,7 @@ struct LoggingCard: View {
                 Button(L10n.text("action.export", fallback: "Export\u{2026}"), action: actions.exportDiagnostics)
                     .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
             }
-            SettingsRow(title: L10n.text("settings.logging.clear", fallback: "Clear logs"),
-                        info: L10n.text("settings.logging.clear.detail", fallback: "Deletes the diagnostics log on this Mac")) {
+            SettingsRow(title: L10n.text("settings.logging.clear", fallback: "Clear logs")) {
                 Button(L10n.text("action.clear", fallback: "Clear")) { confirmClear = true }
                     .buttonStyle(PillButtonStyle(kind: .danger, height: 28))
             }
@@ -1665,8 +1696,7 @@ struct AboutPane: View {
     }
 }
 
-/// Developer and experimental (hidden, DeveloperMenu.swift): tests and facts for people chasing a problem, then the
-/// experiments Rahul turns on before they are ready for everyone, then the way to hide the card again.
+/// Developer settings and diagnostics, hidden until enabled in About.
 struct DeveloperPane: View {
     let model: SettingsModel
     let actions: SettingsActions
@@ -1676,7 +1706,7 @@ struct DeveloperPane: View {
         FeatureCard(card: .developer) {
             SpeedTestCard(phones: model.speedPhones)
             PerfTestPanel()
-            // Facts and an empty list, not settings: search skips them.
+            // Transfer diagnostics are informational.
             SettingsCard(title: L10n.text("developer.transfers", fallback: "How files travel now")) {
                 if model.transferPaths.isEmpty {
                     SettingsRow(title: L10n.text("developer.noPhones", fallback: "No Android device connected"), subtitle: nil, divider: false) { EmptyView() }
@@ -1684,11 +1714,6 @@ struct DeveloperPane: View {
                 ForEach(Array(model.transferPaths.enumerated()), id: \.element.id) { index, path in
                     SettingsRow(title: path.name, subtitle: Self.describe(path), divider: index > 0) { EmptyView() }
                 }
-            }
-            .settingsSearchSkip()
-            SettingsCard(title: L10n.text("developer.experimental", fallback: "Experimental features")) {
-                SettingsRow(title: L10n.text("developer.experimental.empty", fallback: "Nothing to try right now. New experiments show up here before everyone gets them."),
-                            subtitle: nil, divider: false) { EmptyView() }
             }
             .settingsSearchSkip()
             SettingsRow(title: L10n.text("developer.hide", fallback: "Hide developer settings"),

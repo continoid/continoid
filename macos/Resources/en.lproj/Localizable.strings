@@ -146,7 +146,6 @@
 "devices.forget.body" = "This Mac stops trusting it. To use it again, pair and compare the code once more.";
 "devices.forget.title" = "Forget %@?";
 "devices.none" = "No paired devices yet";
-"devices.none.detail" = "Pair a device below. Both screens show a code; confirm it only if they match.";
 "devices.pair" = "Pair a new device";
 "devices.pair.detail" = "Open Continoid on both devices, on the same Wi-Fi or Tailscale network. Confirm only if the codes match.";
 "devices.pair.discovery" = "Find devices";
@@ -493,8 +492,6 @@
 "settings.reduceMotion.detail" = "Fade between screens; nothing moves or bounces";
 "settings.remoteControl" = "Remote control";
 "settings.shortcut" = "Keyboard shortcut";
-"settings.shortcuts.detail" = "Shortcuts use Control + Option and the key you choose.";
-"settings.shortcuts.detail.shift" = "Shortcuts use Control + Option + Shift and the key you choose.";
 "settings.shortcuts.shift" = "Also require Shift for shortcuts";
 "settings.thisMac" = "This Mac";
 "settings.updates" = "Updates";
@@ -1259,7 +1256,6 @@
 "health.drop.user" = "Disconnected here";
 "health.lastDrop" = "Last disconnect: %@";
 "health.ms" = "%d ms";
-"health.none" = "Nothing measured yet";
 "health.offline" = "Not connected";
 "health.reconnects" = "Reconnects today: %d";
 "health.route.other" = "Another network";
@@ -1799,8 +1795,6 @@
 "speed.with" = "With %@, over the connection you use for files";
 
 /* Developer and experimental pane (DeveloperMenu.swift) */
-"developer.experimental" = "Experimental features";
-"developer.experimental.empty" = "Nothing to try right now. New experiments show up here before everyone gets them.";
 "developer.hide" = "Hide developer settings";
 "developer.hide.action" = "Hide";
 "developer.hide.detail" = "Click the version in About five times to bring it back";
@@ -1982,7 +1976,14 @@
 "settings.group.phone" = "Device";
 "settings.group.control" = "Control";
 "settings.group.privacy" = "Privacy";
+"settings.group.support" = "Support";
 "settings.group.app" = "App";
+"settings.support.heading" = "Help Continoid grow";
+"settings.support.detail" = "Continoid is free and open source. If it makes working across devices easier, you can help fund its development.";
+"settings.support.coffee" = "Buy Me a Coffee";
+"settings.support.github.heading" = "Give Continoid a star";
+"settings.support.github.detail" = "A star costs nothing and helps more people discover the project.";
+"settings.support.github" = "View on GitHub";
 "settings.group.devices.count" = "%1$@, %2$d paired";
 "settings.card.paired" = "Paired devices";
 "settings.card.battery" = "Battery";
@@ -2244,7 +2245,7 @@
 
 /* Clipboard > Send screenshots automatically (ScreenshotAutoSync.swift). */
 "settings.autoScreenshot" = "Send screenshots automatically";
-"settings.autoScreenshot.detail" = "New screenshots on this Mac go to the selected device through Files. To send them in the other direction, turn this on on the device.";
+"settings.autoScreenshot.detail" = "Continoid sends new screenshots you save on this Mac to the device selected in the menu bar panel. The devices must be connected with Files enabled on both. To send screenshots to this Mac, turn on this setting on the other device.";
 "phoneNotifications.unlock" = "Show your device’s notifications";
 "phoneNotifications.unavailable" = "Connect the device and allow notification access.";
 "phoneNotifications.timeout" = "The device didn’t respond. Try Refresh.";
