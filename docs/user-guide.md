@@ -101,9 +101,10 @@ The apps use the same six settings categories.
 - **Privacy:** activity, permissions, logging and reset.
 - **App:** updates, general preferences (including Launch at login), settings sync and about.
 
-With one paired device, ordinary feature switches apply to that device. Pairing more devices
-reveals individual choices. Features that require individual permission, such as remote control
-or the phone's Calls window, still offer their explicit grant.
+On Android, with one paired Mac, turning on a feature such as **Calls window** allows that Mac
+in the same step. With multiple paired devices, choose which ones to allow. A checkmark means
+the feature is allowed. An empty box with a red outline means you can tap to allow it.
+The list includes paired devices even when they are offline.
 
 ## Send the clipboard and files
 

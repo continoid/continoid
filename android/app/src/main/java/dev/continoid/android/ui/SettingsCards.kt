@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.unit.dp
 import dev.continoid.android.ContinoidFeature
+import dev.continoid.android.ContinoidSettings
 import dev.continoid.android.incomingAlert
 import dev.continoid.android.needsDeviceGrant
 import dev.continoid.android.R
@@ -212,6 +214,20 @@ fun settingsDevice(
     sync = sync,
     syncOffRemote = syncOffRemote,
 )
+
+/** Apply a local header tap to the only paired device. Offline Macs still count, so
+ * a connection change can never silently grant access to a different Mac. */
+internal fun SettingsState.applySingleDeviceChoice(settings: ContinoidSettings, feature: ContinoidFeature, on: Boolean) {
+    val id = devices.singleOrNull()?.id ?: return
+    val prefs = settings.state.value
+    if (feature.needsDeviceGrant && !on) {
+        settings.setForDevice(id, feature, false)
+    } else if (on && prefs.globalFeatures[feature] == true &&
+        (feature.needsDeviceGrant || prefs.deviceFeatures[id]?.get(feature) == false)
+    ) {
+        settings.setForDevice(id, feature, true)
+    }
+}
 
 /** What a feature chip writes: the device page's switch's write, for each feature behind it. */
 fun setDeviceChoice(settings: dev.continoid.android.ContinoidSettings, deviceId: String, features: List<ContinoidFeature>, enabled: Boolean) {
@@ -412,22 +428,40 @@ private fun DeviceChipView(chip: DeviceChip, anchor: String) {
     val colors = ContinoidTheme.colors
     val shape = RoundedCornerShape(10.dp)
     val description = stringResource(R.string.settings_chip_description, chip.name, anchor)
-    val content = if (!chip.enabled) colors.onSurfaceVariant.copy(alpha = 0.6f) else if (chip.checked) colors.onTintBlue else colors.onSurface
+    val content = when {
+        !chip.enabled -> colors.onSurfaceVariant.copy(alpha = 0.6f)
+        chip.checked -> colors.onTintBlue
+        else -> colors.warn
+    }
+    val fill = when {
+        !chip.enabled -> colors.surface1
+        chip.checked -> colors.tintBlue
+        else -> colors.warn.copy(alpha = 0.08f)
+    }
+    val access = if (chip.enabled) stringResource(if (chip.checked) R.string.perm_state_allowed else R.string.perm_state_not_allowed) else null
     Row(
         Modifier
             // Drawn 40 dp tall; the touch target is 48 dp.
             .minimumInteractiveComponentSize()
             .heightIn(min = 40.dp)
             .clip(shape)
-            .background(if (chip.checked) colors.tintBlue else colors.surface1)
-            .then(if (chip.checked) Modifier else Modifier.border(1.dp, colors.outline, shape))
+            .background(fill)
+            .then(if (chip.checked) Modifier else Modifier.border(1.dp, if (chip.enabled) colors.warn.copy(alpha = 0.5f) else colors.outlineVariant, shape))
             .settingsSearchHighlight(anchor, shape)
             .toggleable(value = chip.checked, enabled = chip.enabled, role = Role.Checkbox, onValueChange = chip.onChange)
-            .semantics { contentDescription = description }
+            .semantics {
+                contentDescription = description
+                if (access != null) stateDescription = access
+            }
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (chip.checked) {
+            Icon(ContinoidIcons.Check, null, tint = content, modifier = Modifier.size(18.dp))
+        } else {
+            Box(Modifier.size(15.dp).border(1.5.dp, content, RoundedCornerShape(4.dp)))
+        }
         // The chip's description already says the name; the label is not read a second time.
         Text(chip.name, style = ContinoidType.label, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
     }

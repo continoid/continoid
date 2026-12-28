@@ -114,6 +114,7 @@ import dev.continoid.android.bench.BenchState
 import dev.continoid.android.ui.SettingsScreen
 import dev.continoid.android.ui.SettingsSection
 import dev.continoid.android.ui.SettingsState
+import dev.continoid.android.ui.applySingleDeviceChoice
 import dev.continoid.android.ui.SettingsDeepLink
 import dev.continoid.android.ui.settingsRoute
 import dev.continoid.android.ui.UiPreferences
@@ -1385,17 +1386,7 @@ private fun ContinoidApp(
                             rename = onDeviceNameChanged,
                             setGlobal = { feature, on ->
                                 onSetGlobalFeature(feature, on)
-                                // Only an explicit local tap may grant access to the sole paired Mac.
-                                settingsUi.devices.singleOrNull()?.let { device ->
-                                    val prefs = settings.state.value
-                                    if (feature.needsDeviceGrant && !on) {
-                                        settings.setForDevice(device.id, feature, false)
-                                    } else if (on && prefs.globalFeatures[feature] == true &&
-                                        (feature.needsDeviceGrant || prefs.deviceFeatures[device.id]?.get(feature) == false)
-                                    ) {
-                                        settings.setForDevice(device.id, feature, true)
-                                    }
-                                }
+                                settingsUi.applySingleDeviceChoice(settings, feature, on)
                                 // Text messages asks for SMS and contacts only now, when it is turned on.
                                 if (feature == ContinoidFeature.SMS && on && BuildGates.sms) messagesPermissions.askAll()
                                 // The Calls window asks for Phone, contacts and call history only now, when it is turned on.

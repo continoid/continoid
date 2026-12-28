@@ -84,6 +84,11 @@ class DialerScreenshotTest {
     private val state get() = sampleSettingsState(now).let { sample ->
         sample.copy(
             globalFeatures = sample.globalFeatures + (ContinoidFeature.CALL_QUIET to false) + (ContinoidFeature.DIALER to true),
+            pairedCount = 2,
+            devices = listOf(
+                SettingsDevice("mac-1", "Work Mac", on = mapOf(ContinoidFeature.DIALER to true)),
+                SettingsDevice("mac-2", "MacBook Air", on = mapOf(ContinoidFeature.DIALER to false)),
+            ),
             dialer = DialerSettingsState(
                 placeAllowed = true, contactsAllowed = true, callLogAllowed = false, askFirst = false,
                 macs = listOf(DialerMac("mac-1", "Work Mac", allowed = true), DialerMac("mac-2", "MacBook Air", allowed = false)),
@@ -94,7 +99,15 @@ class DialerScreenshotTest {
     /** The Calls page scrolled to the Calls window: the switch, permissions, Ask first and the Macs. */
     private fun settingsPage() = capture("calls-window-settings") {
         val list = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = 1)
-        SettingsScreen(state = state, actions = SettingsActions(), section = SettingsSection.CALLS, listState = list)
+        SettingsScreen(state = state, actions = SettingsActions(), section = SettingsSection.CALLS_WINDOW, listState = list)
+    }
+
+    @Test fun singleMacUsesOnlyTheSwitch() = capture("calls-window-single") {
+        val sample = state
+        SettingsScreen(
+            state = sample.copy(pairedCount = 1, devices = sample.devices.take(1), dialer = sample.dialer.copy(macs = sample.dialer.macs.take(1))),
+            actions = SettingsActions(), section = SettingsSection.CALLS_WINDOW,
+        )
     }
 
     @Test fun settingsPageLight() = settingsPage()
