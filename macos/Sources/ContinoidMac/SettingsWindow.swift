@@ -84,7 +84,7 @@ struct SettingsModel {
     var clipboardHistory = false
     /// Clipboard > Send screenshots automatically: this Mac only, never synced (ScreenshotAutoSync.swift).
     var autoScreenshotSync = false
-    /// Media > Use the media keys for the phone: this Mac only, never synced (PhoneMediaRemote.swift).
+    /// Media > Control Android playback with Mac media keys: this Mac only, never synced (PhoneMediaRemote.swift).
     var phoneMediaKeys = false
     /// Clipboard > Let Continoid handle copy and paste (HandoffTakeover.swift) and what Handoff is now.
     var handoff = HandoffDisplay()
@@ -1159,7 +1159,7 @@ extension ContinoidFeature {
         case .findDevice: L10n.text("feature.find.detail", fallback: "Allow paired devices to ring this Mac until stopped. You can still ring other devices when this is off.")
         case .ping: L10n.text("feature.ping.detail", fallback: "Allow paired devices to play a short sound on this Mac. You can still ping other devices when this is off.")
         case .links: L10n.text("feature.links.detail", fallback: "Open links in either direction")
-        case .media: L10n.text("feature.media.detail", fallback: "Control this Mac’s music from the device")
+        case .media: L10n.text("feature.media.detail", fallback: "Control Mac playback from Android")
         case .calls: L10n.text("feature.calls.detail", fallback: "Start calls on the device from this Mac")
         case .callQuiet: L10n.text("callMedia.detail", fallback: "Quiet supported media on allowed devices when a call starts. Later manual playback stays allowed.")
         case .remoteInput: L10n.text("feature.remoteInput.detail", fallback: "Let a device you allow move the pointer, type and change slides")
@@ -1291,8 +1291,8 @@ struct MediaPlayerRow: View {
     let actions: SettingsActions
 
     var body: some View {
-        SettingsRow(title: L10n.text("settings.media.player", fallback: "Player"),
-                    info: L10n.text("settings.media.player.detail", fallback: "Automatic follows whatever is playing on this Mac. Or pick one app.")) {
+        SettingsRow(title: L10n.text("settings.media.player", fallback: "Player on this Mac"),
+                    info: L10n.text("settings.media.player.detail", fallback: "With Automatic, your Android device controls whichever app is playing on this Mac. Pick one app to control it exclusively. Refresh checks what’s playing now.\n\nmacOS may ask for permission to control Music or Spotify. Other apps work while they appear in Now Playing.")) {
             ChoiceButton(value: model.mediaPlayer.buttonTitle) {
                 model.mediaChoices.map { player in
                     PopUpMenuItem(title: player.menuTitle, checked: player == model.mediaPlayer) { actions.setPlayer(player) }

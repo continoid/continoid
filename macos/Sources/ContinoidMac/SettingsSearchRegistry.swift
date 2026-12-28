@@ -308,11 +308,11 @@ enum SettingsSearchRegistry {
 
             // Media and quick actions
             feature(.media, .media, .media, media),
-            row("media.phoneKeys", .media, L10n.text("phoneMedia.keys", fallback: "Use the media keys for the device"),
-                L10n.text("phoneMedia.keys.detail", fallback: "The Mac’s media keys control the selected device while it has an active player. This Mac only."),
+            row("media.phoneKeys", .media, L10n.text("phoneMedia.keys", fallback: "Control Android playback with Mac media keys"),
+                L10n.text("phoneMedia.keys.detail", fallback: "Play/Pause, Previous and Next control the selected Android device while its player is playing or paused. Otherwise, they control this Mac.\n\nContinoid needs notification access on Android. This setting applies only to this Mac."),
                 media + ["keys", "клавиши"]),
-            row("media.player", .media, L10n.text("settings.media.player", fallback: "Player"),
-                L10n.text("settings.media.player.detail", fallback: "Automatic follows whatever is playing on this Mac. Or pick one app."), media),
+            row("media.player", .media, L10n.text("settings.media.player", fallback: "Player on this Mac"),
+                L10n.text("settings.media.player.detail", fallback: "With Automatic, your Android device controls whichever app is playing on this Mac. Pick one app to control it exclusively. Refresh checks what’s playing now.\n\nmacOS may ask for permission to control Music or Spotify. Other apps work while they appear in Now Playing."), media),
             feature(.links, .media, .links, section: quickActions, featureWords(.links)),
             row("media.openLinks", .links, section: quickActions, L10n.text("settings.links.openRightAway", fallback: "Open links from other devices right away"),
                 L10n.text("settings.links.openRightAway.detail", fallback: "Links shared from other devices open in the browser. Turn this off to keep them in Continoid's menu bar."),

@@ -6,7 +6,7 @@ import MediaPlayer
  * The Mac's side of phone media (`phone_media_draft1`): the panel card, and the Mac's own media
  * keys while the phone is playing.
  *
- * Media keys are the Mac's unless the person turns "Use the media keys for the phone" on. When it
+ * Media keys are the Mac's unless the person turns "Control Android playback with Mac media keys" on. When it
  * is on and the selected phone has a playable session, Continoid handles media keys until the
  * session goes away or the person selects another device. This Mac only,
  * never synced.
@@ -17,7 +17,7 @@ final class PhoneMediaRemote: ObservableObject {
     @Published private(set) var state: PhoneNowPlaying?
     @Published private(set) var deviceName: String?
 
-    /// The person turned "Use the media keys for the phone" on.
+    /// The person turned "Control Android playback with Mac media keys" on.
     @Published private(set) var mediaKeysEnabled: Bool
     var sendSeek: (Int) -> Void = { _ in }
     var sendCommand: (PhoneMediaCommand) -> Void = { _ in }

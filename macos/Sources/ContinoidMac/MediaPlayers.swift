@@ -82,7 +82,7 @@ enum MediaPlayer: Hashable, Identifiable {
     var menuTitle: String {
         switch self {
         case .off: L10n.text("media.player.off", fallback: "Off")
-        case .automatic: L10n.text("media.player.automatic", fallback: "Automatic (whatever is playing)")
+        case .automatic: L10n.text("media.player.automatic", fallback: "Automatic (what’s playing on this Mac)")
         default: title
         }
     }

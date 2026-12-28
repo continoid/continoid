@@ -487,9 +487,11 @@ Files you received stay in `Download/Continoid` and `Downloads/Continoid`.
 - **Active notifications** in the panel updates while it is open. Still-active notifications return
   to the list when the phone reconnects or a mute ends.
 - The phone’s menu-bar status shows its network type and cellular signal when Android provides them.
-- **Playing on the device** shows the current player and its supported controls, cover art, and seeking when the player supports it. In Settings, turn on
-  **Use the media keys for the device** to control the selected phone’s active player with the Mac’s keys.
-  The phone needs notification access to read its active player.
+- **Playing on the device** shows the Android player, cover art and available controls. Turn on
+  **Control Android playback with Mac media keys** to use Play/Pause, Previous and Next on the Mac.
+  Continoid needs notification access on Android to read the active player.
+- To control playback in the other direction, turn on **Control Mac playback from Android**.
+  Under **Player on this Mac**, choose an app or let **Automatic** follow what’s playing on the Mac.
 - In the phone’s menu, **On the device now** asks for its current notifications once. Use
   **Refresh** for another look and the bell menu to mute an app on this Mac. Manage muted apps in
   **Settings > Notifications**. **Show Android Screen** opens the existing screen-sharing flow, which asks the

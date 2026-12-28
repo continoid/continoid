@@ -170,7 +170,7 @@
 "feature.files.detail" = "Отправка и получение файлов";
 "feature.find.detail" = "Разрешить сопряжённым устройствам включать звонок на этом Mac до его остановки. Даже если выключить эту настройку, можно звонить на другие устройства.";
 "feature.links.detail" = "Открывать ссылки в обе стороны";
-"feature.media.detail" = "Управлять музыкой на этом Mac с устройства";
+"feature.media.detail" = "Управлять плеером Mac с Android";
 "feature.notifications.detail" = "Показывать уведомления устройства на этом Mac";
 "feature.ping.detail" = "Разрешить сопряжённым устройствам подавать короткий сигнал на этом Mac. Даже если выключить эту настройку, можно отправлять сигналы на другие устройства.";
 "feature.remoteInput.detail" = "Разрешённое устройство двигает указатель, печатает и листает слайды";
@@ -456,7 +456,7 @@
 "settings.macNotifications" = "Уведомления Mac";
 "settings.macNotifications.off" = "Не разрешены; уведомления Android не появятся";
 "settings.macNotifications.on" = "Разрешены, уведомления Android появляются здесь";
-"settings.media.detail" = "Music и Spotify: macOS один раз спросит разрешение управлять ими. Другие приложения работают, пока они видны в «Исполняется» на этом Mac.";
+"settings.media.detail" = "С телефона или планшета Android можно запускать, приостанавливать и переключать треки на этом Mac. Звук остаётся на Mac. Управление Android с помощью медиаклавиш Mac включается отдельно.";
 "settings.calls.ring" = "Сигнал при входящих звонках";
 "settings.calls.otherApps" = "Когда другое приложение просит позвонить";
 "settings.calls.otherApps.detail" = "Касается ссылок tel: и пункта Call with Continoid в меню «Службы». Звонки, начатые в самом Continoid, выполняются без вопросов.";
@@ -2231,8 +2231,8 @@
 "phoneMedia.previous" = "Предыдущий";
 "phoneMedia.next" = "Следующий";
 "phoneMedia.position" = "%1$@ из %2$@";
-"phoneMedia.keys" = "Использовать клавиши мультимедиа для устройства";
-"phoneMedia.keys.detail" = "Клавиши мультимедиа на Mac управляют выбранным устройством, пока на нём активен проигрыватель. Только на этом Mac.";
+"phoneMedia.keys" = "Управлять плеером Android медиаклавишами Mac";
+"phoneMedia.keys.detail" = "Во время воспроизведения или паузы клавиши пуска, паузы и переключения треков управляют выбранным устройством Android. В остальное время они управляют этим Mac.\n\nНа Android приложению Continoid нужен доступ к уведомлениям. Настройка действует только на этом Mac.";
 
 /* What is on the phone now (PhoneNotificationsWindow.swift, notifications_snapshot_draft1). */
 "phoneNotifications.title" = "Сейчас на устройстве";

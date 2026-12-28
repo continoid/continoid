@@ -304,13 +304,13 @@ struct MediaCard: View {
     let actions: SettingsActions
 
     var body: some View {
-        FeatureCard(card: .media, toggle: featureToggle(.media, model, actions),
-                    info: L10n.text("settings.media.detail", fallback: "Music and Spotify: macOS asks once to let Continoid control them. Other apps work while they show in Now Playing on this Mac."),
+        FeatureCard(card: .media, title: ContinoidFeature.media.subtitle, toggle: featureToggle(.media, model, actions),
+                    info: L10n.text("settings.media.detail", fallback: "Use your Android phone or tablet to play, pause or skip tracks on this Mac. Audio stays on the Mac. The media keys setting below works even when this switch is off."),
                     footnote: model.mediaDetail.isEmpty ? nil : model.mediaDetail) {
             FeatureSyncLine(feature: .media, model: model, actions: actions)
             MediaPlayerRow(model: model, actions: actions)
-            SettingsToggle(title: L10n.text("phoneMedia.keys", fallback: "Use the media keys for the device"),
-                           info: L10n.text("phoneMedia.keys.detail", fallback: "The Mac’s media keys control the selected device while it has an active player. This Mac only."),
+            SettingsToggle(title: L10n.text("phoneMedia.keys", fallback: "Control Android playback with Mac media keys"),
+                           info: L10n.text("phoneMedia.keys.detail", fallback: "Play/Pause, Previous and Next control the selected Android device while its player is playing or paused. Otherwise, they control this Mac.\n\nContinoid needs notification access on Android. This setting applies only to this Mac."),
                            isOn: model.phoneMediaKeys, set: actions.setPhoneMediaKeys)
             if model.showsDeviceChoices {
                 DeviceChoicesRow(feature: SettingsCardID.media.title, chips: DeviceChoices.feature(.media, model, actions))

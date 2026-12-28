@@ -32,7 +32,7 @@ final class MediaPlayerTests: XCTestCase {
         XCTAssertEqual(MediaPlayer.app("org.videolan.vlc").title, "VLC")
         XCTAssertEqual(MediaPlayer.spotify.title, "Spotify")
         XCTAssertEqual(MediaPlayer.automatic.title, "Automatic")
-        XCTAssertEqual(MediaPlayer.automatic.menuTitle, "Automatic (whatever is playing)")
+        XCTAssertEqual(MediaPlayer.automatic.menuTitle, "Automatic (what’s playing on this Mac)")
         XCTAssertEqual(MediaPlayer.automatic.buttonTitle, "Automatic")
         XCTAssertEqual(MediaPlayer.spotify.buttonTitle, "Spotify")
     }

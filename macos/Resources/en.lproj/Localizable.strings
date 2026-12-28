@@ -170,7 +170,7 @@
 "feature.files.detail" = "Send and receive files";
 "feature.find.detail" = "Allow paired devices to ring this Mac until stopped. You can still ring other devices when this is off.";
 "feature.links.detail" = "Open links in either direction";
-"feature.media.detail" = "Control this Mac’s music from the device";
+"feature.media.detail" = "Control Mac playback from Android";
 "feature.notifications.detail" = "Show the device’s notifications on this Mac";
 "feature.ping.detail" = "Allow paired devices to play a short sound on this Mac. You can still ping other devices when this is off.";
 "feature.remoteInput.detail" = "Let a device you allow move the pointer, type and change slides";
@@ -456,7 +456,7 @@
 "settings.macNotifications" = "Mac notifications";
 "settings.macNotifications.off" = "Not allowed yet; Android alerts can’t appear";
 "settings.macNotifications.on" = "Allowed, so Android alerts appear here";
-"settings.media.detail" = "Music and Spotify: macOS asks once to let Continoid control them. Other apps work while they show in Now Playing on this Mac.";
+"settings.media.detail" = "Use your Android phone or tablet to play, pause or skip tracks on this Mac. Audio stays on the Mac. The media keys setting below works even when this switch is off.";
 "settings.calls.ring" = "Ring for incoming calls";
 "settings.calls.otherApps" = "When another app asks to call";
 "settings.calls.otherApps.detail" = "Covers tel: links and the Call with Continoid item in the Services menu. Calls you start in Continoid go through without asking.";
@@ -2231,8 +2231,8 @@
 "phoneMedia.previous" = "Previous";
 "phoneMedia.next" = "Next";
 "phoneMedia.position" = "%1$@ of %2$@";
-"phoneMedia.keys" = "Use the media keys for the device";
-"phoneMedia.keys.detail" = "The Mac’s media keys control the selected device while it has an active player. This Mac only.";
+"phoneMedia.keys" = "Control Android playback with Mac media keys";
+"phoneMedia.keys.detail" = "Play/Pause, Previous and Next control the selected Android device while its player is playing or paused. Otherwise, they control this Mac.\n\nContinoid needs notification access on Android. This setting applies only to this Mac.";
 
 /* What is on the phone now (PhoneNotificationsWindow.swift, notifications_snapshot_draft1). */
 "phoneNotifications.title" = "On the device now";

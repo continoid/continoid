@@ -2981,8 +2981,8 @@ keys.
 
 **Negotiation and trust.** Protocol 2 only, never for agent devices. The phone sets
 `phone_media_draft1` while its notification listener can read active media sessions; the Mac sets it
-when it supports the panel. The Mac's "Use the media keys for the device" switch is that Mac's own
-setting and is never synced.
+when it supports the panel. The "Control Android playback with Mac media keys" switch applies
+only to that Mac and is never synced.
 
 **Messages.** Encrypted on the current session (`messageId` replay window), `version: 1`, strict JSON
 objects:
