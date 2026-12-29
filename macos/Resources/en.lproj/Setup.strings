@@ -38,7 +38,6 @@
 "permissions.revoke.named" = "Revoke access to %@ in System Settings";
 "permissions.revoke.help" = "Open System Settings to turn off access for Continoid.";
 "permissions.manage" = "Manage";
-"permissions.note" = "Continoid asks for access when a feature needs it. Choose Revoke access to open System Settings, then turn off access for Continoid.";
 "permissions.title" = "Permissions";
 "permissions.why.help" = "Why Continoid asks";
 "permissions.why.label" = "Why Continoid asks for %@";
@@ -80,7 +79,6 @@
 "reset.kept.history" = "Activity and history";
 "reset.kept.pairings" = "Paired devices";
 "reset.kept.settings" = "Settings";
-"reset.note" = "Only this Mac changes. Your devices keep their own data. Each choice asks before it deletes anything.";
 "reset.restarts" = "Continoid restarts to finish.";
 "reset.row.detail" = "Delete activity, caches, settings or everything";
 "reset.settings" = "Settings";

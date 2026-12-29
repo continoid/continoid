@@ -38,7 +38,6 @@
 "permissions.revoke.named" = "Отозвать доступ к «%@» в Системных настройках";
 "permissions.revoke.help" = "Откройте Системные настройки, чтобы отключить доступ для Continoid.";
 "permissions.manage" = "Настроить";
-"permissions.note" = "Continoid запрашивает доступ, когда он нужен для работы функции. Нажмите «Отозвать доступ», затем отключите доступ для Continoid в Системных настройках.";
 "permissions.title" = "Разрешения";
 "permissions.why.help" = "Зачем Continoid это нужно";
 "permissions.why.label" = "Зачем Continoid нужно разрешение «%@»";
@@ -80,7 +79,6 @@
 "reset.kept.history" = "Активность и история";
 "reset.kept.pairings" = "Сопряжённые устройства";
 "reset.kept.settings" = "Настройки";
-"reset.note" = "Меняется только этот Mac. На устройствах их данные остаются. Перед удалением каждый вариант спрашивает подтверждение.";
 "reset.restarts" = "Чтобы закончить, Continoid перезапустится.";
 "reset.row.detail" = "Удалить активность, кэш, настройки или всё";
 "reset.settings" = "Настройки";
