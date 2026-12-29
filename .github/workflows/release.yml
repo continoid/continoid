@@ -59,7 +59,7 @@ jobs:
             version="$INPUT_VERSION"
             tag="v${version}"
           fi
-          version_env=$(python3 scripts/continoid/release_tools.py version "$channel" --version "$version" --now "$now")
+          version_env=$(python3 scripts/continoid/release_tools.py version "$channel" --version "$version" --now "$now" --notes-file RELEASE_NOTES.md)
           eval "$version_env"
           {
             echo "channel=$CHANNEL"

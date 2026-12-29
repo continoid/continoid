@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.7
+
+- Added offline file sending with a 24-hour expiry, named destinations, restart recovery and cancellation. Mac sends check the selected files for changes before dispatch.
+- Added conversation drafts, explicit retry confirmation for unconfirmed messages, paged phone contacts and a default Calls tab.
+- Added an Android action to send the latest accessible screen capture to the named Mac.
+- Improved per-device permissions, Focus and Do Not Disturb guidance, playback controls, and macOS settings and accessibility.
+- Improved notification and SMS handling, on-device verification code detection and opt-in local access to new codes.
+- Kept pending browser links out of persistent storage and simplified browser connector setup.
+- Improved transport queue limits, reconnects, relay configuration checks, release metadata checks and Android package verification.
+
 ## 1.0.6
 
 - Fixed Android not reconnecting to a Mac reached over Tailscale after it was paired by address or set as a trusted device: tailnet addresses are now dialled through the active tailnet VPN, including on mobile data. Reconnects also retry when network access returns.

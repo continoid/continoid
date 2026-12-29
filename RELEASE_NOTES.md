@@ -1,14 +1,16 @@
-# Continoid 1.0.6
+# Continoid 1.0.7
 
-Continoid connects an Android phone and a Mac locally first: sync your clipboard, handle notifications, calls, and texts, share screens, and transfer files over Wi-Fi, USB, Tailscale, or an optional self-hosted encrypted relay.
+Continoid connects an Android device and a Mac over Wi-Fi, USB, Tailscale or an optional self-hosted encrypted relay.
 
-## What's new in 1.0.6
+## What's new in 1.0.7
 
-- **Tailscale reconnection:** Fixed Android not reconnecting to a Mac reached over Tailscale after pairing by address or marking it as a trusted device. Tailnet addresses now dial through the active tailnet VPN, including on mobile data, and retry when network access returns.
-- **macOS reliability:** Improved on-device verification code model availability and clipboard reliability, and fixed share extension queuing, USB close races, global hotkeys, and browser helper socket setup.
-- **Android reliability:** Hardened updater cancellation, clipboard change log reading, and folder journal cleanup so recovery state is retained until storage recovery succeeds.
-- **Browser extension & relay:** Used alarms to clear the browser extension badge while keeping the popup gesture, hardened Connect anywhere URL checks, TURN handling, FFI, and hub compaction, and added coturn STUN health checks.
-- **Packaging & tooling:** Applied `auto_updates` to all Macs in the Homebrew cask, updated Android Gradle Plugin (`com.android.application` and `com.android.library`) to `9.5.3`, and added CI concurrency cancellation.
+- **File transfers.** Choose a paired device and queue files for up to 24 hours when it is offline. Cancel waiting sends from Transfers. The Mac checks that the selected files have not changed before sending.
+- **Messages and calls.** Keep drafts separate for each device and conversation, confirm retries when delivery is uncertain and browse phone contacts in the Calls window.
+- **Screen captures.** The Android connection notification names the Mac that will receive your latest accessible screenshot or recording.
+- **Device controls.** Check permissions by device, set up Focus and Do Not Disturb, and choose which media player to control.
+- **Verification codes.** Clearly labeled codes can be recognized locally. Local apps need explicit permission to access new codes.
+- **Browser sharing.** The connector setup opens its guide, and unsent links stay in memory only briefly while you choose a device.
+- **Reliability.** Improved reconnects, transfer cancellation, notification cleanup and relay limits.
 
 ## Install
 

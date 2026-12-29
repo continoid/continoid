@@ -171,6 +171,14 @@ def resolve_version(channel: str, next_version: str, requested: str | None, mome
     return version, f"v{version}"
 
 
+def check_release_notes(text: str, version: str) -> None:
+    """Catch stale published-version headings before a tag builds its GitHub release."""
+    expected = {version, versions.parse(version).core}
+    for heading in re.findall(r"^#{1,2} (?:Continoid |What's new in )(\S+)", text, re.MULTILINE):
+        if versions.parse(heading) and heading not in expected:
+            raise ReleaseError(f"Release notes still refer to {heading}, preparing {version}")
+
+
 # ---------------------------------------------------------------- helpers
 
 
@@ -791,6 +799,7 @@ def main(argv: list[str] | None = None) -> int:
     version_parser = sub.add_parser("version", help="print version, build number and tag for a channel")
     version_parser.add_argument("channel", choices=CHANNELS)
     version_parser.add_argument("--version")
+    version_parser.add_argument("--notes-file", type=Path, help="check the version in release notes headings")
     version_parser.add_argument("--now", help="ISO time (UTC) to derive the build number from; default now")
 
     assemble_parser = sub.add_parser("assemble", help="stage assets and write feeds into a dist directory")
@@ -838,6 +847,8 @@ def main(argv: list[str] | None = None) -> int:
             if moment.tzinfo is None:
                 moment = moment.replace(tzinfo=dt.timezone.utc)
             name, tag = resolve_version(args.channel, props["EDITION_NEXT_VERSION"], args.version, moment)
+            if args.notes_file:
+                check_release_notes(args.notes_file.read_text(encoding="utf-8"), name)
             print(f"CHANNEL={args.channel}")
             print(f"VERSION_NAME={name}")
             print(f"BUILD_NUMBER={build_number(moment)}")

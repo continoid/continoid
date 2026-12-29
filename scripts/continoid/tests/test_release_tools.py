@@ -123,6 +123,14 @@ class VersionTests(unittest.TestCase):
         with self.assertRaises(release_tools.ReleaseError):
             release_tools.resolve_version("beta", "0.11.0-rev.1", "0.11.0-rev.1-beta.4", now)
 
+    def test_release_notes_check_rejects_old_headings_and_accepts_beta_core(self):
+        notes = "# Continoid 1.0.7\n\n## What's new in 1.0.7\n\nUpgrading from 1.0.6 is supported."
+        release_tools.check_release_notes(notes, "1.0.7")
+        release_tools.check_release_notes(notes, "1.0.7-beta.1")
+        for stale in (notes.replace("1.0.7", "1.0.6", 1), notes.replace("in 1.0.7", "in 1.0.6")):
+            with self.assertRaises(release_tools.ReleaseError):
+                release_tools.check_release_notes(stale, "1.0.7")
+
     def test_version_command_prints_store_and_display_versions(self):
         out = io.StringIO()
         props = {**release_tools.load_properties(), "EDITION_NEXT_VERSION": "1.0.0"}
