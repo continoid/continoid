@@ -204,22 +204,8 @@
     translateStatic();
     let linkTarget = null;
     try {
-      let pending = null;
-      let known = false;
-      try {
-        const response = await ext.runtime.sendMessage({ type: 'take-pending-target' });
-        if (response && typeof response.known === 'boolean') {
-          known = response.known;
-          pending = response.pendingTarget || null;
-        }
-      } catch (e) {}
-      if (!known) {
-        const values = await ext.storage.local.get('pendingTarget');
-        pending = values && values.pendingTarget;
-        if (pending) {
-          await ext.storage.local.remove('pendingTarget');
-        }
-      }
+      const response = await ext.runtime.sendMessage({ type: 'take-pending-target' });
+      const pending = response && response.pendingTarget;
       if (pending) {
         const age = typeof pending.at === 'number' ? Date.now() - pending.at : -1;
         if (typeof pending.url === 'string' && age >= 0 && age < 30000) {

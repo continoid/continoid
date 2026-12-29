@@ -128,47 +128,48 @@ test('on worker wake a queued alarm respects the persisted badge deadline', asyn
   assert.equal(storage.badgeClearAt, undefined);
 });
 
-test('openPopupFor calls openPopup synchronously before storage.local settles', async () => {
+test('link handoff is synchronous, in-memory, single use and cleared on a page click', async () => {
   const storage = {};
-  let resolveSet;
-  let resolveRemove;
-  const setPromise = new Promise((r) => { resolveSet = r; });
-  const removePromise = new Promise((r) => { resolveRemove = r; });
-  const worker = background(storage, 1000, {
-    storageSet(values) {
-      Object.assign(storage, values);
-      return setPromise;
-    },
-    storageRemove(key) {
-      delete storage[key];
-      return removePromise;
-    },
-  });
+  const worker = background(storage);
   await worker.ready;
   const call = worker.openPopupFor('https://example.com/a', 'Link A', true);
-  // openPopup must already have been called in the same synchronous turn while storage.set is still pending.
-  assert.deepEqual(worker.events, ['storage.set', 'openPopup']);
-  const firstTake = await worker.sendMessage({ type: 'take-pending-target' });
-  assert.equal(firstTake.known, true);
-  assert.deepEqual({ ...firstTake.pendingTarget }, { url: 'https://example.com/a', title: 'Link A', at: 1000 });
-  resolveSet();
-  await call;
-  // A subsequent page click clears any stale target without awaiting storage.remove before openPopup.
-  worker.events.length = 0;
-  const pageCall = worker.openPopupFor('https://example.com/page', 'Page', false);
   assert.deepEqual(worker.events, ['openPopup']);
-  const secondTake = await worker.sendMessage({ type: 'take-pending-target' });
-  assert.deepEqual({ ...secondTake }, { pendingTarget: null, known: true });
-  resolveRemove();
-  await pageCall;
+  const take = () => worker.sendMessage({ type: 'take-pending-target' });
+  assert.deepEqual({ ...(await take()).pendingTarget }, { url: 'https://example.com/a', title: 'Link A', at: 1000 });
+  assert.equal((await take()).pendingTarget, null);
+  await call;
+  await worker.openPopupFor('https://example.com/b', 'B', true);
+  await worker.openPopupFor('https://example.com/page', 'Page', false);
+  assert.equal((await take()).pendingTarget, null);
+  assert.equal(storage.pendingTarget, undefined);
 });
 
-test('take-pending-target on cold wake reports unknown without deleting stored fallback', async () => {
-  const storage = { pendingTarget: { url: 'https://example.com/cold', title: 'Cold', at: 1000 } };
-  const worker = background(storage, 1000);
-  const reply = await worker.sendMessage({ type: 'take-pending-target' });
-  assert.deepEqual({ ...reply }, { pendingTarget: null, known: false });
-  assert.deepEqual(storage.pendingTarget, { url: 'https://example.com/cold', title: 'Cold', at: 1000 });
+test('an abandoned popup expires, Clear and restart discard private links including legacy data', async () => {
+  const url = 'https://example.com/?code=private#secret';
+  const storage = { pendingTarget: { url, at: 1000 } };
+  const worker = background(storage);
+  await worker.ready;
+  assert.equal(storage.pendingTarget, undefined);
+  const take = (bg) => bg.sendMessage({ type: 'take-pending-target' });
+  assert.equal((await take(worker)).pendingTarget, null);
+  await worker.openPopupFor(url, 'Private', true);
+  assert.equal(storage.pendingTarget, undefined);
+  worker.advance(31000);
+  assert.equal((await take(worker)).pendingTarget, null);
+  await worker.openPopupFor(url, 'Private', true);
+  await worker.sendMessage({ type: 'clear-recent' });
+  assert.equal((await take(worker)).pendingTarget, null);
+  await worker.openPopupFor(url, 'Private', true);
+  const restarted = background(storage, 31001);
+  await restarted.ready;
+  assert.equal((await take(restarted)).pendingTarget, null);
+  assert.equal(storage.pendingTarget, undefined);
+});
+
+test('a failed popup cannot leave a link for a later user gesture', async () => {
+  const worker = background({}, 1000, { openPopup: () => Promise.reject(new Error('closed')) });
+  await assert.rejects(worker.openPopupFor('https://example.test', 'Private', true));
+  assert.equal((await worker.sendMessage({ type: 'take-pending-target' })).pendingTarget, null);
 });
 
 test('sendToChosen opens popup synchronously when cachedDevices is ambiguous', async () => {
@@ -181,6 +182,6 @@ test('sendToChosen opens popup synchronously when cachedDevices is ambiguous', a
     { id: 'b', name: 'B', connected: true, links: true, calls: false },
   ]);
   const p = worker.sendToChosen('https://example.com/link', 'My Link', '', true);
-  assert.deepEqual(worker.events, ['storage.set', 'openPopup']);
+  assert.deepEqual(worker.events, ['openPopup']);
   await p;
 });

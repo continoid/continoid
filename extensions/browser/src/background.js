@@ -20,25 +20,22 @@ const BADGE_ALARM = 'clear-badge';
 let cachedDevices = null;
 let cachedLastDevice = '';
 let pendingTarget = null;
-let pendingTargetKnown = false;
-let pendingTargetWrite = Promise.resolve();
+let pendingTargetTimer = null;
+const TARGET_TTL_MS = 30_000;
 
+// A link can include credentials or message text. Never persist the popup handoff.
 function clearPendingTarget(expected) {
   if (expected !== undefined && pendingTarget !== expected) return;
+  if (pendingTargetTimer !== null) clearTimeout(pendingTargetTimer);
+  pendingTargetTimer = null;
   pendingTarget = null;
-  pendingTargetKnown = true;
-  const remove = () => {
-    try {
-      const p = ext.storage.local.remove('pendingTarget');
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch (e) {}
-  };
-  pendingTargetWrite.then(remove, remove);
 }
 
 async function hydrateCache() {
   try {
-    const values = await ext.storage.local.get(['devices', 'lastDevice', 'badgeClearAt']);
+    const values = await ext.storage.local.get(['devices', 'lastDevice', 'badgeClearAt', 'pendingTarget']);
+    // Discard unconsumed links written by older versions, including on a cold worker start.
+    if ('pendingTarget' in values) await ext.storage.local.remove('pendingTarget').catch(() => {});
     if (cachedDevices === null && Array.isArray(values.devices)) cachedDevices = values.devices;
     if (cachedLastDevice === '' && typeof values.lastDevice === 'string') cachedLastDevice = values.lastDevice;
     if (!badgeUpdated && typeof values.badgeClearAt === 'number') {
@@ -176,19 +173,11 @@ async function send(device, url, title) {
 }
 
 async function openPopupFor(normalised, title, isLink) {
-  let target = null;
-  if (isLink) {
-    target = { url: normalised, title: String(title || '').slice(0, 80), at: Date.now() };
+  clearPendingTarget();
+  const target = isLink ? { url: normalised, title: String(title || '').slice(0, 80), at: Date.now() } : null;
+  if (target) {
     pendingTarget = target;
-    pendingTargetKnown = true;
-    try {
-      const p = ext.storage.local.set({ pendingTarget: target });
-      pendingTargetWrite = p && typeof p.then === 'function' ? p.catch(() => {}) : Promise.resolve();
-    } catch (e) {
-      pendingTargetWrite = Promise.resolve();
-    }
-  } else {
-    clearPendingTarget();
+    pendingTargetTimer = setTimeout(() => clearPendingTarget(target), TARGET_TTL_MS);
   }
   try {
     await ext.action.openPopup();
@@ -270,14 +259,15 @@ ext.runtime.onMessage.addListener((message, sender, reply) => {
     return true;
   }
   if (message.type === 'take-pending-target') {
-    const known = pendingTargetKnown;
     const target = pendingTarget;
-    if (known) clearPendingTarget(target);
-    reply({ pendingTarget: target, known });
+    clearPendingTarget();
+    const age = target ? Date.now() - target.at : -1;
+    reply({ pendingTarget: age >= 0 && age < TARGET_TTL_MS ? target : null });
     return false;
   }
   if (message.type === 'clear-recent') {
-    ext.storage.local.remove('recent').then(() => reply({ ok: true }), () => reply({ ok: false }));
+    clearPendingTarget();
+    Promise.all([ext.storage.local.remove('recent'), ext.storage.local.remove('pendingTarget')]).then(() => reply({ ok: true }), () => reply({ ok: false }));
     return true;
   }
   return false;

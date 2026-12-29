@@ -111,8 +111,10 @@ Only two requests exist, and only addresses (http, https, mailto, tel) and the d
    seconds. The device must be paired, connected and have Links on at both ends; a second link to the same device
    waits until the first is answered.
 
-Nothing is stored except in the extension: the last device used and the last five sends (page title and site
-name, never the full address), in this browser only, cleared with **Clear**.
+The extension caches paired device details and your last device choice in this browser. **Clear** removes
+the last five sends, which include the page title and site name. While you choose a device, the extension
+keeps the full link in memory for up to 30 seconds. It discards the link when the popup reads it, when
+you clear recent sends or when the background worker stops.
 
 A note on IDs: a store-installed extension's ID is guaranteed by the store. An unpacked extension's ID comes from
 the key in its manifest, so someone who can load unpacked extensions in your browser (developer mode, on your
