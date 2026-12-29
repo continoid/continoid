@@ -33,6 +33,16 @@ final class MessagesSelection: ObservableObject {
     @Published var unread: MessagesUnreadAnchor?
     /// Forward: the text the next conversation's composer starts with.
     @Published var forwardText: String?
+    /// A forward is temporary. Editing or sending it must leave a saved conversation draft intact.
+    func editComposer(_ text: String, saveDraft: (String) -> Void) {
+        if forwardText != nil { forwardText = text } else { saveDraft(text) }
+    }
+
+    func finishComposer(clearDraft: () -> Void) {
+        if forwardText == nil { clearDraft() }
+        forwardText = nil
+    }
+
     /// Command-F: the search field takes the focus each time this changes.
     @Published var searchFocus = 0
     private var presentedContext: MessagesContext?
@@ -42,7 +52,7 @@ final class MessagesSelection: ObservableObject {
     /// Every window-opening route applies the same reset before a notification's explicit thread.
     func prepareToShow(phoneID: String?, threadID: Int?) {
         if let phoneID { selectPhone(phoneID) }
-        if let threadID { target = .thread(threadID) }
+        if let threadID { forwardText = nil; target = .thread(threadID) }
     }
 
     /// Conversation IDs and selection state belong to one phone, never the replacement source.
@@ -208,6 +218,7 @@ struct MessagesModel {
     var outgoing: [SmsOutgoing] = []
     var sims: [SmsSim] = []
     var canSend = true
+    var online = true
     var codesEnabled = false
     /// Decoded MMS images by part ID; failed ones by part ID.
     var images: [String: NSImage] = [:]
@@ -217,6 +228,9 @@ struct MessagesModel {
     var now = Date()
     /// The composer's text: a forward's, or (screenshots) text already typed. And the To field's.
     var draft = ""
+    var conversationDraft = ""
+    var forwarding = false
+    var composerText: String { forwarding || conversationDraft.isEmpty ? draft : conversationDraft }
     var typedRecipient = ""
     var query = ""
     var search = SmsSearchResults()
@@ -259,7 +273,10 @@ struct MessagesActions {
     var loadOlderMessages: () -> Void = {}
     /// Sends to the open conversation or number; false when it cannot go.
     var send: (_ body: String, _ subId: Int?) -> Bool = { _, _ in false }
+    var editDraft: (String) -> Void = { _ in }
+    var cancelForward: () -> Void = {}
     var retry: (String) -> Void = { _ in }
+    var retryUnconfirmed: (String) -> Void = { _ in }
     var discard: (String) -> Void = { _ in }
     var requestImage: (String) -> Void = { _ in }
     var copyCode: (SmsMessage) -> Void = { _ in }
@@ -313,6 +330,7 @@ private struct MessagesLiveView: View {
         }
         .onChange(of: selection.context) { _ in appeared() }
         .onChange(of: phones) { _ in appeared() }
+        .onChange(of: model.online) { online in if online { appeared(force: true) } }
         .onChange(of: pairing.textMessagesSettingOn) { enabled in
             if enabled { appeared(force: true) } else {
                 selection.endPresentation()
@@ -335,13 +353,25 @@ private struct MessagesLiveView: View {
             // A new number gets its conversation once the phone lists the sent message.
             if case let .address(address)? = selection.target,
                let match = threads.first(where: { $0.participants.count == 1 && smsSameNumber($0.participants[0].address, address) }) {
+                if let phoneID {
+                    let addressTarget = SmsRequests.Target.address(normalizedSmsAddress(address) ?? address)
+                    let draft = messages.draft(for: addressTarget, phoneID: phoneID)
+                    if !draft.isEmpty && messages.draft(for: .thread(match.threadId), phoneID: phoneID).isEmpty {
+                        messages.setDraft(draft, for: .thread(match.threadId), phoneID: phoneID)
+                        messages.setDraft("", for: addressTarget, phoneID: phoneID)
+                    }
+                }
                 selection.target = .thread(match.threadId)
             }
         }
     }
 
     private var phones: [MessagesPhone] {
-        pairing.textMessagePhones.map { MessagesPhone(id: $0.id, name: $0.name) }
+        let online = pairing.textMessagePhones.map { MessagesPhone(id: $0.id, name: $0.name) }
+        let connected = Set(pairing.connectedPhones.map(\.id))
+        let offline = pairing.trustedDevices.filter { !connected.contains($0.id) && messages.phones[$0.id] != nil }
+            .map { MessagesPhone(id: $0.id, name: $0.name) }
+        return online + offline
     }
 
     private var phoneID: String? {
@@ -450,8 +480,11 @@ private struct MessagesLiveView: View {
         model.threadsMore = data.cache.threadsMore
         model.loadingThreads = data.loadingThreads
         model.sims = data.status?.sims ?? []
-        model.canSend = data.status?.send ?? false
-        if let status = data.status {
+        model.online = pairing.textMessagesAvailable(for: phoneID)
+        model.canSend = model.online && data.status?.send == true
+        if !model.online {
+            model.availability = .ready
+        } else if let status = data.status {
             model.availability = status.read ? .ready : .needsPermission(name)
         } else {
             model.availability = data.cache.threads.isEmpty ? .loading(name) : .ready
@@ -475,6 +508,10 @@ private struct MessagesLiveView: View {
             break
         }
         model.draft = selection.forwardText ?? ""
+        model.forwarding = selection.forwardText != nil
+        if let target = smsTarget {
+            model.conversationDraft = messages.draft(for: target, phoneID: phoneID)
+        }
         for message in model.messages {
             for part in message.parts {
                 if let image = messages.image(phoneID, partID: part.partId) { model.images[part.partId] = image }
@@ -499,6 +536,14 @@ private struct MessagesLiveView: View {
         if !selection.selected.isEmpty { return Array(selection.selected) }
         if case let .thread(id)? = selection.target { return [id] }
         return []
+    }
+
+    private var smsTarget: SmsRequests.Target? {
+        switch selection.target {
+        case let .thread(id)?: .thread(id)
+        case let .address(number)?: .address(normalizedSmsAddress(number) ?? number)
+        default: nil
+        }
     }
 
     private var actions: MessagesActions {
@@ -542,10 +587,22 @@ private struct MessagesLiveView: View {
             case let .address(address)?: sent = messages.send(body, to: .address(address), subId: subId, phoneID: phoneID) != nil
             default: sent = false
             }
-            if sent { selection.forwardText = nil }
+            if sent {
+                selection.finishComposer {
+                    if let target = smsTarget { messages.setDraft("", for: target, phoneID: phoneID) }
+                }
+            }
             return sent
         }
+        let draftPhone = phoneID
+        let draftTarget = smsTarget
+        actions.editDraft = { body in
+            guard let draftPhone, let draftTarget else { return }
+            selection.editComposer(body) { messages.setDraft($0, for: draftTarget, phoneID: draftPhone) }
+        }
+        actions.cancelForward = { selection.forwardText = nil }
         actions.retry = { messages.retry($0) }
+        actions.retryUnconfirmed = { messages.retry($0, confirmUnconfirmed: true) }
         actions.discard = { messages.discard($0) }
         actions.requestImage = { part in if let phoneID { messages.requestImage(phoneID, partID: part) } }
         actions.copyCode = { message in
@@ -589,6 +646,7 @@ private struct MessagesLiveView: View {
         }
         actions.deleteMessage = { message in confirmDeleteMessage(message) }
         actions.openHit = { hit in
+            selection.forwardText = nil
             if MessagesWindowController.current?.firstResponder is NSText { MessagesWindowController.current?.makeFirstResponder(nil) }
             selection.focusMessage = hit.message.id
             selection.selected = []
@@ -659,7 +717,10 @@ private struct MessagesLiveView: View {
         let finish: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .alertFirstButtonReturn else { return }
             messages.deleteThreads(ids, phoneID: phoneID)
-            if case let .thread(open)? = selection.target, ids.contains(open) { selection.target = nil }
+            if case let .thread(open)? = selection.target, ids.contains(open) {
+                selection.forwardText = nil
+                selection.target = nil
+            }
             finishBulk(ids)
         }
         if let window = MessagesWindowController.current { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
@@ -1423,7 +1484,7 @@ private struct ConversationPane: View {
             messages
             Rectangle().fill(c.olv).frame(height: 1)
             ComposerBar(model: model, actions: actions, defaultSubId: thread?.subId,
-                        group: thread?.isGroup == true, draft: model.draft)
+                        group: thread?.isGroup == true)
         }
     }
 
@@ -1785,6 +1846,7 @@ private struct OutgoingBubble: View {
     let item: SmsOutgoing
     let actions: MessagesActions
     @Environment(\.brand) private var c
+    @State private var confirmRetry = false
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
@@ -1805,8 +1867,11 @@ private struct OutgoingBubble: View {
                 case .delivered:
                     Text(L10n.text("sms.status.delivered", fallback: "Delivered")).foregroundStyle(c.good)
                 case .failed, .refused:
-                    Text(smsFailureText(item.reason)).foregroundStyle(c.warn).lineLimit(2)
-                    Button(L10n.text("sms.retry", fallback: "Retry")) { actions.retry(item.id) }
+                    Text(item.unconfirmed ? L10n.text("sms.status.unconfirmed", fallback: "Send unconfirmed") : smsFailureText(item.reason))
+                        .foregroundStyle(c.warn).lineLimit(2)
+                    Button(L10n.text("sms.retry", fallback: "Retry")) {
+                        if item.unconfirmed { confirmRetry = true } else { actions.retry(item.id) }
+                    }
                         .buttonStyle(PillButtonStyle(kind: .tonal, height: 22))
                     Button(L10n.text("sms.discard", fallback: "Delete")) { actions.discard(item.id) }
                         .buttonStyle(PillButtonStyle(kind: .outline, height: 22))
@@ -1814,6 +1879,12 @@ private struct OutgoingBubble: View {
             }
             .font(BrandFont.body(10, .semibold))
             .padding(.horizontal, 4)
+        }
+        .alert(L10n.text("sms.retry.confirm.title", fallback: "Send this message again?"), isPresented: $confirmRetry) {
+            Button(L10n.text("sms.retry.confirm.send", fallback: "Send again")) { actions.retryUnconfirmed(item.id) }
+            Button(L10n.text("action.cancel", fallback: "Cancel"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("sms.retry.confirm.body", fallback: "Your phone may have already sent this message. Sending again could deliver a duplicate."))
         }
         .frame(maxWidth: 520, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -1864,18 +1935,12 @@ private struct ComposerBar: View {
     let actions: MessagesActions
     let defaultSubId: Int?
     let group: Bool
-    @State private var text: String
     @State private var chosenSim: Int?
     @Environment(\.brand) private var c
     @Environment(\.snapshotRendering) private var snapshot
 
-    init(model: MessagesModel, actions: MessagesActions, defaultSubId: Int?, group: Bool, draft: String = "") {
-        self.model = model
-        self.actions = actions
-        self.defaultSubId = defaultSubId
-        self.group = group
-        _text = State(initialValue: draft)
-    }
+    private var text: String { model.composerText }
+    private var draftBinding: Binding<String> { Binding(get: { text }, set: actions.editDraft) }
 
     private var subId: Int? { chosenSim ?? defaultSubId ?? model.sims.first?.subId }
     private var count: Int { text.utf16.count }
@@ -1886,13 +1951,23 @@ private struct ComposerBar: View {
                 // Group conversations are read only on the Mac in this release (one recipient per SMS; group MMS
                 // needs the default SMS app). Said plainly instead of a compose box that cannot send.
                 note(L10n.text("sms.group", fallback: "Group conversations are read only on this Mac. Reply from your device."), symbol: "lock")
-            } else if !model.canSend {
+            } else if model.online && !model.canSend {
                 note(L10n.text("sms.cannotSend", fallback: "Allow SMS for Continoid on your device to send from here."))
             } else {
                 HStack(alignment: .bottom, spacing: 8) {
                     if model.dualSim { simPicker }
                     VStack(alignment: .trailing, spacing: 2) {
+                        if model.forwarding {
+                            HStack {
+                                Text(L10n.text("sms.forward.title", fallback: "Forward message"))
+                                Button(L10n.text("action.cancel", fallback: "Cancel"), action: actions.cancelForward)
+                            }.font(BrandFont.body(11))
+                        }
                         field
+                        if !model.online {
+                            Text(L10n.text("sms.draft.offline", fallback: "Device offline. You can keep editing your draft."))
+                                .font(BrandFont.body(11)).foregroundStyle(c.on2)
+                        }
                         if count > 1_500 {
                             Text("\(count) / \(SmsLimits.body)")
                                 .font(BrandFont.body(10)).foregroundStyle(count > SmsLimits.body ? c.warn : c.on2)
@@ -1906,7 +1981,7 @@ private struct ComposerBar: View {
                             .background(Circle().fill(c.pri))
                     }
                     .buttonStyle(MacActionStyle(radius: 100))
-                    .disabled(!SmsRequests.isSendableBody(text))
+                    .disabled(!model.canSend || !SmsRequests.isSendableBody(text))
                     .opacity(SmsRequests.isSendableBody(text) || snapshot ? 1 : 0.45)
                     .keyboardShortcut(.return, modifiers: [.command])
                     .help(L10n.text("sms.send", fallback: "Send"))
@@ -1937,7 +2012,7 @@ private struct ComposerBar: View {
                     .foregroundStyle(text.isEmpty ? c.on2 : c.on)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                TextField(L10n.text("sms.reply.placeholder", fallback: "Text message"), text: $text, axis: .vertical)
+                TextField(L10n.text("sms.reply.placeholder", fallback: "Text message"), text: draftBinding, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...6)
                     .onSubmit(send)
@@ -1968,8 +2043,8 @@ private struct ComposerBar: View {
     }
 
     private func send() {
-        guard SmsRequests.isSendableBody(text) else { return }
-        if actions.send(text, model.dualSim ? subId : nil) { text = "" }
+        guard model.canSend, SmsRequests.isSendableBody(text) else { return }
+        _ = actions.send(text, model.dualSim ? subId : nil)
     }
 }
 

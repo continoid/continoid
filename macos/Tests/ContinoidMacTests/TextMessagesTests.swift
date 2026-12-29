@@ -268,9 +268,90 @@ final class TextMessagesTests: XCTestCase {
         XCTAssertEqual(sent.last?.payload["address"] as? String, "+919876543210")
         messages.receive(kind: SmsKinds.sendStatus, data: json(["version": 1, "requestId": id, "status": "failed", "reason": "no_service"]), from: phone)
         XCTAssertEqual(messages.outgoing.first?.reason, .noService)
+        XCTAssertEqual(messages.draft(for: .address("+919876543210"), phoneID: phone), "Hello")
         let retried = try XCTUnwrap(messages.retry(id))
         XCTAssertNotEqual(retried, id)
         XCTAssertEqual(messages.outgoing.map(\.id), [retried])
+    }
+
+    func testDraftsStayWithTheirPhoneAndConversationAcrossDisconnect() {
+        messages.phoneReady(phone)
+        messages.setDraft("First draft", for: .thread(7), phoneID: phone)
+        messages.setDraft("Second draft", for: .thread(8), phoneID: phone)
+        messages.setDraft("Other phone", for: .thread(7), phoneID: "other")
+        messages.disconnected(phone)
+        XCTAssertEqual(messages.draft(for: .thread(7), phoneID: phone), "First draft")
+        XCTAssertEqual(messages.draft(for: .thread(8), phoneID: phone), "Second draft")
+        XCTAssertEqual(messages.draft(for: .thread(7), phoneID: "other"), "Other phone")
+        messages.forget(phone)
+        XCTAssertEqual(messages.draft(for: .thread(7), phoneID: phone), "")
+    }
+
+    func testOldAndAmbiguousProviderRowsCannotConfirmRepeatedSends() throws {
+        try listed([summary(7, date: 20)])
+        let first = try XCTUnwrap(messages.send("OK", to: .thread(7), phoneID: phone))
+        let second = try XCTUnwrap(messages.send("OK", to: .thread(7), phoneID: phone))
+        let now = Int(clock.timeIntervalSince1970 * 1000)
+        try page(7, [message("s100", out: true, date: now - 61_000, body: "OK")])
+        XCTAssertEqual(messages.outgoing.count, 2)
+        runScheduled()
+        try sync([message("s121", out: true, date: now + 100, body: "OK")], sms: 121)
+        XCTAssertEqual(messages.outgoing.filter(\.unconfirmed).map(\.id), [first, second])
+        messages.receive(kind: SmsKinds.sendStatus, data: json(["version": 1, "requestId": first, "status": "sent"]), from: phone)
+        try page(7, [message("s121", out: true, date: now + 100, body: "OK")])
+        XCTAssertEqual(messages.outgoing.map(\.id), [second])
+        XCTAssertNil(messages.retry(second))
+    }
+
+    func testProviderIDsAreConsumedOnceAcrossStatusSyncAndRepeatedPages() throws {
+        try listed([summary(7, date: 20)])
+        let now = Int(clock.timeIntervalSince1970 * 1000)
+        let old = message("s120", out: true, date: now, body: "OK")
+        let new = message("s121", out: true, date: now + 100, body: "OK")
+        try page(7, [old])
+        let first = try XCTUnwrap(messages.send("OK", to: .thread(7), phoneID: phone))
+        let second = try XCTUnwrap(messages.send("OK", to: .thread(7), phoneID: phone))
+        try sync([new], sms: 121)
+        for id in [first, second] {
+            messages.receive(kind: SmsKinds.sendStatus, data: json(["version": 1, "requestId": id, "status": "sent"]), from: phone)
+            XCTAssertEqual(messages.outgoing.map(\.id), [second])
+        }
+        try page(7, [new, old])
+        XCTAssertEqual(messages.outgoing.map(\.id), [second])
+        try sync([message("s122", out: true, date: now + 200, body: "OK")], sms: 122)
+        XCTAssertTrue(messages.outgoing.isEmpty)
+    }
+
+    func testForwardAndSavedConversationDraftStaySeparate() {
+        let selection = MessagesSelection()
+        var draft = "Do not send"
+        var model = MessagesModel()
+        model.conversationDraft = draft
+        model.forwarding = true
+        selection.forwardText = "Forward this"
+        model.draft = selection.forwardText!
+        XCTAssertEqual(model.composerText, "Forward this")
+        selection.editComposer("") { draft = $0 }
+        model.draft = selection.forwardText!
+        XCTAssertEqual(model.composerText, "")
+        selection.editComposer("Edited forward") { draft = $0 }
+        XCTAssertEqual(selection.forwardText, "Edited forward")
+        selection.finishComposer { draft = "" }
+        XCTAssertNil(selection.forwardText)
+        XCTAssertEqual(draft, "Do not send")
+        selection.editComposer("Next") { draft = $0 }
+        XCTAssertEqual(draft, "Next")
+        selection.finishComposer { draft = "" }
+        XCTAssertEqual(draft, "")
+    }
+
+    func testUnconfirmedSendsRequireExplicitRetry() throws {
+        let id = try XCTUnwrap(messages.send("Hello", to: .thread(7), phoneID: phone))
+        messages.disconnected(phone)
+        XCTAssertTrue(try XCTUnwrap(messages.outgoing.first).unconfirmed)
+        XCTAssertEqual(messages.draft(for: .thread(7), phoneID: phone), "")
+        XCTAssertNil(messages.retry(id))
+        XCTAssertNotNil(messages.retry(id, confirmUnconfirmed: true))
     }
 
     func testASendThatCannotGoIsNotKept() {
@@ -292,10 +373,11 @@ final class TextMessagesTests: XCTestCase {
         XCTAssertFalse(messages.outgoing.contains { $0.id == going })
     }
 
-    func testANotificationReplyWithNoAnswerTimesOutAsFailed() throws {
+    func testANotificationReplyWithNoAnswerRemainsUnconfirmed() throws {
         _ = try XCTUnwrap(messages.send("Thanks", to: .notification("n1"), phoneID: phone))
         runScheduled()
         XCTAssertEqual(failedReplies.count, 1)
+        XCTAssertEqual(failedReplies.first?.unconfirmed, true)
     }
 
     // MARK: Images and contacts
@@ -548,7 +630,13 @@ final class TextMessagesTests: XCTestCase {
     func testADeletedConversationStaysGoneUntilANewerMessageArrives() throws {
         try listed([summary(7, date: 20), summary(8, date: 10)])
         try page(7, [message("s2", date: 20, body: "Secret")])
+        messages.setDraft("Private", for: .thread(7), phoneID: phone)
+        messages.setDraft("Other", for: .thread(8), phoneID: phone)
+        messages.setDraft("Other phone", for: .thread(7), phoneID: "b")
         messages.deleteThreads([7], phoneID: phone)
+        XCTAssertEqual(messages.draft(for: .thread(7), phoneID: phone), "")
+        XCTAssertEqual(messages.draft(for: .thread(8), phoneID: phone), "Other")
+        XCTAssertEqual(messages.draft(for: .thread(7), phoneID: "b"), "Other phone")
         XCTAssertEqual(order(), [8])
         XCTAssertNil(messages.data(phone).cache.thread(7))
         XCTAssertTrue(messages.data(phone).cache.messages(in: 7).isEmpty, "gone from this Mac, file included")
@@ -565,6 +653,7 @@ final class TextMessagesTests: XCTestCase {
         messages.receive(kind: SmsKinds.threadsPage, data: json(["version": 1, "requestId": again, "threads": [summary(7, date: 40, unread: 1), summary(8, date: 10)], "more": false]), from: phone)
         XCTAssertEqual(order(), [7, 8])
         XCTAssertTrue(messages.manage(phone).deleted.isEmpty)
+        XCTAssertEqual(messages.draft(for: .thread(7), phoneID: phone), "")
     }
 
     func testADeletedMessageStaysGoneAndStopsBeingTheConversationsLine() throws {

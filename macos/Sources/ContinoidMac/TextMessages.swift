@@ -28,6 +28,21 @@ struct SmsOutgoing: Identifiable, Equatable {
     var state: SmsSendState = .sending
     var reason: SmsSendReason?
     var via: String?
+    var unconfirmed = false
+    /// Rows already present when this send began, or consumed by another send on this phone.
+    var excludedProviderIDs: Set<String> = []
+
+    func matchesProviderRow(_ message: SmsMessage) -> Bool {
+        let created = Int(createdAt.timeIntervalSince1970 * 1000)
+        guard message.direction == .outgoing, !message.truncated, !excludedProviderIDs.contains(message.id),
+              message.date >= created, message.date <= created + 120_000, message.body == body else { return false }
+        if let subId, let other = message.subId, subId != other { return false }
+        switch target {
+        case let .thread(id): return message.threadId == id
+        case let .address(address): return smsSameNumber(message.address, address)
+        case .notification: return false
+        }
+    }
 
     var isNotificationReply: Bool { if case .notification = target { true } else { false } }
     var isFinal: Bool { state == .failed || state == .refused || state == .delivered }
@@ -148,6 +163,21 @@ final class TextMessages: ObservableObject {
         self.store = store
     }
 
+    @Published private var drafts: [String: [SmsRequests.Target: String]] = [:]
+
+    func draft(for target: SmsRequests.Target, phoneID: String) -> String {
+        drafts[phoneID]?[target] ?? ""
+    }
+
+    func setDraft(_ body: String, for target: SmsRequests.Target, phoneID: String) {
+        if body.isEmpty {
+            drafts[phoneID]?.removeValue(forKey: target)
+            if drafts[phoneID]?.isEmpty == true { drafts.removeValue(forKey: phoneID) }
+        } else {
+            drafts[phoneID, default: [:]][target] = body
+        }
+    }
+
     func data(_ phoneID: String) -> SmsPhoneData { phones[phoneID] ?? SmsPhoneData() }
 
     // MARK: Lifecycle
@@ -168,22 +198,22 @@ final class TextMessages: ObservableObject {
         for (id, request) in pending where request.phoneID == phoneID { pending.removeValue(forKey: id) }
         imageQueue.removeAll { $0.phoneID == phoneID }
         syncPages.removeValue(forKey: phoneID)
-        guard var phone = phones[phoneID] else { return }
-        phone.status = nil
-        phone.loadingThreads = false
-        phone.loadingMessages = []
-        phone.syncing = false
-        phones[phoneID] = phone
-        for index in outgoing.indices where outgoing[index].phoneID == phoneID && outgoing[index].state == .sending {
-            outgoing[index].state = .failed
-            outgoing[index].reason = .failed
+        if var phone = phones[phoneID] {
+            phone.status = nil
+            phone.loadingThreads = false
+            phone.loadingMessages = []
+            phone.syncing = false
+            phones[phoneID] = phone
         }
+        let outstanding = outgoing.filter { $0.phoneID == phoneID && $0.state == .sending }.map(\.id)
+        outstanding.forEach(markUnconfirmed)
     }
 
     /// Forgotten, unpaired or turned off by the phone: memory and file.
     func forget(_ phoneID: String) {
         disconnected(phoneID)
         phones.removeValue(forKey: phoneID)
+        drafts.removeValue(forKey: phoneID)
         management.removeValue(forKey: phoneID)
         filling.removeValue(forKey: phoneID)
         if notice?.phoneID == phoneID { notice = nil }
@@ -198,6 +228,7 @@ final class TextMessages: ObservableObject {
 
     /// Text messages turned off on this Mac, or Reset: everything goes.
     func deleteAll() {
+        drafts.removeAll()
         for id in Array(phones.keys) { forget(id) }
         pending.removeAll()
         imageQueue.removeAll()
@@ -387,31 +418,56 @@ final class TextMessages: ObservableObject {
         pending.removeValue(forKey: status.requestID)
         // A late "sent" never undoes "delivered".
         if outgoing[index].state == .delivered, status.status == .sent { return }
+        outgoing[index].unconfirmed = false
         outgoing[index].state = status.status
         outgoing[index].reason = status.reason
         if let via = status.via { outgoing[index].via = via }
         let item = outgoing[index]
-        if item.failed, item.isNotificationReply { onReplyFailed(item) }
+        if item.failed {
+            if item.isNotificationReply {
+                onReplyFailed(item)
+            } else if draft(for: item.target, phoneID: phoneID).isEmpty {
+                setDraft(item.body, for: item.target, phoneID: phoneID)
+            }
+        }
         if item.isNotificationReply, item.state == .sent || item.state == .delivered {
             outgoing.remove(at: index)
+        } else if item.state == .sent || item.state == .delivered {
+            // A sync or page can beat its correlated send status.
+            reconcile(providerRows(for: item), phoneID: phoneID)
         }
     }
 
-    /// Messages the phone now has replace this Mac's pending bubbles for them.
-    private func reconcile(_ messages: [SmsMessage], phoneID: String) {
-        let sent = messages.filter { $0.direction == .outgoing }
-        guard !sent.isEmpty, !outgoing.isEmpty else { return }
-        outgoing.removeAll { item in
-            guard item.phoneID == phoneID, !item.failed else { return false }
-            return sent.contains { message in
-                guard message.body == item.body, message.sentAt >= item.createdAt.addingTimeInterval(-120) else { return false }
-                switch item.target {
-                case let .thread(id): return message.threadId == id
-                case let .address(address): return smsSameNumber(message.address, address)
-                case .notification: return false
-                }
-            }
+    private func providerRows(for item: SmsOutgoing) -> [SmsMessage] {
+        let cache = data(item.phoneID).cache
+        switch item.target {
+        case let .thread(id): return cache.messages(in: id).filter(item.matchesProviderRow)
+        case .address: return cache.messages.values.joined().filter(item.matchesProviderRow)
+        case .notification: return []
         }
+    }
+
+    /// The provider has no request IDs. Only a correlated status can resolve a timed-out send.
+    /// Match already confirmed sends once each, without using earlier or failed provider rows.
+    private func reconcile(_ messages: [SmsMessage], phoneID: String) {
+        guard !messages.isEmpty, !outgoing.isEmpty else { return }
+        let sent = messages.filter { $0.direction == .outgoing && ($0.status == .sent || $0.status == .delivered) }
+            .sorted { $0.date < $1.date }
+        var consumed: Set<String> = []
+        var remaining = outgoing
+        remaining.removeAll { item in
+            guard item.phoneID == phoneID, item.state == .sent || item.state == .delivered,
+                  let match = sent.first(where: { !consumed.contains($0.id) && item.matchesProviderRow($0) }) else { return false }
+            consumed.insert(match.id)
+            return true
+        }
+        guard !consumed.isEmpty else { return }
+        // A later refresh can repeat the very same provider IDs, even after a disconnect.
+        for index in remaining.indices where remaining[index].phoneID == phoneID {
+            let matches = sent.filter { consumed.contains($0.id) && remaining[index].matchesProviderRow($0) }
+            remaining[index].excludedProviderIDs.formUnion(matches.map(\.id))
+        }
+        outgoing = remaining
     }
 
     // MARK: Asking the phone
@@ -443,16 +499,20 @@ final class TextMessages: ObservableObject {
             contactsRequest = nil
             contactsSearching = false
         case .send:
-            if let index = outgoing.firstIndex(where: { $0.id == id }), outgoing[index].state == .sending {
-                outgoing[index].state = .failed
-                outgoing[index].reason = .failed
-                if outgoing[index].isNotificationReply { onReplyFailed(outgoing[index]) }
-            }
+            markUnconfirmed(id)
         case let .markRead(_, threads, report):
             if report { say(.markRead(SmsMarkReadSummary(total: threads.count, noAnswer: true)), phoneID: phoneID) }
         case let .blockedNumbers(_, address):
             say(.blocked(nil, address: address), phoneID: phoneID)
         }
+    }
+
+    private func markUnconfirmed(_ id: String) {
+        guard let index = outgoing.firstIndex(where: { $0.id == id && $0.state == .sending }) else { return }
+        outgoing[index].state = .failed
+        outgoing[index].unconfirmed = true
+        let item = outgoing[index]
+        if item.isNotificationReply { onReplyFailed(item) }
     }
 
     private func requestThreads(_ phoneID: String, first: Bool, limit: Int = 30) {
@@ -543,7 +603,11 @@ final class TextMessages: ObservableObject {
     func send(_ body: String, to target: SmsRequests.Target, subId: Int? = nil, phoneID: String) -> String? {
         let id = newRequestID()
         guard let payload = SmsRequests.send(id, body: body, to: target, subId: subId) else { return nil }
-        let item = SmsOutgoing(id: id, phoneID: phoneID, target: target, body: body, subId: subId, createdAt: now())
+        let destination: SmsRequests.Target
+        if case let .address(number) = target { destination = .address(normalizedSmsAddress(number) ?? number) }
+        else { destination = target }
+        var item = SmsOutgoing(id: id, phoneID: phoneID, target: destination, body: body, subId: subId, createdAt: now())
+        item.excludedProviderIDs = Set(providerRows(for: item).map(\.id))
         guard request(SmsKinds.send, payload, as: .send(phoneID: phoneID), id: id) else { return nil }
         outgoing.append(item)
         // Finished sends stay only while the phone's provider catches up.
@@ -553,10 +617,14 @@ final class TextMessages: ObservableObject {
 
     /// Retry on a failed bubble: the same text again, as a new request.
     @discardableResult
-    func retry(_ outgoingID: String) -> String? {
+    func retry(_ outgoingID: String, confirmUnconfirmed: Bool = false) -> String? {
         guard let index = outgoing.firstIndex(where: { $0.id == outgoingID && $0.failed }) else { return nil }
         let item = outgoing[index]
+        guard !item.unconfirmed || confirmUnconfirmed else { return nil }
         guard let id = send(item.body, to: item.target, subId: item.subId, phoneID: item.phoneID) else { return nil }
+        if draft(for: item.target, phoneID: item.phoneID) == item.body {
+            setDraft("", for: item.target, phoneID: item.phoneID)
+        }
         outgoing.removeAll { $0.id == outgoingID }
         return id
     }
@@ -716,6 +784,7 @@ final class TextMessages: ObservableObject {
                 phone.cache.remove(thread: id)
             }
         }
+        for id in threads { setDraft("", for: .thread(id), phoneID: phoneID) }
         outgoing.removeAll { item in
             guard item.phoneID == phoneID, case let .thread(id) = item.target else { return false }
             return threads.contains(id)
