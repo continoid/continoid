@@ -23,6 +23,9 @@ updates:
         patterns:
           - androidx.*
     ignore:
+      # PR #7 failed Android CodeQL extraction. Keep future Kotlin fixes eligible for CI.
+      - dependency-name: org.jetbrains.kotlin.plugin.compose
+        versions: ["2.5.0"]
       - dependency-name: com.android.application
         update-types:
           - version-update:semver-major
