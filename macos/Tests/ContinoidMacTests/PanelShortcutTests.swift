@@ -85,6 +85,10 @@ final class PanelShortcutTests: XCTestCase {
         let offline = try files()
         for item in offline { item.action() }
         XCTAssertEqual(calls, ["tray", "history"])
+        model.canQueueOfflineFiles = true
+        calls.removeAll()
+        for item in try files() where item.enabled { item.action() }
+        XCTAssertEqual(calls, ["send", "tray", "history"])
     }
 
     @MainActor func testNativeMoreMenuKeepsSubmenusAndLiveControls() throws {

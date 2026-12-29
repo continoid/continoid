@@ -54,6 +54,7 @@ enum StatusText {
         "Link delivered; it opens when tapped on the other device": "status.linkDelivered",
         "Link declined; check settings or dismiss the previous link": "status.linkDeclined",
         "Could not read the selected file": "status.fileUnreadable",
+        WaitingFileSend.changedStatus: "status.waitingSelectionChanged",
         FileLimits.changedStatus: "status.fileChanged",
         "Could not prepare the selected file": "status.filePrepare",
         "Could not prepare the clipboard": "status.clipboardPrepare",

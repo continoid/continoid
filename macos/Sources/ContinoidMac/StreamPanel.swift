@@ -67,6 +67,7 @@ struct PanelModel {
     var showPreviews = true
     var now = Date()
     var available: Set<ContinoidFeature> = []
+    var canQueueOfflineFiles = false
     var clipboardLine: String?
     var clipboardHidden = false
     /// Clipboard or file-send status shown inside SendBar.
@@ -1841,6 +1842,7 @@ struct ContinoidPanel: View {
         model.pairingFlow = pairing.pairingFlow
         model.pairingArmedSeconds = pairing.armedRemainingSeconds
         model.pairingRequest = pairing.pairingRequest
+        model.canQueueOfflineFiles = pairing.trustedDevices.contains { pairing.canQueueOfflineFiles(for: $0.id) }
         model.rings = deviceRings(trusted: pairing.trustedDevices, peers: discovery.peers + pairing.tailnetPeers, connected: pairing.connectedPhones,
                                   pairing: pairing.pairingFlow, reconnecting: pairing.reconnectStates)
         model.rediscovering = pairing.isRediscovering
@@ -1981,7 +1983,7 @@ struct ContinoidPanel: View {
         actions.openLink = { quickActions.openLink() }
         actions.dismissLink = { quickActions.dismissLink() }
         actions.cancelTransfer = { pairing.cancelFileTransfer(id: $0) }
-        actions.cancelAllTransfers = { pairing.cancelFileTransfer() }
+        actions.cancelAllTransfers = { pairing.cancelAllFileTransfers() }
         actions.retryTransfer = { pairing.retryFileTransfer(id: $0) }
         actions.resumeTransfer = { pairing.resumeFolderTransfer(id: $0) }
         actions.callAction = { pairing.performRemoteCallAction($0) }

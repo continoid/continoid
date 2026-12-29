@@ -1092,6 +1092,7 @@
 /* Files 2.0: send sheet, Tray, menu-bar drops, send options (send UX agent adds below) */
 "sendsheet.window" = "Отправить на устройство";
 "sendsheet.title" = "Отправить на";
+"sendsheet.choose" = "Выберите устройство";
 "sendsheet.noDevice" = "Подключите устройство, чтобы отправить. Файлы можно выбрать уже сейчас.";
 "sendsheet.added" = "Добавлено";
 "sendsheet.recent" = "Недавние";
@@ -2367,3 +2368,15 @@
 "localPair.approvalHeld" = "Сопряжение разрешено, пока открыта настройка.";
 
 "connect.route.usb" = "USB";
+
+"status.waitingSelectionChanged" = "Выбранные файлы изменились во время ожидания. Выберите файлы заново.";
+"files.waiting.cancelFailed" = "Не удалось сохранить отмену. Повторите попытку до перезапуска.";
+"files.waiting.action" = "Отправить при подключении";
+"files.waiting.status" = "Ожидание устройства · До %@";
+"files.waiting.retry" = "Отправка прервана. Нажмите «Повторить».";
+"sms.draft.offline" = "Устройство не в сети. Можно продолжить редактировать черновик.";
+"sms.status.unconfirmed" = "Отправка не подтверждена";
+"sms.retry.confirm.title" = "Отправить сообщение ещё раз?";
+"sms.retry.confirm.send" = "Отправить ещё раз";
+"sms.retry.confirm.body" = "Возможно, телефон уже отправил это сообщение. Повторная отправка может создать дубликат.";
+"sms.reply.unconfirmed" = "Возможно, телефон уже отправил ответ. Проверьте переписку перед повторной отправкой.";

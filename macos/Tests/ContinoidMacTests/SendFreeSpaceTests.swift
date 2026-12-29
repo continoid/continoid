@@ -56,6 +56,7 @@ final class SendFreeSpaceTests: XCTestCase {
 
     func testSheetAndTrayRefuseToSendWhenBlocked() {
         var sheet = SendSheetState()
+        sheet.targets = [SendTarget(id: "phone", name: "Phone")]
         sheet.targetID = "phone"
         sheet.recent = [SendCandidate(url: URL(fileURLWithPath: "/big"), name: "big", size: 10, date: Date(), isDirectory: false)]
         sheet.selection = [URL(fileURLWithPath: "/big")]
@@ -66,9 +67,14 @@ final class SendFreeSpaceTests: XCTestCase {
         XCTAssertFalse(sheet.canSend)
 
         var tray = TrayViewState()
+        tray.targets = sheet.targets
         tray.targetID = "phone"
         tray.items = [TrayItem(id: "1", kind: .file, name: "a", size: 1_000, addedAt: Date()), TrayItem(id: "2", kind: .text, name: "t", size: 50, addedAt: Date(), text: "t")]
         XCTAssertEqual(tray.neededBytes, 1_000)
+        XCTAssertTrue(tray.canSend)
+        tray.targets = [SendTarget(id: "different", name: "Other")]
+        XCTAssertFalse(tray.canSend)
+        tray.targets = sheet.targets
         tray.freeSpace = .refuse("x")
         XCTAssertFalse(tray.canSend)
     }

@@ -21,7 +21,7 @@ struct TrayViewState {
     var freeSpace: FreeSpaceGate = .send
 
     var totalBytes: Int64 { items.reduce(0) { $0 + $1.size } }
-    var canSend: Bool { targetID != nil && !items.isEmpty && !freeSpace.refuses && !preparing }
+    var canSend: Bool { targets.contains { $0.id == targetID } && !items.isEmpty && !freeSpace.refuses && !preparing }
     /// Bytes that land as files on the phone (text and links go to the clipboard), optimised when known.
     var neededBytes: Int64 {
         SendSizing.needed(original: items.filter { $0.kind != .text && $0.kind != .link }.reduce(0) { $0 + $1.size },
@@ -153,9 +153,9 @@ struct TrayView: View {
 
     private var footer: some View {
         VStack(spacing: 8) {
-            if state.targets.count > 1 || !state.items.isEmpty {
+            if !state.targets.isEmpty || !state.items.isEmpty {
                 HStack(spacing: 6) {
-                    if state.targets.count > 1 {
+                    if !state.targets.isEmpty {
                         SendDestination(targets: state.targets, selectedID: state.targetID, select: actions.selectTarget)
                             .menuStyle(.borderlessButton)
                             .padding(.horizontal, 10)
@@ -308,7 +308,7 @@ final class TrayModel: ObservableObject {
     }
 
     private func refreshFreeSpace() {
-        guard let target = state.targetID else {
+        guard let target = state.targetID, state.targets.contains(where: { $0.id == target }) else {
             state.freeSpace = .send
             return
         }
@@ -325,7 +325,7 @@ final class TrayModel: ObservableObject {
     private func refreshTargets() {
         let targets = sendTargets(pairing)
         state.targets = targets
-        if state.targetID == nil || !targets.contains(where: { $0.id == state.targetID }) {
+        if state.targetID == nil {
             state.targetID = preferences.defaultDevice(connected: targets.map(\.id), selected: pairing.selectedDeviceID)
             if let target = state.targetID { pairing.refreshPhoneFreeSpace(target) }
         }

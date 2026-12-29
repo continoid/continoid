@@ -97,6 +97,7 @@ struct FileTransferRow: Identifiable, Equatable {
     let startedAt: Date
     let retryable: Bool
     let queued: Bool
+    var waitingForPeer = false
     /// Set for a folder transfer (one row per folder): progress, destination, failures, last names.
     let folder: FolderRowSummary?
     /// The item on this Mac, for "Show in Finder": what was received, or the source of a send. Nil when unknown.
@@ -114,6 +115,11 @@ struct FileTransferRow: Identifiable, Equatable {
     /// When bytes first moved and how many had by then, for the average speed its history entry keeps.
     var movingSince: Date?
     var movingSinceBytes: Int64
+
+    /// A peer turning off Files only cancels its live transfers. Waiting sends keep their expiry.
+    func shouldCancelWhenFilesDisabled(on phoneID: String) -> Bool {
+        active && !waitingForPeer && deviceID == phoneID
+    }
 
     /// Still moving: active, and progress within the stall timeout. A stalled row is not what the person is doing.
     func isBusy(now: Date) -> Bool {
@@ -429,6 +435,11 @@ final class PairingCoordinator: ObservableObject {
     private var macScreenTestDisplays: SyntheticDisplays?
     /// Files 2.0: every finished transfer, for the History window and Show in Finder (owner-only, 30 days).
     let transferHistory = TransferHistoryStore()
+    private let waitingFileSends = WaitingFileSends()
+    private var waitingSendExpiry: Task<Void, Never>?
+    private var waitingSendHandles: [String: SendHandle] = [:]
+    private var waitingSendChecks: [String: Task<Void, Never>] = [:]
+    private var waitingSendGeneration = 0
     /// Notifications for files and folders that arrive from a phone (Files 2.0 quick win).
     private let receivedNotifier = ReceivedNotifier()
     /// Without notification permission: what arrives together is revealed in Finder once, together.
@@ -684,7 +695,7 @@ final class PairingCoordinator: ObservableObject {
     private var transferStallTimer: Timer?
     private var outgoingFiles: [String: OutgoingFileTransfer] = [:]
     private var galleryScreenshots: Set<String> = []
-    private var outgoingFileSources: [String: URL] = [:]
+    private var outgoingFileSources: [String: (url: URL, identity: SendFileIdentity?)] = [:]
     /// One sequential send queue per phone: a phone gets one file at a time.
     private var fileSendQueues: [String: FileSendQueue<OutgoingQueueItem>] = [:]
     /// Folders this Mac sends (Files 2.0); one item each in the phone's queue.
@@ -735,6 +746,7 @@ final class PairingCoordinator: ObservableObject {
         self.deviceName = deviceName
         self.settings = settings
         defer {
+            refreshWaitingFileSends()
             sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
             ) { [weak self] _ in
@@ -1113,6 +1125,7 @@ final class PairingCoordinator: ObservableObject {
         }
         identity = loaded
         trustedDeviceIDs = trustRegistry.deviceIDs
+        refreshWaitingFileSends()
         if listener == nil { startListener() }
         publish()
         connectTrustedPeerIfNeeded(lastPeers)
@@ -1391,6 +1404,8 @@ final class PairingCoordinator: ObservableObject {
         notificationBanners.removeAll(deviceID: deviceID)
         folders.forget(deviceID)
         folderReceiver.forget(deviceID)
+        waitingSendGeneration += 1
+        removeWaitingFileSends(Set(waitingFileSends.entries.filter { $0.deviceID == deviceID }.map(\.id)))
         transferHistory.forget(deviceID: deviceID)
         clearClipboardCache()
         trustRegistry.remove(deviceID: deviceID)
@@ -2905,7 +2920,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func chooseAndSendFile() {
-        guard session != nil, case .connected = state else {
+        guard let targetID = session?.remoteDeviceID, case .connected = state else {
             fileTransferStatus = "Not connected, so the file was not sent"
             return
         }
@@ -2928,8 +2943,7 @@ final class PairingCoordinator: ObservableObject {
             panel.allowsMultipleSelection = true
             panel.level = .floating
             guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
-            guard self.session != nil, case .connected = self.state, self.isFeatureAvailable(.files) else { return }
-            self.sendItems(panel.urls)
+            self.sendDroppedFiles(panel.urls, to: targetID)
         }
     }
 
@@ -2993,10 +3007,163 @@ final class PairingCoordinator: ObservableObject {
         return sendItems(urls, to: id)
     }
 
+    func canQueueOfflineFiles(for id: String) -> Bool {
+        trustedDeviceIDs.contains(id) && !settings.isAgent(id) && registry.session(for: id) == nil &&
+            settings.isEnabled(.files, for: id)
+    }
+
+    @discardableResult
+    func queueOfflineFiles(_ urls: [URL], to id: String, optimization: SendOptimization?) async -> Bool {
+        guard canQueueOfflineFiles(for: id), !urls.isEmpty, urls.count <= 100,
+              waitingFileSends.entries.count < 50 else { return false }
+        let generation = waitingSendGeneration
+        let name = urls.count == 1 ? urls[0].lastPathComponent : sendItemSummary(count: urls.count, bytes: 0)
+        guard let item = try? await WaitingFileSend.capture(urls: urls, deviceID: id, name: name,
+                                                            optimization: optimization ?? SendPreferences.shared.optimization),
+              !Task.isCancelled, generation == waitingSendGeneration, canQueueOfflineFiles(for: id),
+              waitingFileSends.entries.count < 50,
+              waitingFileSends.replace(waitingFileSends.entries + [item]) else { return false }
+        refreshWaitingFileSends()
+        showFileTransferWindow()
+        return true
+    }
+
+    private func refreshWaitingFileSends() {
+        let now = Date()
+        let trusted = pairingStore.contents == nil || identity == nil ? nil : trustedDeviceIDs
+        removeWaitingFileSends(waitingFileSends.discardedIDs(at: now, trusted: trusted))
+        for item in waitingFileSends.entries where item.expires > now && trustedDeviceIDs.contains(item.deviceID) {
+            let inProgress = waitingSendHandles[item.id] != nil || waitingSendChecks[item.id] != nil
+            let status = item.dispatchAttempted
+                ? L10n.text("files.waiting.retry", fallback: "Send interrupted. Retry to send again.")
+                : L10n.text("files.waiting.status", fallback: "Waiting for device · Expires %@")
+            let expiry = item.expires.formatted(date: .abbreviated, time: .shortened)
+            if !inProgress {
+                var row = FileTransferRow(id: item.id, name: item.name,
+                    status: item.dispatchAttempted ? status : String(format: status, expiry),
+                    active: !item.dispatchAttempted, startedAt: item.created, retryable: item.dispatchAttempted,
+                    queued: !item.dispatchAttempted, deviceID: item.deviceID)
+                row.waitingForPeer = !item.dispatchAttempted
+                fileTransfers[item.id] = row
+            }
+        }
+        waitingSendExpiry?.cancel()
+        if let next = waitingFileSends.entries.map(\.expires).filter({ $0 > now }).min() {
+            waitingSendExpiry = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow)))
+                if !Task.isCancelled { self?.refreshWaitingFileSends() }
+            }
+        }
+    }
+
+    private func removeWaitingFileSends(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        let removed = waitingFileSends.remove(ids) { id in
+            self.fileTransfers.removeValue(forKey: id)
+            self.waitingSendChecks.removeValue(forKey: id)?.cancel()
+            self.waitingSendHandles.removeValue(forKey: id)?.cancel(in: self)
+        }
+        if !removed {
+            // Do not dispatch in this process after the user cancelled, even if the journal is read-only.
+            for id in ids {
+                waitingSendChecks.removeValue(forKey: id)?.cancel()
+                waitingSendHandles.removeValue(forKey: id)?.cancel(in: self)
+            }
+            blockedWaitingSends.formUnion(ids)
+            fileTransferStatus = L10n.text("files.waiting.cancelFailed", fallback: "Could not save cancellation. Try again before restarting.")
+        } else {
+            blockedWaitingSends.subtract(ids)
+        }
+    }
+
+    private var blockedWaitingSends: Set<String> = []
+
+    private func cancelWaitingFileSend(_ id: String, refresh: Bool = true) {
+        removeWaitingFileSends([id])
+        if refresh { refreshWaitingFileSends() }
+    }
+
+    func cancelAllWaitingFileSends() {
+        waitingSendGeneration += 1
+        removeWaitingFileSends(Set(waitingFileSends.entries.map(\.id)))
+        refreshWaitingFileSends()
+    }
+
+    /// User-initiated bulk cancellation also owns the durable queue. Remote feature changes do not.
+    func cancelAllFileTransfers() {
+        cancelFileTransfer()
+        cancelAllWaitingFileSends()
+    }
+
+    private func dispatchWaitingFileSend(_ item: WaitingFileSend) {
+        guard item.expires > Date(), identity != nil, trustedDeviceIDs.contains(item.deviceID),
+              !blockedWaitingSends.contains(item.id), waitingSendHandles[item.id] == nil, waitingSendChecks[item.id] == nil,
+              registry.state(for: item.deviceID)?.featureStateReceived == true,
+              let current = registry.session(for: item.deviceID), isFeatureAvailable(.files, for: item.deviceID) else { return }
+        let sessionID = current.id
+        waitingSendChecks[item.id] = Task { [weak self] in
+            let selection: WaitingFileSend.Selection
+            do {
+                selection = try await item.resolve()
+                guard selection.isCurrent else { throw FileSendError.changed }
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                waitingSendChecks.removeValue(forKey: item.id)
+                if error as? FileSendError == .changed {
+                    removeWaitingFileSends([item.id])
+                    fileTransfers[item.id] = FileTransferRow(id: item.id, name: item.name, status: WaitingFileSend.changedStatus,
+                                                             active: false, startedAt: item.created, deviceID: item.deviceID)
+                } else {
+                    // An unmounted volume may become available again. A new attempt needs an explicit retry.
+                    _ = markWaitingAttempted(item.id)
+                    refreshWaitingFileSends()
+                }
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            waitingSendChecks.removeValue(forKey: item.id)
+            guard item.expires > Date(), trustedDeviceIDs.contains(item.deviceID),
+                  registry.session(for: item.deviceID)?.id == sessionID,
+                  isFeatureAvailable(.files, for: item.deviceID) else {
+                refreshWaitingFileSends()
+                // The replacement session's feature update may have arrived during validation.
+                if !item.dispatchAttempted, registry.session(for: item.deviceID)?.id != sessionID {
+                    dispatchWaitingFileSend(item)
+                }
+                return
+            }
+            queueResolvedFiles(selection.urls, item: item)
+        }
+    }
+
+    private func markWaitingAttempted(_ id: String) -> Bool {
+        var attempts = waitingFileSends.entries
+        guard let index = attempts.firstIndex(where: { $0.id == id }) else { return false }
+        attempts[index].dispatchAttempted = true
+        return waitingFileSends.replace(attempts)
+    }
+
+    private func queueResolvedFiles(_ urls: [URL], item: WaitingFileSend) {
+        guard markWaitingAttempted(item.id),
+              registry.state(for: item.deviceID)?.remoteFolders == true ||
+                urls.allSatisfy({ (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == false }),
+              let handle = SendDispatcher.send(urls: urls, to: item.deviceID, pairing: self, optimization: item.optimization, waiting: item) else {
+            refreshWaitingFileSends()
+            return
+        }
+        fileTransfers.removeValue(forKey: item.id)
+        waitingSendHandles[item.id] = handle
+        handle.whenQueued { [weak self] accepted in
+            guard let self, waitingSendHandles.removeValue(forKey: item.id) != nil else { return }
+            if accepted { _ = waitingFileSends.replace(waitingFileSends.entries.filter { $0.id != item.id }) }
+            refreshWaitingFileSends()
+        }
+    }
+
     /// Sends text as a clipboard update to one phone (Tray text and links). Nil: the selected phone.
     @discardableResult
     func sendText(_ text: String, to deviceID: String?) -> Bool {
-        let target = deviceID.flatMap { registry.session(for: $0) } ?? session
+        let target = deviceID == nil ? session : deviceID.flatMap { registry.session(for: $0) }
         guard let current = target, registry.isActive(current), !text.isEmpty else { return false }
         guard isFeatureAvailable(.clipboard, for: current.remoteDeviceID) else {
             clipboardStatus = "Clipboard is turned off on one of your devices"
@@ -3158,7 +3325,8 @@ final class PairingCoordinator: ObservableObject {
         for (index, url) in urls.enumerated() {
             let transferID = UUID().uuidString.lowercased()
             if galleryScreenshot { galleryScreenshots.insert(transferID) }
-            outgoingFileSources[transferID] = url
+            let identity = try? SendFileIdentity(url)
+            outgoingFileSources[transferID] = (url, identity)
             transferDevices[transferID] = targetID
             fileTransfers[transferID] = FileTransferRow(
                 id: transferID,
@@ -3169,7 +3337,7 @@ final class PairingCoordinator: ObservableObject {
                 queued: true,
                 deviceID: targetID
             )
-            queue.enqueue(id: transferID, item: .file(url))
+            queue.enqueue(id: transferID, item: .file(url, identity: identity))
         }
         fileSendQueues[targetID] = queue
         pruneTransferHistory()
@@ -3185,7 +3353,8 @@ final class PairingCoordinator: ObservableObject {
         }
         guard let next = fileSendQueues[targetID]?.startNext() else { return }
         switch next.item {
-        case let .file(url): prepareFile(url, transferID: next.id, targetID: targetID)
+        case let .file(url, identity):
+            prepareFile(url, identity: identity, transferID: next.id, targetID: targetID)
         case .folder: folders.start(next.id)
         }
     }
@@ -3208,7 +3377,7 @@ final class PairingCoordinator: ObservableObject {
         }
     }
 
-    private func prepareFile(_ url: URL, transferID: String, targetID: String) {
+    private func prepareFile(_ url: URL, identity: SendFileIdentity?, transferID: String, targetID: String) {
         // 10 GiB, or 256 GiB while the device shows files_large_draft1; checked before the file is read.
         let limit = FileLimits.maximum(large: registry.session(for: targetID)?.largeFiles == true)
         let preparationCancellation = FileCancellationToken()
@@ -3219,7 +3388,9 @@ final class PairingCoordinator: ObservableObject {
         diagnostics.record(category: "transfer", event: "send_started")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
-                let transfer = try OutgoingFileTransfer(url: url, transferID: transferID, cancellation: preparationCancellation, limit: limit)
+                guard let identity else { throw FileSendError.changed }
+                let transfer = try OutgoingFileTransfer(url: url, transferID: transferID, cancellation: preparationCancellation,
+                                                        limit: limit, identity: identity)
                 DispatchQueue.main.async {
                     // The file goes to the phone it was meant for, even if another is selected now.
                     guard let self, self.fileSendQueues[targetID]?.currentID == transferID else { return }
@@ -3238,7 +3409,6 @@ final class PairingCoordinator: ObservableObject {
                         let payload = try transfer.offerPayload(galleryScreenshot: gallery)
                         let encrypted = try encrypt(payload, key: current.pairingKey!)
                         self.outgoingFiles[transfer.transferID] = transfer
-                        self.outgoingFileSources[transfer.transferID] = url
                         self.transferDevices[transfer.transferID] = current.remoteDeviceID
                         self.updateFileTransfer(
                             id: transfer.transferID,
@@ -3346,7 +3516,7 @@ final class PairingCoordinator: ObservableObject {
                     // The phone accepted this file and may still be waiting for it: tell it to let go.
                     if !transfer.isCancelled { self.markTransferCancelled(transferID); self.sendFileCancel(transferID) }
                     self.recordFileHistory(transferID, direction: .sent, outcome: transfer.isCancelled ? .cancelled : .failed, name: transfer.displayName,
-                                           bytes: 0, localURL: self.outgoingFileSources[transferID], phoneID: current.remoteDeviceID)
+                                           bytes: 0, localURL: self.outgoingFileSources[transferID]?.url, phoneID: current.remoteDeviceID)
                     if transfer.isCancelled {
                         self.fileTransferStatus = "Transfer cancelled"
                         self.markFileTransferFinished(id: transferID, status: "Transfer cancelled")
@@ -3380,6 +3550,10 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func cancelFileTransfer(id transferID: String) {
+        if waitingFileSends.entries.contains(where: { $0.id == transferID }) {
+            cancelWaitingFileSend(transferID)
+            return
+        }
         if folderReceiver.owns(transferID) {
             folderReceiver.cancel(transferID)
             return
@@ -3409,13 +3583,25 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func retryFileTransfer(id transferID: String) {
+        if let waiting = waitingFileSends.entries.first(where: { $0.id == transferID }) {
+            dispatchWaitingFileSend(waiting)
+            return
+        }
         if folders.owns(transferID) {
             transferDevices.removeValue(forKey: transferID)
             folders.sendAgain(transferID)
             return
         }
-        guard let url = outgoingFileSources[transferID] else { return }
+        guard let source = outgoingFileSources[transferID] else { return }
         autoResume.remove(transferID)
+        let url = source.url
+        // Automatic resume also takes this path. Never rebind a retry to a new file at the old URL.
+        guard let identity = source.identity, identity == (try? SendFileIdentity(url)) else {
+            outgoingFileSources.removeValue(forKey: transferID)
+            galleryScreenshots.remove(transferID)
+            markFileTransferFinished(id: transferID, status: WaitingFileSend.changedStatus)
+            return
+        }
         // A retry goes to the phone the file first went to; never fall back to a different device.
         guard let targetID = transferDevices[transferID] ?? fileTransfers[transferID]?.deviceID,
               registry.session(for: targetID) != nil else {
@@ -3439,6 +3625,9 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func clearTransferHistory() {
+        for item in waitingFileSends.entries where item.dispatchAttempted && waitingSendHandles[item.id] == nil && waitingSendChecks[item.id] == nil {
+            cancelWaitingFileSend(item.id, refresh: false)
+        }
         // Interrupted folders that can still resume keep their rows.
         let keep: (FileTransferRow) -> Bool = { $0.active || $0.folder?.canResume == true }
         let inactiveIDs = fileTransfers.values.filter { !keep($0) }.map(\.id)
@@ -3981,17 +4170,17 @@ final class PairingCoordinator: ObservableObject {
                 phoneScreen.phoneControlChanged(phoneID, available: phoneControl && draftKeys[screenFeatureKey] == true)
                 publish()
                 // The phone turned Files off: files it has not been offered yet stay here, retryable.
-                if features[.files] == false { stopFileQueue(for: phoneID, status: "File transfer is turned off on \(current.peerName)") }
+                if features[.files] == false {
+                    stopFileQueue(for: phoneID, status: "File transfer is turned off on \(current.peerName)")
+                    let live = fileTransfers.values.filter { $0.shouldCancelWhenFilesDisabled(on: phoneID) }
+                    for row in live { cancelFileTransfer(id: row.id) }
+                }
                 let isTarget = current === session
                 if isTarget {
                     if !isFeatureAvailable(.links) { quickActions.reset() }
                     if features[.ping] == false { clearPingStatus() }
                     if features[.clipboard] == false { clearClipboardSendStatus() }
                     if features[.calls] == false { clearCallStatus() }
-                    if features[.files] == false && fileTransferActive {
-                        cancelFileTransfer()
-                        fileTransferStatus = nil
-                    }
                 }
                 mediaController.reset()
                 mediaController.refresh()
@@ -4004,6 +4193,8 @@ final class PairingCoordinator: ObservableObject {
                 // Single files a disconnect interrupted go again, within 24 hours (files_resume_draft1).
                 if current.fileResume { fileResumePhones.insert(phoneID) } else { fileResumePhones.remove(phoneID) }
                 resumeInterruptedFiles(phoneID, in: current)
+                waitingFileSends.entries.filter { $0.deviceID == phoneID && !$0.dispatchAttempted }
+                    .forEach(dispatchWaitingFileSend)
                 refreshPhoneFreeSpace(phoneID)
                 sendActionsCatalog(to: current)
                 if draftKeys[focusSyncFeatureKey] == true, let active = focusSync.stateForNewPhone {
@@ -4492,7 +4683,7 @@ final class PairingCoordinator: ObservableObject {
                 if folders.receiveFile(kind: message.kind, transferID: message.transferId, sequence: nil, from: current.remoteDeviceID) { return }
                 guard let transferID = message.transferId, transferOwned(transferID, by: current),
                       let transfer = outgoingFiles.removeValue(forKey: transferID) else { return }
-                let source = outgoingFileSources.removeValue(forKey: transferID)
+                let source = outgoingFileSources.removeValue(forKey: transferID)?.url
                 galleryScreenshots.remove(transferID)
                 recordFileHistory(transferID, direction: .sent, outcome: .completed, name: transfer.displayName, bytes: transfer.offer.size,
                                   localURL: source, phoneID: current.remoteDeviceID)
@@ -4520,7 +4711,7 @@ final class PairingCoordinator: ObservableObject {
                                       localURL: nil, phoneID: current.remoteDeviceID)
                 } else if let outgoing = outgoingFiles[transferID] {
                     recordFileHistory(transferID, direction: .sent, outcome: .cancelled, name: outgoing.displayName, bytes: 0,
-                                      localURL: outgoingFileSources[transferID], phoneID: current.remoteDeviceID)
+                                      localURL: outgoingFileSources[transferID]?.url, phoneID: current.remoteDeviceID)
                 }
                 markTransferCancelled(transferID)
                 _ = dropIncoming(transferID)
@@ -4928,7 +5119,7 @@ final class PairingCoordinator: ObservableObject {
             active: active,
             startedAt: previous?.startedAt ?? Date(),
             retryable: !active && outgoingFileSources[id] != nil,
-            localURL: localURL ?? previous?.localURL ?? outgoingFileSources[id],
+            localURL: localURL ?? previous?.localURL ?? outgoingFileSources[id]?.url,
             deviceID: transferDevices[id] ?? previous?.deviceID,
             incoming: incoming != nil || previous?.incoming == true,
             bytesDone: bytesDone,
@@ -4972,7 +5163,7 @@ final class PairingCoordinator: ObservableObject {
             if let outgoing = outgoingFiles.removeValue(forKey: transferID) {
                 outgoing.cancel()
                 recordFileHistory(transferID, direction: .sent, outcome: .failed, name: outgoing.displayName, bytes: 0,
-                                  localURL: outgoingFileSources[transferID], phoneID: phoneID)
+                                  localURL: outgoingFileSources[transferID]?.url, phoneID: phoneID)
             }
             markTransferCancelled(transferID)
             sendFileCancel(transferID)
@@ -5005,6 +5196,10 @@ final class PairingCoordinator: ObservableObject {
     /// Remove from History on a row this session still holds (a failed file, a finished folder).
     func removeFinishedTransfer(id transferID: String) {
         guard let row = fileTransfers[transferID], !row.active else { return }
+        if waitingFileSends.entries.contains(where: { $0.id == transferID }) {
+            cancelWaitingFileSend(transferID)
+            return
+        }
         fileTransfers.removeValue(forKey: transferID)
         if row.folder == nil {
             outgoingFileSources.removeValue(forKey: transferID)
@@ -7956,6 +8151,7 @@ final class OutgoingFileTransfer {
     /// files.accept or files.resume came: sending started (or ended), so a second answer changes nothing.
     var answered = false
     private let url: URL
+    private let identity: SendFileIdentity
     private let lock = NSLock()
     private var cancelled = false
     private let acknowledgement = NSCondition()
@@ -7998,8 +8194,10 @@ final class OutgoingFileTransfer {
     /// Hashes the file for its offer. `limit` is the device's (FileLimits: 10 GiB, or 256 GiB with files_large_draft1);
     /// a file over it fails with `FileSendError.tooLarge` before it is read, and one whose length changes while it is
     /// hashed with `FileSendError.changed`.
-    init(url: URL, transferID: String, cancellation: FileCancellationToken, limit: Int64 = FileLimits.standard) throws {
+    init(url: URL, transferID: String, cancellation: FileCancellationToken, limit: Int64 = FileLimits.standard,
+         identity: SendFileIdentity? = nil) throws {
         self.url = url
+        self.identity = try identity ?? SendFileIdentity(url)
         self.transferID = transferID
         displayName = url.lastPathComponent
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
@@ -8008,7 +8206,9 @@ final class OutgoingFileTransfer {
         try Self.checkSize(size, limit: limit)
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        guard self.identity.matches(handle) else { throw FileSendError.changed }
         let hasher = try Self.hash(expecting: size, cancellation: cancellation) { try handle.read(upToCount: 256 * 1024) }
+        guard self.identity.matches(handle) else { throw FileSendError.changed }
         blocks = hasher.blocks ?? []
         offer = FileOfferPayload(
             transferId: transferID,
@@ -8076,6 +8276,7 @@ final class OutgoingFileTransfer {
             do {
                 let handle = try FileHandle(forReadingFrom: self.url)
                 defer { try? handle.close() }
+                guard self.identity.matches(handle) else { throw FileSendError.changed }
                 if offset > 0 { try handle.seek(toOffset: UInt64(offset)) }
                 var sent: Int64 = offset
                 var sequence: Int64 = 0
@@ -8781,8 +8982,10 @@ extension PairingCoordinator {
 
     fileprivate func postReplyFailed(_ item: SmsOutgoing) {
         let content = UNMutableNotificationContent()
-        content.title = L10n.text("sms.replyFailed", fallback: "Couldn\u{2019}t send your reply")
-        content.body = smsFailureText(item.reason)
+        content.title = item.unconfirmed ? L10n.text("sms.status.unconfirmed", fallback: "Send unconfirmed") : L10n.text("sms.replyFailed", fallback: "Couldn\u{2019}t send your reply")
+        content.body = item.unconfirmed
+            ? L10n.text("sms.reply.unconfirmed", fallback: "Your phone may have sent this reply. Check the conversation before sending it again.")
+            : smsFailureText(item.reason)
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "continoid.sms.failed.\(item.id)", content: content, trigger: nil))
         diagnostics.record(category: "notification", event: "sms_reply_failed", outcome: item.reason?.rawValue ?? "failed")
@@ -9016,7 +9219,7 @@ extension PairingCoordinator {
             let urls = paths.split(whereSeparator: \.isNewline).map { URL(fileURLWithPath: String($0)) }
             if !urls.isEmpty { _ = sendDroppedFiles(urls, to: nil) }
         }
-        if takeTestCommand("cancel-files") != nil { cancelFileTransfer() }
+        if takeTestCommand("cancel-files") != nil { cancelAllFileTransfers() }
         if FileManager.default.fileExists(atPath: testControlDirectory.appendingPathComponent("autoconfirm").path),
            let current = pairingSession, let token = current.token, current.code != nil, !current.localConfirmed {
             confirm(token: token)

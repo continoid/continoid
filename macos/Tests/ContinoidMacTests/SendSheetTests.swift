@@ -52,6 +52,32 @@ final class SendSheetTests: XCTestCase {
         XCTAssertEqual(state.selectedBytes, 30)
         XCTAssertFalse(state.canSend)
         state.targetID = "phone"
+        XCTAssertFalse(state.canSend)
+        state.targets = [SendTarget(id: "phone", name: "Phone")]
+        XCTAssertTrue(state.canSend)
+    }
+
+    func testLosingTheSelectedPhoneDoesNotRedirectFilesToTheRemainingPhone() {
+        var state = SendSheetState()
+        let file = URL(fileURLWithPath: "/test/photo.jpg")
+        let a = SendTarget(id: "a", name: "Phone")
+        let b = SendTarget(id: "b", name: "Tablet")
+        state.updateTargets([a, b], defaultID: a.id)
+        state.updateTargets([b], defaultID: b.id)
+        XCTAssertEqual(state.targetID, a.id, "Do not redirect while the file picker is open")
+        state.updateTargets([a, b], defaultID: b.id)
+        state.selection = [file]
+        XCTAssertTrue(state.canSend)
+        state.updateTargets([b], defaultID: b.id)
+        XCTAssertNil(state.selectedTarget)
+        XCTAssertFalse(state.canSend)
+        XCTAssertEqual(state.selection, [file])
+        state.updateTargets([b, SendTarget(id: a.id, name: a.name, offline: true)], defaultID: b.id)
+        XCTAssertTrue(state.offlineTarget)
+        XCTAssertEqual(state.selectedTarget?.id, a.id)
+        state.updateTargets([b], defaultID: b.id)
+        XCTAssertFalse(state.canSend)
+        state.targetID = b.id
         XCTAssertTrue(state.canSend)
     }
 

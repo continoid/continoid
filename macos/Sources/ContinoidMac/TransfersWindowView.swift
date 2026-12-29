@@ -441,7 +441,8 @@ private struct TransfersLiveCard: View {
     @Environment(\.brandReduceMotion) private var reduce
 
     var body: some View {
-        let split = TransferLiveList.split(feed.live, limit: limit)
+        let waitingForPeer = feed.live.filter(\.waitingForPeer)
+        let split = TransferLiveList.split(feed.live.filter { !$0.waitingForPeer }, limit: limit)
         VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(split.shown.enumerated()), id: \.element.id) { index, live in
                 if index > 0 { Rectangle().fill(c.panelBorder).frame(height: 1) }
@@ -456,6 +457,17 @@ private struct TransfersLiveCard: View {
                     .foregroundStyle(c.on2)
                     .padding(.leading, 52)
                     .transition(.opacity)
+            }
+            if !waitingForPeer.isEmpty {
+                ScrollView {
+                    VStack(spacing: 12) {
+                        ForEach(waitingForPeer) { item in
+                            TransferLiveRow(live: item, speed: nil, showDevice: true, preview: nil, duration: nil,
+                                            cancel: { cancel(item.id) })
+                        }
+                    }
+                }
+                .frame(height: waitingForPeer.count == 1 ? 76 : 132)
             }
         }
         .padding(.horizontal, 14)

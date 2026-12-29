@@ -15,6 +15,7 @@ struct SendTarget: Identifiable, Equatable {
     let id: String
     let name: String
     var battery: RemoteBatteryStatus?
+    var offline = false
 }
 
 @MainActor
@@ -299,7 +300,16 @@ struct SendSheetState {
 
     func position(of url: URL) -> Int? { selection.firstIndex(of: url).map { $0 + 1 } }
 
-    var canSend: Bool { targetID != nil && !selection.isEmpty && !freeSpace.refuses }
+    /// Only the initial choice uses a default. A missing choice stays pinned, including during Browse.
+    mutating func updateTargets(_ choices: [SendTarget], defaultID: String?) {
+        targets = choices
+        if targetID == nil { targetID = defaultID }
+    }
+
+    var selectedTarget: SendTarget? { targets.first { $0.id == targetID } }
+    var submitting = false
+    var offlineTarget: Bool { selectedTarget?.offline == true }
+    var canSend: Bool { !submitting && selectedTarget != nil && !selection.isEmpty && (offlineTarget || !freeSpace.refuses) }
 
     /// Bytes the phone receives: the measured optimised size when known, else the originals.
     var neededBytes: Int64 { SendSizing.needed(original: selectedBytes, saving: optimization?.isOriginal == true ? nil : saving) }
@@ -466,7 +476,7 @@ struct SendSheetView: View {
         VStack(spacing: 0) {
             if snapshot {
                 HStack {
-                    if state.targets.count > 1 { destination }
+                    if !state.targets.isEmpty { destination }
                     Spacer()
                     browse
                 }
@@ -521,10 +531,11 @@ struct SendSheetView: View {
         }
         .frame(minWidth: Self.width, maxWidth: .infinity)
         .frame(maxHeight: .infinity)
+        .disabled(state.submitting)
         .navigationTitle(Self.windowTitle)
         .toolbar {
             if !snapshot {
-                if state.targets.count > 1 {
+                if !state.targets.isEmpty {
                     ToolbarItem(placement: .primaryAction) { destination }
                     if #available(macOS 26, *) {
                         ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -611,7 +622,8 @@ struct SendSheetView: View {
                 .foregroundStyle(c.on2)
                 .lineLimit(1)
             Button(action: actions.send) {
-                Label(L10n.text("sendsheet.send", fallback: "Send"), systemImage: "paperplane.fill")
+                Label(state.offlineTarget ? L10n.text("files.waiting.action", fallback: "Send when back online")
+                      : L10n.text("sendsheet.send", fallback: "Send"), systemImage: "paperplane.fill")
                     .foregroundStyle(state.canSend ? c.onpri : c.on2)
             }
             .buttonStyle(PillButtonStyle(kind: .gradient, height: 34))
@@ -636,7 +648,7 @@ func sendItemSummary(count: Int, bytes: Int64) -> String {
         : String(format: L10n.text("sendsheet.summary", fallback: "%d items, %@"), count, size)
 }
 
-/// Only show a destination control when there is a choice to make.
+/// A disappeared recipient stays unselected until the user explicitly picks a replacement.
 struct SendDestination: View {
     let targets: [SendTarget]
     let selectedID: String?
@@ -644,13 +656,15 @@ struct SendDestination: View {
     @Environment(\.snapshotRendering) private var snapshot
 
     var body: some View {
-        if targets.count > 1, let current = targets.first(where: { $0.id == selectedID }) ?? targets.first {
-            let label = Label(current.name, systemImage: "iphone")
+        if !targets.isEmpty {
+            let current = targets.first { $0.id == selectedID }
+            let name = current?.name ?? L10n.text("sendsheet.choose", fallback: "Choose a device")
+            let label = Label(name, systemImage: current?.offline == false ? "iphone" : "iphone.slash")
                 .labelStyle(.titleAndIcon)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: 178)
-            if snapshot {
+            if snapshot || (targets.count == 1 && current != nil) {
                 label
             } else {
                 Menu {
@@ -658,6 +672,8 @@ struct SendDestination: View {
                         Button { select(target.id) } label: {
                             if target.id == selectedID {
                                 Label(target.name, systemImage: "checkmark")
+                            } else if target.offline {
+                                Label(target.name, systemImage: "iphone.slash")
                             } else {
                                 Text(target.name)
                             }
@@ -665,7 +681,7 @@ struct SendDestination: View {
                     }
                 } label: { label }
                 .fixedSize()
-                .help(current.name)
+                .help(name)
             }
         }
     }
@@ -875,7 +891,7 @@ final class SendSheetModel: ObservableObject {
     }
 
     private func refreshFreeSpace() {
-        guard let target = state.targetID else {
+        guard let target = state.selectedTarget?.id else {
             state.freeSpace = .send
             return
         }
@@ -890,7 +906,12 @@ final class SendSheetModel: ObservableObject {
         refresh()
     }
 
+    private var admission: Task<Void, Never>?
+
     func closed() {
+        admission?.cancel()
+        admission = nil
+        state.submitting = false
         query.stop()
     }
 
@@ -904,12 +925,14 @@ final class SendSheetModel: ObservableObject {
     }
 
     private func refreshTargets() {
-        let targets = sendTargets(pairing)
-        state.targets = targets
-        if state.targetID == nil || !targets.contains(where: { $0.id == state.targetID }) {
-            state.targetID = preferences.defaultDevice(connected: targets.map(\.id), selected: pairing.selectedDeviceID)
-            if let target = state.targetID { pairing.refreshPhoneFreeSpace(target) }
+        let connected = sendTargets(pairing)
+        let offline = pairing.trustedDevices.filter { pairing.canQueueOfflineFiles(for: $0.id) }.map {
+            SendTarget(id: $0.id, name: $0.name, offline: true)
         }
+        let previous = state.targetID
+        let initial = preferences.defaultDevice(connected: connected.map(\.id), selected: pairing.selectedDeviceID)
+        state.updateTargets(connected + offline, defaultID: initial ?? offline.first?.id)
+        if let id = state.targetID, previous != id { pairing.refreshPhoneFreeSpace(id) }
         refreshFreeSpace()
     }
 
@@ -995,10 +1018,28 @@ final class SendSheetModel: ObservableObject {
     }
 
     private func send() {
-        guard let target = state.targetID else { return }
+        guard state.canSend, let target = state.targetID else { return }
         let urls = state.selection
         guard !urls.isEmpty else { return }
-        if SendDispatcher.send(urls: urls, to: target, pairing: pairing, optimization: state.optimization) != nil {
+        if state.offlineTarget {
+            let options = state.optimization
+            state.submitting = true
+            admission = Task { [weak self] in
+                guard let self else { return }
+                let accepted = await pairing.queueOfflineFiles(urls, to: target, optimization: options)
+                guard !Task.isCancelled else { return }
+                state.submitting = false
+                admission = nil
+                finishSend(accepted, target: target)
+            }
+        } else {
+            finishSend(SendDispatcher.send(urls: urls, to: target, pairing: pairing, optimization: state.optimization) != nil,
+                       target: target)
+        }
+    }
+
+    private func finishSend(_ accepted: Bool, target: String) {
+        if accepted {
             preferences.rememberDevice(target)
             state.clearSelection()
             state.added = []

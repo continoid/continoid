@@ -70,8 +70,9 @@ final class SendHandle {
 enum SendDispatcher {
     /// Files and folders to one phone. Nil when nothing could be queued.
     @discardableResult
-    static func send(urls: [URL], to deviceID: String, pairing: PairingCoordinator, optimization: SendOptimization? = nil) -> SendHandle? {
-        send([.files(urls)], to: deviceID, pairing: pairing, optimization: optimization)
+    static func send(urls: [URL], to deviceID: String, pairing: PairingCoordinator,
+                     optimization: SendOptimization? = nil, waiting: WaitingFileSend? = nil) -> SendHandle? {
+        send([.files(urls)], to: deviceID, pairing: pairing, optimization: optimization, waiting: waiting)
     }
 
     /// Whatever a drop carried: files and folders queue as transfers (after optimisation when the settings
@@ -79,7 +80,7 @@ enum SendDispatcher {
     /// go as clipboard text. `optimization` nil uses Settings > Files > Before sending.
     @discardableResult
     static func send(_ payloads: [DropPayload], to deviceID: String, pairing: PairingCoordinator,
-                     optimization: SendOptimization? = nil) -> SendHandle? {
+                     optimization: SendOptimization? = nil, waiting: WaitingFileSend? = nil) -> SendHandle? {
         let handle = SendHandle(deviceID: deviceID, payloads: payloads)
         handle.bind(pairing)
         var urls: [URL] = []
@@ -99,7 +100,7 @@ enum SendDispatcher {
                 guard pairing.connectedPhones.contains(where: { $0.id == deviceID }), pairing.isFeatureAvailable(.files, for: deviceID) else {
                     return texts.isEmpty ? nil : sendTexts(texts, handle: handle, pairing: pairing)
                 }
-                SendPreparation.start(urls, options: options, handle: handle, pairing: pairing)
+                SendPreparation.start(urls, options: options, handle: handle, pairing: pairing, waiting: waiting)
                 sent = true
             } else {
                 let before = Set(pairing.fileTransfers.keys)
@@ -126,7 +127,8 @@ enum SendDispatcher {
 /// then the copies go to the transfer queue. Cancelling the row, or Undo, stops it.
 @MainActor
 enum SendPreparation {
-    static func start(_ urls: [URL], options: SendOptimization, handle: SendHandle, pairing: PairingCoordinator) {
+    static func start(_ urls: [URL], options: SendOptimization, handle: SendHandle, pairing: PairingCoordinator,
+                      waiting: WaitingFileSend? = nil) {
         let rowID = "prepare-\(UUID().uuidString.lowercased())"
         let work = urls.filter { SendOptimizer.mightChange($0, with: options) }
         let name = urls.count == 1 ? urls[0].lastPathComponent
@@ -171,12 +173,21 @@ enum SendPreparation {
             }
             SendOptimizer.trimCache(cache)
             let finished = outputs
+            // Optimisation can take minutes, including for a batch with some unchanged originals.
+            // Recheck all approved sources before passing any result to the live queue.
+            let verified = cancel.isCancelled ? nil : try? await waiting?.resolve()
             await MainActor.run {
                 if pairing.fileTransfers[rowID]?.active == false { cancel.cancel() }
                 pairing.removePreparationRow(id: rowID)
                 guard !cancel.isCancelled, !handle.cancelled, !finished.isEmpty else {
                     handle.finishedQueuing(false)
                     return
+                }
+                if let waiting {
+                    guard waiting.expires > Date(), verified?.urls == urls, verified?.isCurrent == true else {
+                        handle.finishedQueuing(false)
+                        return
+                    }
                 }
                 let before = Set(pairing.fileTransfers.keys)
                 let queued = pairing.sendDroppedFiles(finished, to: handle.deviceID)

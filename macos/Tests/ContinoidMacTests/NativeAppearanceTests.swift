@@ -243,7 +243,7 @@ final class NativeAppearanceTests: XCTestCase {
                 try check(view, title: SendSheetView.windowTitle)
                 if #available(macOS 26, *) {
                     let items = try XCTUnwrap(view.window?.toolbar?.items).filter { $0.itemIdentifier != .space }
-                    XCTAssertEqual(items.count, multiple ? 2 : 1)
+                    XCTAssertEqual(items.count, 2, "The recipient must remain visible next to Browse even with one phone")
                     let window = try XCTUnwrap(view.window)
                     let grid = try XCTUnwrap(descendants(NSScrollView.self, in: view).first)
                     let clip = grid.contentView

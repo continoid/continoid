@@ -365,6 +365,7 @@ struct TransferLive: Identifiable, Equatable {
     /// While nothing is counted yet ("Waiting for Android…", "Optimising 3 of 12").
     let status: String
     let queued: Bool
+    var waitingForPeer = false
 
     var fraction: Double? {
         guard let bytesDone, let bytesTotal, bytesTotal > 0 else { return nil }
@@ -387,7 +388,8 @@ struct TransferLive: Identifiable, Equatable {
         return TransferLive(
             id: row.id, name: row.name, kind: TransferKind.of(name: row.name, isFolder: false), incoming: row.incoming,
             deviceID: row.deviceID, deviceName: row.deviceID.map(deviceName) ?? "", localURL: row.localURL,
-            bytesDone: row.bytesDone, bytesTotal: row.bytesTotal, fileProgress: nil, status: row.status, queued: row.queued
+            bytesDone: row.bytesDone, bytesTotal: row.bytesTotal, fileProgress: nil,
+            status: row.status, queued: row.queued, waitingForPeer: row.waitingForPeer
         )
     }
 

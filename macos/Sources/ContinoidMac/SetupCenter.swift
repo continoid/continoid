@@ -645,6 +645,7 @@ final class SetupCenter: ObservableObject {
             pairing?.clearNotificationHistory()
             pairing?.clearDiagnostics()
             pairing?.remoteInput.audit.clear()
+            pairing?.cancelAllWaitingFileSends()
             pairing?.clearTransferHistory()
             // Files 2.0: the History window's entries, before the file goes.
             pairing?.transferHistory.clear()

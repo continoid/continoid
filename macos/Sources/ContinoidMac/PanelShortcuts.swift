@@ -78,6 +78,7 @@ enum PanelShortcut: String, CaseIterable {
         case .files, .tray, .transfers, .macCall: isVisible(in: model)
         case .messages: model.isConnected && model.messagesUnread != nil
         case .notifications: model.isConnected && model.resolvedTargetDeviceID.map(model.phoneNotificationsAvailability.contains) == true
+        case .send: model.isConnected || model.canQueueOfflineFiles
         case .photos: model.isConnected && model.available.contains(.files)
         default: model.isConnected
         }
@@ -179,7 +180,7 @@ struct PanelCommands {
             return command(help: L10n.text("shortcuts.files.help", fallback: "Send and browse files, open the tray or check transfers"), submenu: items)
         case .send:
             return command(L10n.text("quick.file.choose", fallback: "Send Files or Folders…"),
-                           enabled: filesEnabled, action: actions.chooseFile)
+                           enabled: filesEnabled || model.canQueueOfflineFiles, action: actions.chooseFile)
         case .browse:
             return command(L10n.text("shortcuts.browse", fallback: "Browse Device Files"), enabled: filesEnabled,
                            help: L10n.text("phonefiles.entry.help", fallback: "Browse photos, documents and folders on the device")) {

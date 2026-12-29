@@ -1092,6 +1092,7 @@
 /* Files 2.0: send sheet, Tray, menu-bar drops, send options (send UX agent adds below) */
 "sendsheet.window" = "Send to device";
 "sendsheet.title" = "Send to";
+"sendsheet.choose" = "Choose a device";
 "sendsheet.noDevice" = "Connect a device to send. You can still pick files now.";
 "sendsheet.added" = "Added";
 "sendsheet.recent" = "Recent";
@@ -2367,3 +2368,15 @@
 "localPair.approvalHeld" = "Pairing is allowed while setup is open.";
 
 "connect.route.usb" = "USB";
+
+"status.waitingSelectionChanged" = "The selection changed while waiting. Choose the files again.";
+"files.waiting.cancelFailed" = "Could not save cancellation. Try again before restarting.";
+"files.waiting.action" = "Send when back online";
+"files.waiting.status" = "Waiting for device · Expires %@";
+"files.waiting.retry" = "Send interrupted. Retry to send again.";
+"sms.draft.offline" = "Device offline. You can keep editing your draft.";
+"sms.status.unconfirmed" = "Send unconfirmed";
+"sms.retry.confirm.title" = "Send this message again?";
+"sms.retry.confirm.send" = "Send again";
+"sms.retry.confirm.body" = "Your phone may have already sent this message. Sending again could deliver a duplicate.";
+"sms.reply.unconfirmed" = "Your phone may have sent this reply. Check the conversation before sending it again.";
