@@ -31,6 +31,8 @@ internal fun clipboardContextLabel(kind: ClipboardContextKind): Int = when (kind
     ClipboardContextKind.EMAIL -> R.string.notification_email
 }
 
+internal data class ScreenCaptureAction(val recipient: String, val pending: PendingIntent)
+
 /**
  * The clipboard controls of the connection notification: the decorated custom view, or, while [customLayouts] is
  * false (see [FRESH_INSTALL_STANDARD_MS]), the same two controls as standard actions.
@@ -42,8 +44,10 @@ internal fun Notification.Builder.clipboardControls(
     local: PendingIntent?,
     kind: ClipboardContextKind?,
     customLayouts: Boolean,
+    screenCapture: ScreenCaptureAction? = null,
 ): Notification.Builder {
     if (customLayouts) {
+        if (screenCapture != null) addScreenCaptureAction(context, screenCapture)
         return setStyle(Notification.DecoratedCustomViewStyle())
             .setCustomContentView(clipboardNotificationContent(context, status, send, local, kind, expanded = false))
             .setCustomBigContentView(clipboardNotificationContent(context, status, send, local, kind))
@@ -51,7 +55,13 @@ internal fun Notification.Builder.clipboardControls(
     if (local != null && kind != null) {
         addAction(android.R.drawable.ic_menu_view, context.getString(clipboardContextLabel(kind)), local)
     }
-    return addAction(android.R.drawable.ic_menu_send, context.getString(R.string.notification_send_copied_text), send)
+    addAction(android.R.drawable.ic_menu_send, context.getString(R.string.notification_send_copied_text), send)
+    if (screenCapture != null) addScreenCaptureAction(context, screenCapture)
+    return this
+}
+
+private fun Notification.Builder.addScreenCaptureAction(context: Context, capture: ScreenCaptureAction) {
+    addAction(android.R.drawable.ic_menu_camera, context.getString(R.string.screen_capture_send, capture.recipient), capture.pending)
 }
 
 /** Fixtures use the same RemoteViews as the service; no clipboard text enters either view. */

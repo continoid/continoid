@@ -28,6 +28,39 @@ class ClipboardContextActionsTest {
     private fun clip(text: String, sensitive: Boolean = false) = LocalClip.Text(text, null, sensitive)
     private fun tracker() = ClipboardContextActions(ByteArray(32) { 7 })
 
+    @Test fun captureShowsItsRecipientInBothNotificationLayouts() {
+        val tap = PendingIntent.getActivity(context, 22, Intent("fixture"), PendingIntent.FLAG_IMMUTABLE)
+        for (custom in listOf(true, false)) {
+            val notification = Notification.Builder(context, "fixture")
+                .setSmallIcon(R.drawable.ic_continoid_notification)
+                .clipboardControls(context, "Connected", tap, null, null, custom, ScreenCaptureAction("Mac B", tap))
+                .build()
+            assertTrue(notification.actions.last().title.toString().contains("Mac B"))
+        }
+    }
+
+    @Test fun captureRejectsAStaleTapAndSelectionChangesDuringLookup() = kotlinx.coroutines.runBlocking {
+        val capture = Uri.parse("content://media/screens/3")
+        val sent = mutableListOf<String>()
+        var selected: String? = "b"
+        var lookups = 0
+        suspend fun tap(after: String?) = sendCurrentCapture("a", { selected }, {
+            lookups++
+            selected = after
+            capture
+        }) { uri, id -> assertEquals(capture, uri); sent.add(id) }
+        assertEquals(R.string.destination_unavailable, tap("b"))
+        assertEquals(0, lookups)
+        selected = "a"
+        assertEquals(R.string.destination_unavailable, tap("b"))
+        selected = "a"
+        assertEquals(R.string.destination_unavailable, tap(null))
+        assertTrue(sent.isEmpty())
+        selected = "a"
+        assertNull(tap("a"))
+        assertEquals(listOf("a"), sent)
+    }
+
     @Test fun wholeWebLinksOnly() {
         assertEquals(ClipboardContextTarget(ClipboardContextKind.LINK, "https://example.com/path?q=one"),
             classifyClipboardContext(" https://example.com/path?q=one "))

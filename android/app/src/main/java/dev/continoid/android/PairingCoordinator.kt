@@ -1,5 +1,7 @@
 package dev.continoid.android
 
+import dev.continoid.android.sharing.WaitingFileSend
+import dev.continoid.android.sharing.WaitingFileSends
 import dev.continoid.android.ui.FolderText
 import dev.continoid.android.routing.*
 
@@ -140,15 +142,6 @@ internal fun clipOfferHash(offer: ClipOffer): String {
     val hashes = offer.items.map { it.sha256 }
     return if (hashes.isNotEmpty() && hashes.all { it != null }) hashes.joinToString(",") else "offer:${offer.offerId}"
 }
-
-/** A screenshot whose send ended like this did not reach the Mac, so a later tap may send it again. */
-internal val SCREENSHOT_NOT_SENT = setOf(
-    ClipboardSendResult.EMPTY,
-    ClipboardSendResult.DISABLED,
-    ClipboardSendResult.NOT_CONNECTED,
-    ClipboardSendResult.CONNECTION_LOST,
-    ClipboardSendResult.TOO_LARGE,
-)
 
 data class FileTransferState(
     val id: String,
@@ -670,6 +663,15 @@ class PairingCoordinator(
     val fileTransferStatus: StateFlow<String?> = mutableFileTransferStatus.asStateFlow()
     private val mutableFileTransferActive = MutableStateFlow(false)
     val fileTransferActive: StateFlow<Boolean> = mutableFileTransferActive.asStateFlow()
+    private val waitingFiles by lazy {
+        WaitingFileSends(appContext).also { store -> store.cleanup(store.entries.mapTo(mutableSetOf()) { it.id }) }
+    }
+    private val waitingTransfers = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val waitingFileSessions = mutableMapOf<String, String>()
+    private var stagingWaitingFiles = false
+    private var waitingFilesGeneration = 0
+    private var waitingFilesExpiry: Job? = null
+
     private val mutableFileTransfers = MutableStateFlow<Map<String, FileTransferState>>(emptyMap())
     val fileTransfers: StateFlow<Map<String, FileTransferState>> = mutableFileTransfers.asStateFlow()
     private val mutablePhoneRinging = MutableStateFlow(false)
@@ -883,6 +885,25 @@ class PairingCoordinator(
         lanUpgrade.dial = ::dialLanUpgrade
         lanUpgrade.onEvent = ::recordLanUpgrade
         clipboardInbox.listener = ::onClipboardInboxEvent
+        scope.launch(Dispatchers.Main) {
+            refreshWaitingFiles()
+            mutableFileTransfers.collect { transfers ->
+                val ended = waitingTransfers.filterValues { transfers[it]?.active != true }
+                for ((id, transfer) in ended) {
+                    val row = transfers[transfer]
+                    if (row?.outcome == TransferEnd.SENT || row?.outcome == TransferEnd.CANCELLED) {
+                        removeWaitingFiles(setOf(id))
+                    } else {
+                        waitingTransfers.remove(id)
+                        interruptedFiles.remove(transfer)
+                        outgoingFileSources.remove(transfer)
+                        transferDevices.remove(transfer)
+                        mutableFileTransfers.update { it - transfer }
+                        refreshWaitingFiles()
+                    }
+                }
+            }
+        }
         // Wi-Fi out of power saving while any transfer runs (TransferPower.kt).
         scope.launch {
             var active = false
@@ -1665,6 +1686,10 @@ class PairingCoordinator(
     }
 
     fun forget(deviceId: String) {
+        scope.launch(Dispatchers.Main.immediate) {
+            waitingFileSessions.remove(deviceId)
+            removeWaitingFiles(waitingFiles.entries.filter { it.deviceId == deviceId }.mapTo(mutableSetOf()) { it.id })
+        }
         forgettingDeviceIds.add(deviceId)
         try {
             screenListener?.disconnected(deviceId)
@@ -1791,63 +1816,35 @@ class PairingCoordinator(
         return feature.canSend(featureEnabled(feature, current), remote != false)
     }
 
-    /**
-     * Send clipboard (Home, a device page): the whole clip, images and files included when the Mac
-     * takes them, or a screenshot from the last minute when Send a fresh screenshot is on.
-     */
+    /** Sends only the item currently on the clipboard. */
     fun sendClipboard(deviceId: String? = null) {
         val clip = readLocalClip(appContext, clipboardOffersAvailable(deviceId), includeHtml = true)
-        sendCopiedItem(readClipTimestamp(appContext), deviceId, sendClipboard = {
-            if (clip == null || clip == LocalClip.Own) {
-                mutableClipboardStatus.value = if (clip == LocalClip.Own) {
-                    appContext.getString(R.string.clip_status_own)
-                } else {
-                    appContext.getString(R.string.clip_status_unavailable)
-                }
-            } else {
-                sendClip(clip, deviceId = deviceId)
-            }
-        }) { result, peerName ->
-            if (result == ClipboardSendResult.DELIVERED) {
-                mutableClipboardStatus.value = appContext.getString(R.string.screenshot_sent, peerName)
-            }
+        if (clip == null || clip == LocalClip.Own) {
+            mutableClipboardStatus.value = appContext.getString(
+                if (clip == LocalClip.Own) R.string.clip_status_own else R.string.clip_status_unavailable,
+            )
+        } else {
+            sendClip(clip, deviceId = deviceId)
         }
     }
 
-    private val freshScreenshots = FreshScreenshots(appContext, { settings.state.value.screenshotSendEnabled })
-
-    /**
-     * Send copied item (notification button, Quick Settings tile, in-app send). With Clipboard > Send
-     * a fresh screenshot on and access to all photos, a screenshot taken in the last minute, after
-     * the clip on the clipboard ([clipTimestamp]), goes as an image offer and [onScreenshot] gets the
-     * result and the device's name. Otherwise [sendClipboard] runs as before, on the main thread. The
-     * device follows the usual rules: [deviceId], else the selected device.
-     */
-    fun sendCopiedItem(
-        clipTimestamp: Long,
-        deviceId: String?,
-        sendClipboard: () -> Unit,
-        onScreenshot: (ClipboardSendResult, String) -> Unit,
-    ) {
-        val target = sessionFor(deviceId)
-        if (target == null || !freshScreenshots.active() || !clipboardOffersAvailable(target.remoteDeviceId)) {
-            sendClipboard()
-            return
+    internal fun captureRecipient(): String? {
+        val selected = (state.value as? PairingState.Connected)?.deviceId ?: return null
+        val options = settings.state.value
+        return selected.takeIf {
+            options.clipboardNotificationEnabled && options.screenshotSendEnabled &&
+                registry.target(selectedDeviceId) == it && isFeatureAvailable(ContinoidFeature.CLIPBOARD, it) &&
+                isFeatureAvailable(ContinoidFeature.FILES, it)
         }
-        scope.launch {
-            val shot = runCatching { freshScreenshots.find(clipTimestamp) }.getOrNull()
-            withContext(Dispatchers.Main) {
-                if (shot == null) {
-                    sendClipboard()
-                    return@withContext
-                }
-                freshScreenshots.markSent(shot.id)
-                diagnostics.record("clipboard", "screenshot_sent")
-                sendClip(shot.asClip(), target.remoteDeviceId) { result ->
-                    if (result in SCREENSHOT_NOT_SENT) freshScreenshots.unmarkSent(shot.id)
-                    onScreenshot(result, target.peerName)
-                }
-            }
+    }
+
+    fun sendLatestScreenCapture(deviceId: String, report: (String) -> Unit) {
+        scope.launch(Dispatchers.Main.immediate) {
+            val failure = sendCurrentCapture(deviceId, ::captureRecipient,
+                lookup = { withContext(Dispatchers.IO) { latestScreenCapture(appContext.contentResolver) } },
+                enqueue = { uri, recipient -> queueFiles(listOf(uri), recipient) != null },
+            )
+            if (failure != null) report(appContext.getString(failure))
         }
     }
 
@@ -1855,9 +1852,7 @@ class PairingCoordinator(
     internal fun sendAutomaticScreenshot(row: ScreenshotRow) {
         val target = sessionFor(null) ?: return
         if (!isFeatureAvailable(ContinoidFeature.FILES, target.remoteDeviceId)) return
-        if (queueFiles(listOf(screenshotImageUri(row.id)), target.remoteDeviceId) != null) {
-            freshScreenshots.markSent(row.id)
-        }
+        queueFiles(listOf(screenshotImageUri(row.id)), target.remoteDeviceId)
     }
 
     fun sendText(text: String, sensitive: Boolean = false, deviceId: String? = null, onResult: (ClipboardSendResult) -> Unit = {}) =
@@ -1893,7 +1888,8 @@ class PairingCoordinator(
         readLocalClip(appContext, registry.connectedIds().any(::clipboardOffersAvailable), includeHtml = false)
 
     /** Reads the clipboard for a manual send; call only while Continoid may read it. */
-    fun readClipForManualSend(): LocalClip? = readLocalClip(appContext, clipboardOffersAvailable(), includeHtml = true)
+    fun readClipForManualSend(deviceId: String? = null): LocalClip? =
+        readLocalClip(appContext, clipboardOffersAvailable(deviceId), includeHtml = true)
 
     /** Copy images and files is on here and Clipboard is on for the device. */
     private fun clipboardOffersEnabledLocally(current: Session? = sessionFor(null)): Boolean =
@@ -3613,6 +3609,107 @@ class PairingCoordinator(
      * Adds files to [deviceId]'s outgoing queue (null: the selected device). Files are offered one
      * after another, each as its own transfer, so a failure or cancellation affects only that file.
      */
+    fun canQueueOfflineFiles(deviceId: String): Boolean =
+        registry.session(deviceId) == null && eligibleWaitingFileTarget(deviceId)
+
+    private fun eligibleWaitingFileTarget(deviceId: String): Boolean =
+        deviceId in trust.trustedDeviceIds.value && deviceId !in forgettingDeviceIds &&
+            !isAgent(deviceId) && settings.isEnabled(ContinoidFeature.FILES, deviceId)
+
+    suspend fun queueOfflineFiles(uris: List<Uri>, deviceId: String): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (!eligibleWaitingFileTarget(deviceId) || stagingWaitingFiles || uris.isEmpty() ||
+            waitingFiles.entries.size + uris.size > WaitingFileSends.MAX_FILES) return@withContext false
+        stagingWaitingFiles = true
+        val generation = waitingFilesGeneration
+        try {
+            // Complete or clean up admission even if the sheet closes after the user confirms.
+            withContext(kotlinx.coroutines.NonCancellable) admission@{
+                val staged = withContext(Dispatchers.IO) {
+                    waitingFiles.stage(uris.distinct().map { it to (runCatching { displayName(it) }.getOrNull() ?: "File") }, deviceId)
+                }
+                if (staged.isEmpty()) return@admission false
+                if (generation != waitingFilesGeneration || !eligibleWaitingFileTarget(deviceId) ||
+                    !waitingFiles.replace(waitingFiles.entries + staged)) {
+                    withContext(Dispatchers.IO) { staged.forEach(waitingFiles::delete) }
+                    return@admission false
+                }
+                refreshWaitingFiles()
+                waitingFileSessions[deviceId]?.let { dispatchWaitingFiles(deviceId, it) }
+                true
+            }
+        } finally {
+            stagingWaitingFiles = false
+        }
+    }
+
+    private fun refreshWaitingFiles() {
+        val now = System.currentTimeMillis()
+        val expired = waitingFiles.entries.filter { !waitingTransfers.containsKey(it.id) && it.expires <= now }
+        removeWaitingFiles(expired.mapTo(mutableSetOf()) { it.id }, refresh = false)
+        val rows = waitingFiles.entries.filter { it.expires > now && !waitingTransfers.containsKey(it.id) }.associate { item ->
+            val name = trust.trustedDevices.value.firstOrNull { it.id == item.deviceId }?.name
+                ?: appContext.getString(R.string.share_device)
+            val status = if (item.attempted) appContext.getString(R.string.waiting_file_interrupted)
+            else appContext.getString(R.string.waiting_file_status, name,
+                java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(item.expires)))
+            item.id to FileTransferState(item.id, item.name, status, active = !item.attempted, progressPercent = null,
+                startedAtMillis = item.created, retryable = item.attempted, deviceId = item.deviceId, deviceName = name,
+                queued = !item.attempted, outcome = if (item.attempted) TransferEnd.INTERRUPTED else null)
+        }
+        mutableFileTransfers.update { it + rows }
+        waitingFilesExpiry?.cancel()
+        waitingFiles.entries.filter { !waitingTransfers.containsKey(it.id) && it.expires > now }.minOfOrNull { it.expires }?.let { expires ->
+            waitingFilesExpiry = scope.launch(Dispatchers.Main) {
+                delay((expires - System.currentTimeMillis()).coerceAtLeast(1))
+                refreshWaitingFiles()
+            }
+        }
+    }
+
+    private fun removeWaitingFiles(ids: Set<String>, refresh: Boolean = true) {
+        if (ids.isEmpty()) return
+        val saved = waitingFiles.remove(ids) { item ->
+            mutableFileTransfers.update { it - item.id }
+            val transfer = waitingTransfers.remove(item.id)
+            if (transfer != null) {
+                if (mutableFileTransfers.value[transfer]?.active == true) cancelFileTransfer(transfer)
+                // The staged source is about to disappear. Never offer to retry its transient row.
+                outgoingFileSources.remove(transfer)
+                interruptedFiles.remove(transfer)
+                mutableFileTransfers.update { rows ->
+                    val row = rows[transfer]?.takeIf { it.retryable } ?: return@update rows
+                    rows + (transfer to row.copy(retryable = false))
+                }
+            }
+            scope.launch { waitingFiles.delete(item) }
+        }
+        if (!saved) mutableFileTransferStatus.value = appContext.getString(R.string.waiting_file_remove_failed)
+        if (refresh) refreshWaitingFiles()
+    }
+
+    fun cancelAllWaitingFiles() {
+        scope.launch(Dispatchers.Main.immediate) {
+            waitingFilesGeneration++
+            removeWaitingFiles(waitingFiles.entries.mapTo(mutableSetOf()) { it.id })
+        }
+    }
+
+    private fun dispatchWaitingFiles(deviceId: String, sessionId: String, retry: String? = null) {
+        if (registry.session(deviceId)?.id != sessionId || !eligibleWaitingFileTarget(deviceId) ||
+            !isFeatureAvailable(ContinoidFeature.FILES, deviceId)) return
+        val pending = waitingFiles.entries.filter {
+            it.deviceId == deviceId && it.expires > System.currentTimeMillis() &&
+                !waitingTransfers.containsKey(it.id) && (if (retry == null) !it.attempted else it.id == retry)
+        }
+        for (item in pending) {
+            if (!waitingFiles.replace(waitingFiles.entries.map { if (it.id == item.id) it.copy(attempted = true) else it })) break
+            val uri = waitingFiles.uri(item) ?: continue
+            val transfer = queueFiles(listOf(uri), deviceId, beforeBatch = { waitingTransfers[item.id] = it.single() })
+            if (transfer != null) mutableFileTransfers.update { it - item.id }
+        }
+        refreshWaitingFiles()
+    }
+
     fun sendFiles(uris: List<Uri>, deviceId: String? = null) {
         queueFiles(uris, deviceId)
     }
@@ -3710,13 +3807,10 @@ class PairingCoordinator(
             stopFileQueue(deviceId, appContext.getString(R.string.file_status_off_somewhere))
             return
         }
-        val (transferId, uri) = queue.startNext() ?: return
-        startFile(transferId, uri, deviceId)
-    }
-
-    private fun finishQueuedFile(transferId: String) {
-        val deviceId = transferDevices[transferId] ?: return
-        if (fileSendQueues[deviceId]?.finish(transferId) == true) startNextQueuedFile(deviceId)
+        queue.dispatchNext(
+            start = { id, uri, finish -> startFile(id, uri, deviceId, finish) },
+            advance = { startNextQueuedFile(deviceId) },
+        )
     }
 
     /** Ends every file of [deviceId] that has not started yet with the given status. They remain retryable. */
@@ -3724,11 +3818,11 @@ class PairingCoordinator(
         fileSendQueues[deviceId]?.removeAllPending()?.forEach { removeFileTransfer(it, status, outcome) }
     }
 
-    private fun startFile(transferId: String, uri: Uri, deviceId: String) {
+    private fun startFile(transferId: String, uri: Uri, deviceId: String, finish: () -> Unit) {
         val connectedSession = registry.session(deviceId)
         if (connectedSession == null) {
             removeFileTransfer(transferId, appContext.getString(R.string.file_status_interrupted_retry), TransferEnd.INTERRUPTED)
-            finishQueuedFile(transferId)
+            finish()
             return
         }
         val peer = connectedSession.peerName
@@ -3917,7 +4011,9 @@ class PairingCoordinator(
                     // interrupted, not refused: the receiver keeps what it has until its own timeout or the end of the
                     // session, so no files.cancel, which would delete it. It goes again on reconnect, or with Retry.
                     markTransferCancelled(transferId)
-                    if (deviceId in resumePeers) interruptedFiles[transferId] = InterruptedFile(deviceId, System.currentTimeMillis())
+                    if (deviceId in resumePeers && !waitingTransfers.containsValue(transferId)) {
+                        interruptedFiles[transferId] = InterruptedFile(deviceId, System.currentTimeMillis())
+                    }
                     removeFileTransfer(transferId, appContext.getString(R.string.file_status_interrupted_retry), TransferEnd.INTERRUPTED)
                     return@launch
                 }
@@ -3944,7 +4040,7 @@ class PairingCoordinator(
             offeredFiles.remove(transferId)
             outgoingResumes.remove(transferId)
             cameraTransferEnded(transferId)
-            finishQueuedFile(transferId)
+            finish()
         }
     }
 
@@ -4027,6 +4123,11 @@ class PairingCoordinator(
         folders.answerConflict(folderTransferId, choice)
 
     fun cancelFileTransfer(transferId: String) {
+        val waitingID = waitingTransfers.entries.firstOrNull { it.value == transferId }?.key ?: transferId
+        if (waitingFiles.entries.any { it.id == waitingID }) {
+            removeWaitingFiles(setOf(waitingID))
+            return
+        }
         if (folders.cancel(transferId)) return
         if (folderSender.cancel(transferId)) return
         if (mutableFileTransfers.value[transferId]?.kind == TransferKind.FOLDER) {
@@ -4065,12 +4166,19 @@ class PairingCoordinator(
 
     fun cancelFileTransfer() {
         fileSendQueues.keys.forEach { stopFileQueue(it, appContext.getString(R.string.file_status_cancelled), TransferEnd.CANCELLED) }
+        // Also invalidate a copy operation which hasn't yet published a transfer row.
+        cancelAllWaitingFiles()
         mutableFileTransfers.value.values.filter { it.active }.forEach { cancelFileTransfer(it.id) }
     }
 
     /** Retries to the same device the file first went to. */
     fun retryFileTransfer(transferId: String) {
         scope.launch(Dispatchers.Main.immediate) {
+            val waiting = waitingFiles.entries.firstOrNull { it.id == transferId }
+            if (waiting != null) {
+                waitingFileSessions[waiting.deviceId]?.let { dispatchWaitingFiles(waiting.deviceId, it, retry = transferId) }
+                return@launch
+            }
             if (folderSender.owns(transferId)) {
                 mutableFileTransfers.value[transferId]?.deviceId?.takeIf(::sendsFoldersTo)?.let(folderSender::deviceReady)
                 return@launch
@@ -4118,6 +4226,8 @@ class PairingCoordinator(
 
     fun clearTransferHistory() {
         scope.launch(Dispatchers.Main.immediate) {
+            val finished = waitingFiles.entries.filter { it.attempted && !waitingTransfers.containsKey(it.id) }
+            removeWaitingFiles(finished.mapTo(mutableSetOf()) { it.id }, refresh = false)
             val inactiveIds = mutableFileTransfers.value.values.filterNot(FileTransferState::active).map(FileTransferState::id)
             inactiveIds.forEach { outgoingFileSources.remove(it); transferDevices.remove(it); interruptedFiles.remove(it) }
             mutableFileTransfers.value = mutableFileTransfers.value.filterValues(FileTransferState::active)
@@ -5827,10 +5937,15 @@ class PairingCoordinator(
      */
     private fun rememberInterrupted(deviceId: String?) {
         val now = System.currentTimeMillis()
-        mutableFileTransfers.value.values.filter {
-            it.active && it.kind == TransferKind.FILE && outgoingFileSources.containsKey(it.id) && !incomingFiles.containsKey(it.id) &&
-                (deviceId == null || it.deviceId == deviceId) && it.deviceId in resumePeers
-        }.forEach { interruptedFiles[it.id] = InterruptedFile(it.deviceId!!, now) }
+        for (row in mutableFileTransfers.value.values) {
+            val owner = row.deviceId ?: continue
+            if (deviceId != null && deviceId != owner) continue
+            if (row.active && row.kind == TransferKind.FILE && owner in resumePeers &&
+                outgoingFileSources.containsKey(row.id) && !incomingFiles.containsKey(row.id) &&
+                !waitingTransfers.containsValue(row.id)) {
+                interruptedFiles[row.id] = InterruptedFile(owner, now)
+            }
+        }
     }
 
     /**
@@ -6491,6 +6606,12 @@ class PairingCoordinator(
         if (sendsFoldersTo(deviceId)) folderSender.deviceReady(deviceId)
         // Single files a disconnect interrupted go again and resume from what it kept (files_resume_draft1).
         resendInterrupted(deviceId)
+        scope.launch(Dispatchers.Main.immediate) {
+            if (registry.isActive(current)) {
+                waitingFileSessions[deviceId] = current.id
+                dispatchWaitingFiles(deviceId, current.id)
+            }
+        }
         // Focus sync: a Mac that understands it hears this phone's Do Not Disturb once per map.
         if (drafts[dev.continoid.android.focus.FOCUS_SYNC_FEATURE_KEY] == true && focusSync.advertised()) focusSync.peerReady(deviceId)
         if (!isFeatureAvailable(ContinoidFeature.CAMERA, deviceId)) endCameraRequest(deviceId)

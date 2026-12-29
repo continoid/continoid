@@ -8,6 +8,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ForwardedNotificationRegistryTest {
+    @Test fun firstSmsLookupCannotPostAfterAnUnboundRemovalOrKeyReuse() {
+        val tracker = SmsLookupTracker()
+        val snapshot = tracker.epoch
+        val stale = tracker.begin("dismissed")
+        tracker.begin("active")
+        tracker.disconnect()
+        assertFalse(snapshot == tracker.epoch)
+        assertFalse(tracker["dismissed"] == stale)
+        tracker.disconnect()
+        assertEquals(listOf("dismissed"), staleForwardedNotificationIds(tracker.takeReconciliationIds(), setOf("active")))
+        assertTrue(tracker.takeReconciliationIds().isEmpty())
+        val fresh = tracker.begin("dismissed")
+        assertFalse(stale == fresh)
+        assertEquals(fresh, tracker["dismissed"])
+        tracker.remove("dismissed")
+        assertTrue(tracker.takeReconciliationIds().isEmpty())
+    }
+
     @Test fun evictedSystemRemovalsReleaseRoutingCapacityAcrossRepeatedTurnover() {
         val registry = ForwardedNotificationRegistry(limit = 2)
         val routes = dev.continoid.android.routing.NotificationAlertRoutes(capacity = 4)

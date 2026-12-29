@@ -919,7 +919,7 @@ private fun ContinoidApp(
         updateAll = updateAllActions,
     )
     // Files 2.0: the in-app attach sheet is the main way to send; the system pickers are its Browse… fallback.
-    val attach = rememberAttachUi(pairing, snackbar)
+    val attach = rememberAttachUi(pairing, snackbar, settingsState)
     val readClipboard = {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
@@ -1080,7 +1080,9 @@ private fun ContinoidApp(
                         activity = activity,
                         live = homeLive,
                         canSendClipboard = target != null && ContinoidFeature.CLIPBOARD in availableWith(target.deviceId),
-                        canAttach = target != null && ContinoidFeature.FILES in availableWith(target.deviceId),
+                        canAttach = dev.continoid.android.ui.canOpenAttachments(
+                            target, ContinoidFeature.FILES in availableWith(target?.deviceId), pairing::canQueueOfflineFiles,
+                        ),
                         now = now,
                         rediscovering = rediscover == RediscoverState.Running,
                     ),
@@ -1092,7 +1094,7 @@ private fun ContinoidApp(
                         pickTarget = { pickedTarget = it; pairing.selectDevice(it) },
                         sendClipboard = {
                             val deviceId = target?.deviceId
-                            screenshotAccess.beforeSend(pairing.clipboardOffersAvailable(deviceId)) { pairing.sendClipboard(deviceId) }
+                            pairing.sendClipboard(deviceId)
                         },
                         attach = { attach.open(target?.deviceId) },
                         lookForDevices = pairing::lookForDevices,
@@ -1131,6 +1133,9 @@ private fun ContinoidApp(
                                 battery = connection?.state?.battery,
                                 connected = isConnected,
                                 available = available,
+                                canAttach = dev.continoid.android.ui.canOpenAttachments(
+                                    ring, ContinoidFeature.FILES in available, pairing::canQueueOfflineFiles,
+                                ),
                                 ringing = isConnected && (connection?.state?.ringing == true || phoneRinging),
                                 permissions = PermissionOrder.filter { features -> features.all(BuildGates::featureBuilt) }.map { features ->
                                     val deviceId = ring.deviceId!!
@@ -1184,7 +1189,7 @@ private fun ContinoidApp(
                                     else permissionPrompt = PermissionPrompt.NotificationForwarding
                                 },
                                 sendClipboard = {
-                                    screenshotAccess.beforeSend(pairing.clipboardOffersAvailable(ring.deviceId)) { pairing.sendClipboard(ring.deviceId) }
+                                    pairing.sendClipboard(ring.deviceId)
                                 },
                                 sendText = { pairing.sendText(it, deviceId = ring.deviceId) },
                                 remoteControl = { ring.deviceId?.let { stack.push(Route.Remote(it)) } },

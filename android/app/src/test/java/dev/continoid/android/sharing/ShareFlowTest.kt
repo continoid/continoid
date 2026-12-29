@@ -7,6 +7,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ShareFlowTest {
+    @Test fun changingTheSendModeOrSessionNeedsANewTap() {
+        val connected = mac("a")
+        val offline = connected.copy(sessionId = null, canWait = true)
+        val selection = ShareFlow(SharePhase.CHOOSING, "a")
+        assertTrue(selection.matchesChoice(offline, offline))
+        assertTrue(selection.matchesChoice(connected, connected))
+        assertFalse(selection.matchesChoice(connected, offline))
+        assertFalse(selection.matchesChoice(offline, connected))
+        assertFalse(selection.matchesChoice(connected, connected.copy(sessionId = "new")))
+        assertFalse(selection.matchesChoice(offline, null))
+    }
+
+    @Test fun stagingFailureAllowsExplicitRetryWithJustOneOfflineMac() {
+        val mac = ShareMac("offline", "Mac", null, false, canWait = true)
+        val selection = ShareFlow.begin(listOf(mac), null, false, 0).choose(mac)
+        val retry = selection.copy(phase = SharePhase.SENDING).finishStaging(false, "Storage full")
+        assertEquals(selection.copy(message = "Storage full"), retry)
+        assertTrue(mac.selectable)
+        assertEquals(SharePhase.SUCCEEDED, retry.copy(phase = SharePhase.SENDING).finishStaging(true, "Queued").phase)
+        assertEquals(retry.cancel(), retry.cancel().finishStaging(false, "Late"))
+    }
+
     private fun presence(state: PresenceState = PresenceState.ACTIVE, idle: Long? = 0, at: Long = 0) =
         ObservedPresence("session", DevicePresencePacket(1, state, idle), at)
     private fun mac(id: String, sample: ObservedPresence? = null) = ShareMac(id, id, "session", true, sample)
@@ -38,6 +60,14 @@ class ShareFlowTest {
         assertEquals("a", shareDestination(listOf(a,b.copy(sessionId = null)), "b", 0))
         assertEquals("a", shareDestination(listOf(a,b.copy(allowed = false)), "b", 0))
         assertNull(shareDestination(listOf(a.copy(allowed = false)), "a", 0))
+    }
+    @Test fun offlineFileTargetRequiresAnExplicitChoice() {
+        val offline = mac("offline").copy(sessionId = null, canWait = true)
+        val flow = ShareFlow.begin(listOf(offline), offline.id, false, 0)
+        assertEquals(SharePhase.CHOOSING, flow.phase)
+        assertNull(flow.target)
+        assertEquals(offline.id, flow.choose(offline).target)
+        assertEquals(SharePhase.FAILED, flow.choose(offline).send(listOf(offline), "offline").phase)
     }
     @Test fun alwaysAskPreselectsActiveWithoutSendingEvenForOneMac() {
         val a = mac("a", presence())

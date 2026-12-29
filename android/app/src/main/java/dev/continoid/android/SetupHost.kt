@@ -130,7 +130,10 @@ internal fun ContinoidApplication.runResetHook(hook: ResetHook) {
         }
         ResetHook.CLEAR_ACTIVITY -> activityLog.clear()
         ResetHook.CLEAR_DIAGNOSTICS -> pairing.clearDiagnostics()
-        ResetHook.CLEAR_TRANSFER_HISTORY -> pairing.clearTransferHistory()
+        ResetHook.CLEAR_TRANSFER_HISTORY -> {
+            pairing.cancelAllWaitingFiles()
+            pairing.clearTransferHistory()
+        }
         ResetHook.CLEAR_CLIPBOARD_CACHE -> pairing.clearClipboardCache()
         ResetHook.CLEAR_CONNECTION_HEALTH -> pairing.clearConnectionHealth()
         ResetHook.CLEAR_MAC_ACTION_CATALOGS -> pairing.macActions.clearCatalogs()

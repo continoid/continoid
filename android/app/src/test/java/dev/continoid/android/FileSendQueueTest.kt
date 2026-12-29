@@ -1,5 +1,8 @@
 package dev.continoid.android
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -7,6 +10,43 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FileSendQueueTest {
+    @Test fun failedWaitingFileAdvancesExactlyOnceEvenWhenRowCleanupWins() = runBlocking {
+        for (cleanupFirst in listOf(true, false)) {
+            val queue = FileSendQueue<String>()
+            val owners = mutableMapOf("a" to "mac", "b" to "mac")
+            owners.keys.forEach { queue.enqueue(it, "$it.txt") }
+            val started = mutableListOf<String>()
+            lateinit var complete: () -> Unit
+            fun dispatch() {
+                queue.dispatchNext({ id, _, done ->
+                    started += id
+                    complete = done
+                }, ::dispatch)
+            }
+            dispatch()
+            val finishFirst = complete
+            val failurePublished = CompletableDeferred<Unit>()
+            val cleaned = CompletableDeferred<Unit>()
+            val completed = CompletableDeferred<Unit>()
+            val worker = launch {
+                failurePublished.complete(Unit)
+                if (cleanupFirst) cleaned.await()
+                finishFirst()
+                completed.complete(Unit)
+            }
+            failurePublished.await()
+            if (!cleanupFirst) completed.await()
+            owners.remove("a")
+            cleaned.complete(Unit)
+            worker.join()
+            finishFirst()
+            assertEquals(listOf("a", "b"), started)
+            assertEquals("b", queue.currentId())
+            complete()
+            assertTrue(queue.isEmpty())
+        }
+    }
+
     @Test fun filesStartOneAfterAnotherInSelectionOrder() {
         val queue = FileSendQueue<String>()
         queue.enqueue("a", "first.txt")

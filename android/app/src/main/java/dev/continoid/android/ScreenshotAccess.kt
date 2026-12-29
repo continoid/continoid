@@ -3,7 +3,6 @@ package dev.continoid.android
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AlertDialog
@@ -21,7 +20,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 
 /**
  * Photo access for Settings > Clipboard > Send a fresh screenshot, asked from the app: when the switch
- * is turned on, and on the first in-app send while it is on (it is on by default). Denied turns the
+ * is turned on. Denied turns the
  * setting off and says why; selected photos only (Android 14+) cannot see new screenshots, so the
  * setting goes off and a dialog offers the system Settings. Create it before the activity starts.
  */
@@ -41,7 +40,6 @@ internal class ScreenshotAccessController(
     val messages: Flow<String> = mutableMessages.asSharedFlow()
 
     private var enabling = false
-    private var afterAnswer: (() -> Unit)? = null
 
     /** The person went to the system Settings from the dialog: full access on return turns the setting on. */
     private var enableOnReturn = false
@@ -90,26 +88,6 @@ internal class ScreenshotAccessController(
         }
     }
 
-    /**
-     * Before an in-app send: asks for photo access first when the setting is on without it and a
-     * screenshot could go to the device ([offersAvailable]); [send] runs either way.
-     */
-    fun beforeSend(offersAvailable: Boolean, send: () -> Unit) {
-        if (!settings().state.value.screenshotSendEnabled || !offersAvailable) return send()
-        when (access()) {
-            PhotoAccess.FULL -> send()
-            PhotoAccess.PARTIAL -> {
-                settings().setScreenshotSendEnabled(false)
-                prompt = Prompt.PARTIAL
-                send()
-            }
-            PhotoAccess.NONE -> {
-                afterAnswer = send
-                launcher.launch(PhotoPermissions.request)
-            }
-        }
-    }
-
     private fun onAnswer() {
         val fromSwitch = enabling || enablingAutoSync
         val autoSync = enablingAutoSync
@@ -135,8 +113,6 @@ internal class ScreenshotAccessController(
                 }
             }
         }
-        // The clipboard can be read once the window has focus again, after the system dialog.
-        afterAnswer?.let { send -> afterAnswer = null; runWhenFocused(send) }
     }
 
     fun openSettings() {
@@ -163,17 +139,7 @@ internal class ScreenshotAccessController(
         returnAutoSync = false
     }
 
-    private fun runWhenFocused(block: () -> Unit) {
-        val view = activity.window.decorView
-        if (view.hasWindowFocus()) return block()
-        view.viewTreeObserver.addOnWindowFocusChangeListener(object : ViewTreeObserver.OnWindowFocusChangeListener {
-            override fun onWindowFocusChanged(hasFocus: Boolean) {
-                if (!hasFocus) return
-                view.viewTreeObserver.removeOnWindowFocusChangeListener(this)
-                view.post(block)
-            }
-        })
-    }
+
 }
 
 @Composable

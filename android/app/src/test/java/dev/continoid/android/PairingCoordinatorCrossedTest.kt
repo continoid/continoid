@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -24,22 +25,22 @@ import org.robolectric.annotation.LooperMode
 
 /**
  * Crossed pairing on the real PairingCoordinator over loopback (security review of 0.10.0-rev.1-beta.19). The fake Mac
- * listens on 127.0.0.1, where the user tapped it; a spoofer on the same LAN connects from 127.0.0.2.
+ * listens on 127.0.0.1, where the user tapped it; a second peer connects from a distinct loopback address.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class PairingCoordinatorCrossedTest {
     private val loopback = InetAddress.getByName("127.0.0.1")
-    private val spooferAddress = InetAddress.getByName("127.0.0.2")
 
-    /**
-     * The spoofer needs a second loopback address. Linux routes all of 127/8 to loopback; macOS has only
-     * 127.0.0.1 unless lo0 gets an alias, so on a Mac host (CONTINOID CI runs Android there) these tests are skipped.
-     */
-    private fun assumeSecondLoopback() {
-        val bindable = runCatching { java.net.Socket().use { it.bind(InetSocketAddress(spooferAddress, 0)) } }.isSuccess
-        org.junit.Assume.assumeTrue("127.0.0.2 is not a loopback address on this host", bindable)
+    /** Prefer the second IPv4 loopback on Linux. On macOS use IPv6 loopback, without changing lo0. */
+    private fun secondLoopback(): InetAddress {
+        val address = listOf("127.0.0.2", "::1").map(InetAddress::getByName).firstOrNull { candidate ->
+            candidate != loopback && candidate.isLoopbackAddress &&
+                runCatching { Socket().use { it.bind(InetSocketAddress(candidate, 0)) } }.isSuccess
+        }
+        org.junit.Assume.assumeTrue("No distinct IPv4 or IPv6 loopback address is available", address != null)
+        return checkNotNull(address)
     }
 
     @Before
@@ -103,7 +104,9 @@ class PairingCoordinatorCrossedTest {
             val socket = Socket()
             try {
                 socket.bind(InetSocketAddress(from, 0))
-                socket.connect(InetSocketAddress(loopback, port), 5_000)
+                // PairingCoordinator binds its listener on both families.
+                val destination = if (from is Inet6Address) from else loopback
+                socket.connect(InetSocketAddress(destination, port), 5_000)
                 socket.soTimeout = 5_000
                 return socket
             } catch (e: java.net.ConnectException) {
@@ -143,7 +146,7 @@ class PairingCoordinatorCrossedTest {
      */
     @Test
     fun aSpoofedCrossedOfferDuringTheAllowWaitLeavesTheUsersPairingAlone() {
-        assumeSecondLoopback()
+        val spooferAddress = secondLoopback()
         val macId = "00000000-0000-4000-8000-00000000000a"
         val lower = "00000000-0000-4000-8000-000000000001"
         ServerSocket(0, 8, loopback).use { mac ->
@@ -191,7 +194,7 @@ class PairingCoordinatorCrossedTest {
      */
     @Test
     fun aSpoofedOfferWhileArmedDuringTheAllowWaitIsBusyAndTheUsersPairingGoesOn() {
-        assumeSecondLoopback()
+        val spooferAddress = secondLoopback()
         val macId = "00000000-0000-4000-8000-00000000000a"
         ServerSocket(0, 8, loopback).use { mac ->
             val phone = phone("ffffffff-ffff-4fff-bfff-ffffffffffff")

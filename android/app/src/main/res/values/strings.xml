@@ -335,9 +335,11 @@
     <string name="clipboard_files_title">Copy images and files</string>
     <string name="clipboard_files_detail">Images, videos, files and long text. Big items move when you paste.</string>
     <!-- Clipboard > Send a fresh screenshot: Send copied item sends a screenshot from the last minute -->
-    <string name="screenshot_send_title">Send a fresh screenshot</string>
-    <string name="screenshot_send_detail">If you took a screenshot in the last minute, Send copied item sends it</string>
+    <string name="screenshot_send_title">Show Send last screen capture</string>
+    <string name="screenshot_send_detail">Add a separate notification action for your latest screenshot or screen recording</string>
     <!-- Clipboard > Send screenshots automatically: new screenshots go to the selected Mac -->
+    <string name="screen_capture_send">Send last capture to %1$s</string>
+    <string name="screen_capture_missing">No accessible screenshot or screen recording was found</string>
     <string name="screenshot_auto_title">Send screenshots automatically</string>
     <string name="screenshot_auto_detail">New screenshots go to the selected Mac through Files. Allow access to all photos.</string>
     <string name="screenshot_sent">Sent screenshot to %1$s</string>

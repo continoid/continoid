@@ -102,7 +102,7 @@ private const val MEDIA_PAGE = 120
 private val DOCUMENTS_URI: Uri get() = DocumentsContract.buildDocumentUri(PlacesStore.EXTERNAL_STORAGE_AUTHORITY, "primary:Documents")
 
 @Composable
-fun rememberAttachUi(pairing: PairingCoordinator, snackbar: SnackbarHostState): AttachUi {
+fun rememberAttachUi(pairing: PairingCoordinator, snackbar: SnackbarHostState, settings: ContinoidSettingsState): AttachUi {
     val context = LocalContext.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
@@ -151,9 +151,10 @@ fun rememberAttachUi(pairing: PairingCoordinator, snackbar: SnackbarHostState): 
         }
     }
 
-    val targets = remember(connections, trustedTargets, routingRevision) {
+    val targets = remember(connections, trustedTargets, routingRevision, settings.globalFeatures, settings.deviceFeatures) {
         dev.continoid.android.ui.destinationChoices(context, pairing, ContinoidFeature.FILES).map {
-            AttachTarget(it.deviceId, it.name, it.available, it.detail, it.suggested)
+            AttachTarget(it.deviceId, it.name, it.available, it.detail, it.suggested,
+                canWait = pairing.canQueueOfflineFiles(it.deviceId))
         }
     }
 
@@ -249,6 +250,7 @@ fun rememberAttachUi(pairing: PairingCoordinator, snackbar: SnackbarHostState): 
         targetId = targetId,
         extraSelectionCount = browsedFiles.size + if (browsedFolder != null) 1 else 0,
         submitting = draft.submitting,
+        hasBrowsedFolder = browsedFolder != null,
     )
 
     fun openSettings() {
@@ -293,8 +295,9 @@ fun rememberAttachUi(pairing: PairingCoordinator, snackbar: SnackbarHostState): 
         pickTarget = { if (draftStore.target(it)) preferences.lastTarget = it },
         send = send@{
             val deviceId = targetId
-            if (deviceId == null || pairing.connections.value.none { it.deviceId == deviceId } ||
-                !pairing.isFeatureAvailable(ContinoidFeature.FILES, deviceId)) {
+            val waitForDevice = target?.canWait == true
+            if (deviceId == null || (!waitForDevice && (pairing.connections.value.none { it.deviceId == deviceId } ||
+                !pairing.isFeatureAvailable(ContinoidFeature.FILES, deviceId)))) {
                 say(context.getString(R.string.destination_unavailable))
                 return@send
             }
@@ -321,6 +324,24 @@ fun rememberAttachUi(pairing: PairingCoordinator, snackbar: SnackbarHostState): 
                 sending.selection.filter { it.startsWith(AttachKeys.FOLDER) }.forEach { key ->
                     add(FolderSource.Place(key.removePrefix(AttachKeys.FOLDER)) to key)
                 }
+            }
+            if (waitForDevice) {
+                if (folderRequests.isNotEmpty() || allFiles.isEmpty() || selectedFiles.size != sending.selection.size ||
+                    !draftStore.beginSubmission(allFiles, emptyList())) {
+                    say(context.getString(R.string.waiting_file_failed))
+                    return@send
+                }
+                scope.launch(kotlinx.coroutines.NonCancellable) {
+                    val accepted = pairing.queueOfflineFiles(allFiles.map(Uri::parse), deviceId)
+                    if (draftStore.submissionFinished() && accepted) {
+                        draftStore.cancel()
+                        preferences.lastTarget = deviceId
+                        say(context.getString(R.string.waiting_file_accepted, target.name))
+                    } else {
+                        say(context.getString(R.string.waiting_file_failed))
+                    }
+                }
+                return@send
             }
             val treeUris = folderRequests.mapNotNull { (source, _) -> (source as? FolderSource.Tree)?.treeUri }
             if (!draftStore.beginSubmission(allFiles, treeUris)) {

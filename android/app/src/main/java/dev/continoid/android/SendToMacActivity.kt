@@ -111,7 +111,8 @@ class SendToMacModel(application: Application) : AndroidViewModel(application) {
         val feature = content?.feature ?: ContinoidFeature.LINKS
         mutableMacs.value = pairing.trustedDevices.value.filterNot { it.isAgent }.map { device ->
             ShareMac(device.id, device.name, pairing.shareSessionId(device.id),
-                pairing.isFeatureAvailable(feature, device.id), pairing.sharePresence(device.id))
+                pairing.isFeatureAvailable(feature, device.id), pairing.sharePresence(device.id),
+                canWait = feature == ContinoidFeature.FILES && pairing.canQueueOfflineFiles(device.id))
         }.sortedWith(compareByDescending<ShareMac> { it.presence?.activeAge(SystemClock.elapsedRealtime()) != null }.thenBy { it.name })
     }
 
@@ -119,7 +120,7 @@ class SendToMacModel(application: Application) : AndroidViewModel(application) {
     fun change() { refresh(); mutableFlow.value = flow.value.change() }
     fun cancel() { mutableFlow.value = flow.value.cancel() }
 
-    fun send() {
+    fun send(shown: ShareMac? = null) {
         val shared = content ?: return
         if (!app.isPrimaryUser || !app.isContinoidEnabled) {
             mutableFlow.value = flow.value.copy(phase = SharePhase.FAILED, message = app.getString(R.string.share_app_off))
@@ -134,6 +135,26 @@ class SendToMacModel(application: Application) : AndroidViewModel(application) {
             if (state.phase == SharePhase.FAILED || state.phase == SharePhase.CHOOSING) state.copy(sessionId = macs.value.firstOrNull { it.id == state.target }?.sessionId) else state
         }
         val target = macs.value.firstOrNull { it.id == before.target }
+        if (before.phase == SharePhase.CHOOSING || before.phase == SharePhase.FAILED) {
+            if (shown == null || !before.matchesChoice(shown, target)) {
+                mutableFlow.value = before.change().copy(message = app.getString(R.string.destination_unavailable))
+                return
+            }
+        }
+        if (target?.canWait == true && before.phase == SharePhase.CHOOSING && remainingFiles.isNotEmpty()) {
+            mutableFlow.value = before.copy(phase = SharePhase.SENDING, message = null)
+            viewModelScope.launch {
+                val queued = pairing.queueOfflineFiles(remainingFiles, target.id)
+                if (queued) {
+                    remainingFiles = emptyList()
+                    app.settings.setLastSharedMac(target.id)
+                }
+                val message = if (queued) app.getString(R.string.waiting_file_accepted, target.name)
+                    else app.getString(R.string.waiting_file_failed)
+                mutableFlow.value = flow.value.finishStaging(queued, message)
+            }
+            return
+        }
         val unavailable = app.getString(when {
             target?.sessionId == null -> R.string.share_disconnected
             target?.allowed != true -> R.string.share_not_allowed

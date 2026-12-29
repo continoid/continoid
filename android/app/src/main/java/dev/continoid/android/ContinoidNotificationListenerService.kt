@@ -53,8 +53,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
     private val notificationStateLock = Any()
     private val pendingCallPosts = mutableMapOf<String, Runnable>()
     private val forwardedNotificationIds = mutableSetOf<String>()
-    private val smsLookupGenerations = mutableMapOf<String, Long>()
-    private var nextSmsLookupGeneration = 0L
+    private val smsLookups = SmsLookupTracker()
     private val phoneCallStateObserver = PhoneCallStateObserver(this, ::onPhoneCallStateChanged)
     private val callLifecycle = CallLifecycle(
         scheduler = { delayMs, task ->
@@ -81,7 +80,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
         activeCallControlsById.clear()
         callLifecycle.clear()
         val pending = synchronized(notificationStateLock) {
-            smsLookupGenerations.clear()
+            smsLookups.disconnect()
             pendingCallPosts.values.toList().also { pendingCallPosts.clear() }
         }
         pending.forEach(mainHandler::removeCallbacks)
@@ -101,18 +100,16 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
     }
 
     private fun beginSmsLookup(notificationId: String): Long = synchronized(notificationStateLock) {
-        val generation = ++nextSmsLookupGeneration
-        smsLookupGenerations[notificationId] = generation
-        generation
+        smsLookups.begin(notificationId)
     }
 
     private fun isCurrentSmsLookup(notificationId: String, generation: Long): Boolean = synchronized(notificationStateLock) {
-        smsLookupGenerations[notificationId] == generation
+        activeService?.get() === this && smsLookups[notificationId] == generation
     }
 
     private fun invalidateSmsLookup(notificationId: String) {
         synchronized(notificationStateLock) {
-            smsLookupGenerations.remove(notificationId)
+            smsLookups.remove(notificationId)
         }
     }
 
@@ -173,7 +170,8 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
             .forEach { forwardedNotifications.record(notificationToken(it.key), it.key, it.packageName) }
         // Removals are not delivered while unbound, so retract anything that disappeared meanwhile.
         retractStaleForwardedNotifications(active.mapTo(mutableSetOf()) { notificationToken(it.key) })
-        submitSmsLookup { runCatching { restoreSmsTargets(active) } }
+        val epoch = synchronized(notificationStateLock) { smsLookups.epoch }
+        submitSmsLookup { runCatching { restoreSmsTargets(active, epoch) } }
         updateTelephonyCallback()
         refreshActiveCallNotifications()
         // Media sessions are readable now: pick up what is already playing.
@@ -190,11 +188,14 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        synchronized(notificationStateLock) {
+            if (activeService?.get() === this) activeService = null
+            smsLookups.disconnect()
+        }
         runCatching { (application as ContinoidApplication).pairing.callQuietNotificationsDisconnected() }
         unregisterTelephonyCallback()
         restoreAllCallAudio()
         audioPlatform.stopObserving()
-        if (activeService?.get() === this) activeService = null
         super.onListenerDisconnected()
         // The system can unbind a listener (process trim, OEM battery policy) without rebinding it.
         // A revoked listener stays unbound: the platform only rebinds approved components.
@@ -375,7 +376,9 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
                     messageTime = notification.`when`, replyToken = replyToken, markReadToken = markReadToken,
                 )
                 val recorded = synchronized(notificationStateLock) {
-                    if (smsLookupGenerations[notificationId] == smsGeneration && forwardedNotifications.systemKey(notificationId) == sbn.key) {
+                    if (activeService?.get() === this && smsLookups[notificationId] == smsGeneration &&
+                        forwardedNotifications.systemKey(notificationId) == sbn.key &&
+                        continoid.isContinoidEnabled && continoid.settings.isNotificationApplicationEnabled(sbn.packageName)) {
                         dev.continoid.android.sms.SmsNotificationTargets.record(target)
                         true
                     } else {
@@ -543,7 +546,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
      * Mac can still answer them and mark them read (sms.mark_read). Seen live: after an update the
      * phone answered not_shown for a notification still on screen. Nothing is forwarded again.
      */
-    private fun restoreSmsTargets(active: List<StatusBarNotification>) {
+    private fun restoreSmsTargets(active: List<StatusBarNotification>, epoch: Long) {
         val continoid = application as ContinoidApplication
         val skipped = when {
             !continoid.isPrimaryUser -> "user"
@@ -566,19 +569,17 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
             val notificationId = notificationToken(sbn.key)
             // Keep any existing lookup generation untouched so a pending onNotificationPosted forward is not invalidated.
             val lookupGuard = synchronized(notificationStateLock) {
-                if (activeService?.get() !== this ||
+                if (activeService?.get() !== this || smsLookups.epoch != epoch ||
                     forwardedNotifications.systemKey(notificationId) != sbn.key ||
                     dev.continoid.android.sms.SmsNotificationTargets.get(notificationId) != null
                 ) {
                     null
                 } else {
-                    val existing = smsLookupGenerations[notificationId]
+                    val existing = smsLookups[notificationId]
                     if (existing != null) {
                         existing to false
                     } else {
-                        val generated = ++nextSmsLookupGeneration
-                        smsLookupGenerations[notificationId] = generated
-                        generated to true
+                        smsLookups.begin(notificationId) to true
                     }
                 }
             } ?: return@forEach
@@ -592,7 +593,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
                     val stillCurrent = synchronized(notificationStateLock) {
                         activeService?.get() === this &&
                             forwardedNotifications.systemKey(notificationId) == sbn.key &&
-                            smsLookupGenerations[notificationId] == expectedGeneration &&
+                            smsLookups[notificationId] == expectedGeneration &&
                             dev.continoid.android.sms.SmsNotificationTargets.get(notificationId) == null
                     }
                     if (!stillCurrent) return@synchronized null
@@ -610,7 +611,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
                 val recorded = synchronized(notificationStateLock) {
                     if (activeService?.get() === this &&
                         forwardedNotifications.systemKey(notificationId) == sbn.key &&
-                        smsLookupGenerations[notificationId] == expectedGeneration &&
+                        smsLookups[notificationId] == expectedGeneration &&
                         dev.continoid.android.sms.SmsNotificationTargets.get(notificationId) == null &&
                         continoid.isPrimaryUser && continoid.isContinoidEnabled && continoid.settings.smsOn()
                     ) {
@@ -633,8 +634,8 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
             } finally {
                 if (allocatedGeneration) {
                     synchronized(notificationStateLock) {
-                        if (smsLookupGenerations[notificationId] == expectedGeneration) {
-                            smsLookupGenerations.remove(notificationId)
+                        if (smsLookups[notificationId] == expectedGeneration) {
+                            smsLookups.remove(notificationId)
                         }
                     }
                 }
@@ -810,7 +811,9 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
     private fun retractStaleForwardedNotifications(activeNotificationIds: Set<String>) {
         val continoid = application as ContinoidApplication
         continoid.pairing.reconcileNotificationRoutes(activeNotificationIds, callLifecycle::isTrackedId)
-        val tracked = synchronized(notificationStateLock) { forwardedNotificationIds + pendingCallPosts.keys }
+        val tracked = synchronized(notificationStateLock) {
+            forwardedNotificationIds + pendingCallPosts.keys + smsLookups.takeReconciliationIds()
+        } + dev.continoid.android.sms.SmsNotificationTargets.all().map { it.notificationId }
         staleForwardedNotificationIds(tracked, activeNotificationIds).forEach { notificationId ->
             // A call's id stays after a re-key, so compare its current key; its end is decided by the lifecycle.
             if (callLifecycle.isTrackedId(notificationId)) {
@@ -823,6 +826,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
             forwardedNotifications.systemKey(notificationId)?.let(forwardedNotifications::removeSystemKey)
             cancelPendingCallPost(notificationId)
             invalidateSmsLookup(notificationId)
+            dev.continoid.android.sms.SmsNotificationTargets.remove(notificationId)
             removeActions(notificationId)
             if (
                 removeForwardedNotificationId(notificationId) &&
@@ -1331,10 +1335,11 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
          */
         fun refreshSmsTargets(waitTimeoutMillis: Long = SMS_TARGET_REFRESH_TIMEOUT_MILLIS) {
             val service = activeService?.get() ?: return
+            val epoch = synchronized(service.notificationStateLock) { service.smsLookups.epoch }
             val future = service.submitSmsLookup {
                 runCatching {
                     val active = runCatching { service.activeNotifications }.getOrNull().orEmpty().filterNot { it.packageName == service.packageName }
-                    service.restoreSmsTargets(active)
+                    service.restoreSmsTargets(active, epoch)
                 }
             } ?: return
             if (waitTimeoutMillis > 0 && Looper.myLooper() != Looper.getMainLooper()) {
@@ -1760,6 +1765,28 @@ internal class ForwardedNotificationRegistry(
         notificationIds.forEach(entriesByNotificationId::remove)
         return notificationIds
     }
+}
+
+/** Guarded by notificationStateLock. A rebind can reuse the same service and system keys. */
+internal class SmsLookupTracker {
+    private val generations = mutableMapOf<String, Long>()
+    private val interrupted = mutableSetOf<String>()
+    private var next = 0L
+    var epoch = 0L
+        private set
+
+    fun begin(id: String): Long = (++next).also { generations[id] = it }
+    operator fun get(id: String): Long? = generations[id]
+    fun remove(id: String) {
+        generations.remove(id)
+        interrupted.remove(id)
+    }
+    fun disconnect() {
+        epoch++
+        interrupted.addAll(generations.keys)
+        generations.clear()
+    }
+    fun takeReconciliationIds(): Set<String> = (interrupted + generations.keys).also { interrupted.clear() }
 }
 
 internal fun staleForwardedNotificationIds(

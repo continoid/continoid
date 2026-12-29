@@ -7,4 +7,5 @@
     <cache-path
         name="camera"
         path="camera/" />
+    <files-path name="waiting_files" path="waiting-file-sends/" />
 </paths>

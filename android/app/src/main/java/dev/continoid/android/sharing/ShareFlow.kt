@@ -8,8 +8,10 @@ data class ShareMac(
     val sessionId: String?,
     val allowed: Boolean,
     val presence: ObservedPresence? = null,
+    val canWait: Boolean = false,
 ) {
     val eligible: Boolean get() = sessionId != null && allowed
+    val selectable: Boolean get() = eligible || canWait
 }
 
 /** Caller supplies trusted Macs only. No wall clock or selected-device preference is used. */
@@ -35,8 +37,13 @@ data class ShareFlow(
         }
     }
 
-    fun choose(mac: ShareMac): ShareFlow = if (phase == SharePhase.CHOOSING && mac.eligible)
-        copy(target = mac.id, sessionId = mac.sessionId) else this
+    fun choose(mac: ShareMac): ShareFlow = if (phase == SharePhase.CHOOSING && mac.selectable)
+        copy(target = mac.id, sessionId = mac.sessionId, message = null) else this
+
+    /** A tap on Send must never silently become consent to store a private copy for later, or vice versa. */
+    fun matchesChoice(shown: ShareMac, current: ShareMac?): Boolean =
+        shown.id == target && shown.selectable && current?.id == shown.id && current.selectable &&
+            current.sessionId == shown.sessionId && current.canWait == shown.canWait
     fun change(): ShareFlow = if (phase in setOf(SharePhase.GRACE, SharePhase.FAILED))
         copy(phase = SharePhase.CHOOSING, message = null) else this
     fun cancel(): ShareFlow = if (phase != SharePhase.SENDING) copy(phase = SharePhase.CANCELLED) else this
@@ -46,6 +53,11 @@ data class ShareFlow(
         return if (mac == null) copy(phase = SharePhase.FAILED, message = unavailable)
             else copy(phase = SharePhase.SENDING, message = null)
     }
+    /** A failed staging attempt retains the selection and requires a new explicit tap, even offline. */
+    fun finishStaging(queued: Boolean, message: String): ShareFlow =
+        if (phase == SharePhase.SENDING && !queued) copy(phase = SharePhase.CHOOSING, message = message)
+        else finish(queued, message)
+
     fun finish(success: Boolean, message: String, parked: Boolean = false): ShareFlow = if (phase == SharePhase.SENDING)
         copy(phase = if (!success) SharePhase.FAILED else if (parked) SharePhase.PARKED else SharePhase.SUCCEEDED, message = message) else this
 }

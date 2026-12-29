@@ -19,6 +19,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StreamModelTest {
+    @Test fun bothFilePickersCanOpenForASingleOfflineMacWithFilePermission() {
+        val rings = deviceRings(listOf(TrustedDevice("a", "Mac")), emptyList(), PairingState.Idle)
+        val target = sendTarget(rings, null)!!
+        assertTrue(canOpenAttachments(target, false) { it == "a" })
+        assertFalse(canOpenAttachments(target, false) { false })
+        assertTrue(canOpenAttachments(target, true) { false })
+        assertFalse(canOpenAttachments(target.copy(trusted = false), false) { true })
+        assertFalse(canOpenAttachments(target.copy(platform = "cli"), true) { true })
+        assertFalse(canOpenAttachments(null, true) { true })
+    }
+
     private val zone = TimeZone.getTimeZone("Asia/Kolkata")
     private val now = Calendar.getInstance(zone).apply {
         set(2026, Calendar.OCTOBER, 25, 9, 41, 0)

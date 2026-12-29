@@ -21,7 +21,14 @@ data class AttachFolder(
     val isDefault: Boolean = false,
 )
 
-data class AttachTarget(val deviceId: String, val name: String, val available: Boolean = true, val detail: String = "", val suggested: Boolean = false)
+data class AttachTarget(
+    val deviceId: String,
+    val name: String,
+    val available: Boolean = true,
+    val detail: String = "",
+    val suggested: Boolean = false,
+    val canWait: Boolean = false,
+)
 
 /** What the photo permission card shows. */
 enum class MediaPrompt {
@@ -54,6 +61,7 @@ data class AttachState(
     val targetId: String? = null,
     val extraSelectionCount: Int = 0,
     val submitting: Boolean = false,
+    val hasBrowsedFolder: Boolean = false,
 ) {
     val target: AttachTarget? get() = targets.firstOrNull { it.deviceId == targetId }
 

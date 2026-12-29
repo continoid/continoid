@@ -31,4 +31,10 @@
     <string name="share_not_allowed">Sharing is turned off for %1$s.</string>
     <string name="share_reconnected">%1$s reconnected. Try again.</string>
     <string name="share_device">device</string>
+    <string name="waiting_file_action">Send when back online</string>
+    <string name="waiting_file_status">Waiting for %1$s · Expires %2$s</string>
+    <string name="waiting_file_interrupted">Send interrupted. Retry to send again.</string>
+    <string name="waiting_file_accepted">Queued for %1$s for up to 24 hours</string>
+    <string name="waiting_file_remove_failed">Couldn’t save the updated queue. Check storage before restarting.</string>
+    <string name="waiting_file_failed">Couldn’t queue these files. Check file access and available storage (1 GB queue limit).</string>
 </resources>

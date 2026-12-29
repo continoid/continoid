@@ -44,7 +44,7 @@ import dev.continoid.android.ui.theme.ContinoidType
 @Composable
 fun SendToMacSheet(
     state: ShareFlow, macs: List<ShareMac>, host: String?, files: Boolean,
-    choose: (String) -> Unit, send: () -> Unit, change: () -> Unit, cancel: () -> Unit,
+    choose: (String) -> Unit, send: (ShareMac) -> Unit, change: () -> Unit, cancel: () -> Unit,
 ) {
     val colors = ContinoidTheme.colors
     val selected = macs.firstOrNull { it.id == state.target }
@@ -67,14 +67,16 @@ fun SendToMacSheet(
                 }
             }
             if (choosing) {
+                state.message?.let { Text(it, style = ContinoidType.bodyText, color = colors.onSurface,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                 Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     macs.forEach { mac ->
                         val chosen = mac.id == state.target
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.surface2)
-                            .selectable(chosen, enabled = mac.eligible, role = Role.RadioButton) { choose(mac.id) }
-                            .padding(14.dp).alpha(if (mac.eligible) 1f else 0.55f),
+                            .selectable(chosen, enabled = mac.selectable, role = Role.RadioButton) { choose(mac.id) }
+                            .padding(14.dp).alpha(if (mac.selectable) 1f else 0.55f),
                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = chosen, onClick = null, enabled = mac.eligible)
+                            RadioButton(selected = chosen, onClick = null, enabled = mac.selectable)
                             Column(Modifier.weight(1f)) {
                                 Text(mac.name, style = ContinoidType.itemTitle, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 val label = when {
@@ -88,7 +90,7 @@ fun SendToMacSheet(
                         }
                     }
                 }
-                if (macs.none { it.eligible }) Text(stringResource(R.string.share_no_mac), style = ContinoidType.bodyText, color = colors.onSurfaceVariant)
+                if (macs.none { it.selectable }) Text(stringResource(R.string.share_no_mac), style = ContinoidType.bodyText, color = colors.onSurfaceVariant)
             } else {
                 val text = when (state.phase) {
                     SharePhase.GRACE -> stringResource(R.string.share_sending_soon)
@@ -110,22 +112,23 @@ fun SendToMacSheet(
                 when (state.phase) {
                     SharePhase.CHOOSING -> {
                         OutlinePillButton(stringResource(R.string.action_cancel), null, cancel)
-                        PrimaryButton(stringResource(R.string.share_send), null, send, enabled = selected?.eligible == true,
+                        PrimaryButton(stringResource(if (selected?.canWait == true) R.string.waiting_file_action else R.string.share_send),
+                            null, { selected?.let(send) }, enabled = selected?.selectable == true,
                             height = 48.dp, textStyle = ContinoidType.label)
                     }
                     SharePhase.GRACE -> {
                         OutlinePillButton(stringResource(R.string.action_cancel), null, cancel)
-                        if (macs.any { it.eligible && it.id != state.target }) OutlinePillButton(stringResource(R.string.share_change), null, change)
+                        if (macs.any { it.selectable && it.id != state.target }) OutlinePillButton(stringResource(R.string.share_change), null, change)
                     }
                     SharePhase.FAILED -> if (state.target == null) {
                         OutlinePillButton(stringResource(R.string.action_close), null, cancel)
                     } else {
-                        if (macs.any { it.eligible && it.id != state.target }) {
+                        if (macs.any { it.selectable && it.id != state.target }) {
                             OutlinePillButton(stringResource(R.string.share_another), null, change, modifier = Modifier.weight(1f))
                         } else {
                             OutlinePillButton(stringResource(R.string.action_close), null, cancel)
                         }
-                        PrimaryButton(stringResource(R.string.share_retry), null, send, enabled = selected?.eligible == true,
+                        PrimaryButton(stringResource(R.string.share_retry), null, { selected?.let(send) }, enabled = selected?.eligible == true,
                             height = 48.dp, textStyle = ContinoidType.label)
                     }
                     SharePhase.SENDING -> Unit

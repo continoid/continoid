@@ -138,8 +138,8 @@ phones. Phone screenshots arrive in the Mac’s normal receive folder.
 - **Images and files:** with **Copy images and files** on in Settings > Sharing > Clipboard, copied images,
   videos and files move when you paste. This works between two Continoid edition apps. With
   the original Continoid only text up to 32 KiB moves.
-- **Fresh screenshot:** if you took a screenshot in the last minute, **Send copied item** sends
-  it instead. This needs access to all photos.
+- **Last screen capture:** expand the Android connection notification and tap **Send last capture to** followed by the Mac’s name
+  to send your latest accessible screenshot or screen recording as a file. Android may ask for photo and video access.
 
 Anything marked sensitive (for example by a password manager) is not sent.
 
@@ -149,7 +149,7 @@ actions open the item on this phone: Call fills the dialler for you to confirm,
 and Email opens a draft. They do not send the item to a linked device.
 
 Android limits background clipboard access. When the type is unknown, the
-notification keeps **Send copied item** only. Sensitive items and short code-like
+notification hides the actions that depend on its type. Sensitive items and short code-like
 numbers get no local action. On a local-action tap, Continoid reads the clipboard
 again with input focus; if it changed, the old action is refused. Clipboard text
 is not shown in the notification or stored for these actions.
@@ -179,6 +179,11 @@ is not shown in the notification or stored for these actions.
   into another app. Photos you take independently on your device stay off the Mac clipboard.
 - Open **Files > More options** to set copy and download quality and what happens when you drop
   files on the menu bar icon. To adjust a single transfer, use the send window or Tray.
+
+When a paired device is offline, choose it in the file picker and select **Send when back online**.
+The send waits up to 24 hours and survives an app restart. Open Transfers to see the expiry or cancel it.
+The Mac checks the selection again before sending. If a file changed, choose it again to approve the new version.
+Android can also queue from its Share sheet and keeps private copies of up to 50 files, with a 1 GB total limit.
 
 ## Send from your browser
 
@@ -448,7 +453,7 @@ What the optional permissions are for:
 | SMS | Text messages: your conversations on the Mac and sending replies (only if you turn it on) |
 | Contacts | Text messages: names instead of numbers, and finding a contact for a new message |
 | Phone | Call status and Answer, Decline, Hang Up (only if you turn on Call status and controls); choosing the SIM for Text messages on a dual-SIM phone |
-| Photos | Sending a fresh screenshot (needs all photos) |
+| Photos | Sending the latest accessible screen capture or automatically sharing new screenshots |
 | Battery optimisation | Staying connected while the phone sleeps |
 | Install unknown apps | Installing Continoid's own updates |
 | Companion link (Bluetooth dialog) | Android 15+ code access |

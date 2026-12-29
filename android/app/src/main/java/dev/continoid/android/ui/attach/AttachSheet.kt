@@ -96,7 +96,7 @@ fun AttachSheetContent(state: AttachState, actions: AttachActions, modifier: Mod
     Column(modifier.fillMaxWidth().height(640.dp).onPreviewKeyEvent { selection.escape(it.nativeKeyEvent) }) {
         AttachHeader(state, actions)
         if (state.targets.size != 1 || state.target?.available != true) dev.continoid.android.ui.DeviceDestinationList(
-            state.targets.map { dev.continoid.android.ui.DeviceDestination(it.deviceId, it.name, it.available, it.detail, it.suggested) },
+            state.targets.map { dev.continoid.android.ui.DeviceDestination(it.deviceId, it.name, it.available || it.canWait, it.detail, it.suggested) },
             state.targetId, actions.pickTarget,
             Modifier.fillMaxWidth().heightIn(max = 180.dp).padding(horizontal = 16.dp, vertical = 8.dp),
             enabled = !state.submitting,
@@ -480,9 +480,13 @@ private fun SendBar(state: AttachState, actions: AttachActions) {
         val label = when {
             state.submitting -> stringResource(R.string.attach_draft_preparing)
             count == 0 -> stringResource(R.string.attach_send_none)
+            state.target?.canWait == true -> stringResource(R.string.waiting_file_action)
             state.selectedBytes > 0 -> pluralStringResource(R.plurals.attach_send_count_size, count, count, Formatter.formatShortFileSize(context, state.selectedBytes))
             else -> pluralStringResource(R.plurals.attach_send_count, count, count)
         }
-        PrimaryButton(label, ContinoidIcons.Send, actions.send, enabled = !state.submitting && count > 0 && state.target?.available == true, height = 48.dp, textStyle = ContinoidType.label)
+        val canWait = state.target?.canWait == true && state.selectedFolders == 0 && !state.hasBrowsedFolder
+        PrimaryButton(label, ContinoidIcons.Send, actions.send,
+            enabled = !state.submitting && count > 0 && (state.target?.available == true || canWait),
+            height = 48.dp, textStyle = ContinoidType.label)
     }
 }

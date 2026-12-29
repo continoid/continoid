@@ -136,6 +136,12 @@ fun sendTarget(rings: List<DeviceRing>, pickedId: String?): DeviceRing? {
         ?: targets.firstOrNull()
 }
 
+/** A trusted offline Mac can accept a queued selection even though no live features are available. */
+internal fun canOpenAttachments(ring: DeviceRing?, onlineFiles: Boolean, canWait: (String) -> Boolean): Boolean {
+    val id = ring?.deviceId ?: return false
+    return ring.trusted && !ring.isAgent && (onlineFiles || canWait(id))
+}
+
 /** The filters on Activity. */
 enum class StreamFilter(val category: ActivityCategory?) {
     ALL(null),

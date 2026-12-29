@@ -113,6 +113,12 @@ class ContinoidConnectionService : Service() {
             }
         }
         serviceScope.launch { continoid.pairing.connections.collect { refreshNotification() } }
+        // Switching between two connected Macs does not change the connection list.
+        serviceScope.launch {
+            continoid.pairing.state.map { it as? PairingState.Connected }.distinctUntilChanged().collect {
+                refreshNotification(NotificationUrgency.IMMEDIATE)
+            }
+        }
         serviceScope.launch { continoid.clipboardContext.action.collect { refreshNotification() } }
         serviceScope.launch { continoid.pairing.fileTransfers.collect(::updateTransferNotifications) }
         FolderNotifier.ensureChannels(this)
@@ -386,14 +392,25 @@ class ContinoidConnectionService : Service() {
         }
         val continoid = application as ContinoidApplication
         val pairing = continoid.pairing
-        val connectedDeviceId = (pairing.state.value as? PairingState.Connected)?.deviceId
+        val connected = pairing.state.value as? PairingState.Connected
+        val connectedDeviceId = connected?.deviceId
         if (continoid.settings.state.value.clipboardNotificationEnabled &&
             connectedDeviceId != null && pairing.isFeatureAvailable(ContinoidFeature.CLIPBOARD)) {
             val action = continoid.clipboardContext.action.value
             val pendingLocal = localClipboardPendingIntent(action, captureIntent)
+            val capture = if (continoid.settings.state.value.screenshotSendEnabled &&
+                pairing.isFeatureAvailable(ContinoidFeature.FILES, connectedDeviceId)) {
+                PendingIntent.getActivity(
+                    this, 8, Intent(captureIntent).setAction(ClipboardCaptureActivity.ACTION_SEND_SCREEN_CAPTURE)
+                        .setData(android.net.Uri.Builder().scheme("continoid").authority("screen-capture").appendPath(connectedDeviceId).build())
+                        .putExtra(ClipboardCaptureActivity.EXTRA_DEVICE_ID, connectedDeviceId),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+            } else null
             notification.clipboardControls(
                 this, status, pendingCapture, pendingLocal, action?.kind,
                 customLayouts = customNotificationLayoutsAllowed(System.currentTimeMillis(), firstInstallTime, lastUpdateTime),
+                screenCapture = capture?.let { ScreenCaptureAction(connected.peerName, it) },
             )
         } else localClipboardPendingIntent(null, captureIntent)
         return notification.build()
@@ -543,30 +560,18 @@ class ContinoidConnectionService : Service() {
 }
 
 class ClipboardCaptureActivity : Activity() {
-    /** onResume runs again when the photo access dialog closes: send once. */
     private var started = false
-
-    /** The clip read before asking for photo access, sent once the answer is in. */
-    private var waitingForPhotos: Pair<LocalClip?, Long>? = null
-    private var waitingForPhotosAfterRestore = false
-    private var waitingForPhotosTimestamp = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setDimAmount(0f)
-        if (savedInstanceState?.getBoolean(KEY_WAITING_FOR_PHOTOS, false) == true) {
-            started = true
-            waitingForPhotosAfterRestore = true
-            waitingForPhotosTimestamp = savedInstanceState.getLong(KEY_WAITING_TIMESTAMP, 0L)
-        }
+        started = savedInstanceState?.getBoolean(KEY_WAITING_FOR_PHOTOS) == true
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        val pending = waitingForPhotos
-        if (pending != null || waitingForPhotosAfterRestore) {
+        if (started && intent?.action == ACTION_SEND_SCREEN_CAPTURE) {
             outState.putBoolean(KEY_WAITING_FOR_PHOTOS, true)
-            outState.putLong(KEY_WAITING_TIMESTAMP, pending?.second ?: waitingForPhotosTimestamp)
         }
     }
 
@@ -581,7 +586,7 @@ class ClipboardCaptureActivity : Activity() {
         internal const val EXTRA_CONTEXT_FINGERPRINT = "dev.continoid.android.extra.CONTEXT_FINGERPRINT"
         private const val REQUEST_PHOTOS = 7_301
         private const val KEY_WAITING_FOR_PHOTOS = "waiting_for_photos"
-        private const val KEY_WAITING_TIMESTAMP = "waiting_timestamp"
+        internal const val ACTION_SEND_SCREEN_CAPTURE = "dev.continoid.android.SEND_SCREEN_CAPTURE"
     }
 
     private var gate: FocusGatedRun? = null
@@ -600,6 +605,26 @@ class ClipboardCaptureActivity : Activity() {
         super.onResume()
         if (started) return
         started = true
+        if (intent?.action == ACTION_SEND_SCREEN_CAPTURE) {
+            val app = application as ContinoidApplication
+            val recipient = intent?.getStringExtra(EXTRA_DEVICE_ID)
+            if (!app.isContinoidEnabled || recipient == null || app.pairing.captureRecipient() != recipient) {
+                Toast.makeText(this, R.string.destination_unavailable, Toast.LENGTH_LONG).show()
+                close()
+                return
+            }
+            val permissions = PhotoPermissions.request.filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+                .filterNot { android.os.Build.VERSION.SDK_INT >= 34 && it == android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED }.toMutableList()
+            if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                permissions += android.Manifest.permission.READ_MEDIA_VIDEO
+            }
+            if (permissions.isEmpty()) sendScreenCapture() else {
+                if (android.os.Build.VERSION.SDK_INT >= 34) permissions += android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                requestPermissions(permissions.toTypedArray(), REQUEST_PHOTOS)
+            }
+            return
+        }
         // Clipboard access is allowed only to the app with input focus. From the Quick Settings tile
         // the shade is still collapsing after onResume, so wait for window focus (1.5 s fallback).
         gate = FocusGatedRun(Handler(Looper.getMainLooper())) {
@@ -617,16 +642,9 @@ class ClipboardCaptureActivity : Activity() {
                 close()
                 return@FocusGatedRun
             }
-            val clip = pairing.readClipForManualSend()
-            val timestamp = readClipTimestamp(this)
-            if (photoAccessNeeded()) {
-                // Send a fresh screenshot is on (the default) and has never had photo access: ask once,
-                // on this tap, then send.
-                waitingForPhotos = clip to timestamp
-                requestPermissions(PhotoPermissions.request, REQUEST_PHOTOS)
-                return@FocusGatedRun
-            }
-            send(clip, timestamp)
+            val deviceId = intent?.getStringExtra(EXTRA_DEVICE_ID)?.takeIf { it.isNotBlank() }
+            sendClipboard(applicationContext, pairing, pairing.readClipForManualSend(deviceId), deviceId)
+            close()
         }.also { it.arm() }
         // Focus may already be here by the time onResume runs.
         if (hasWindowFocus()) gate?.onWindowFocusChanged(true)
@@ -651,63 +669,17 @@ class ClipboardCaptureActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != REQUEST_PHOTOS) return
-        val restored = waitingForPhotosAfterRestore
-        waitingForPhotosAfterRestore = false
-        val pending = waitingForPhotos
-        waitingForPhotos = null
-        if (pending == null && !restored) return close()
-        when (PhotoPermissions.access(this)) {
-            PhotoAccess.FULL -> Unit
-            PhotoAccess.PARTIAL -> turnScreenshotsOff(R.string.screenshot_off_partial)
-            PhotoAccess.NONE -> turnScreenshotsOff(R.string.screenshot_off_denied)
-        }
-        if (pending != null) {
-            send(pending.first, pending.second)
-            return
-        }
-        val timestamp = waitingForPhotosTimestamp
-        gate?.cancel()
-        gate = FocusGatedRun(Handler(Looper.getMainLooper())) {
-            val clip = (application as ContinoidApplication).pairing.readClipForManualSend()
-            send(clip, timestamp)
-        }.also { it.arm() }
-        if (hasWindowFocus()) gate?.onWindowFocusChanged(true)
+        if (requestCode == REQUEST_PHOTOS) sendScreenCapture()
     }
 
-    /** True when photo access should be asked for now. Selected photos only cannot see new screenshots: the setting goes off. */
-    private fun photoAccessNeeded(): Boolean {
+    private fun sendScreenCapture() {
         val app = application as ContinoidApplication
-        if (!app.settings.state.value.screenshotSendEnabled || !app.pairing.clipboardOffersAvailable()) return false
-        return when (PhotoPermissions.access(this)) {
-            PhotoAccess.FULL -> false
-            PhotoAccess.PARTIAL -> {
-                turnScreenshotsOff(R.string.screenshot_off_partial)
-                false
-            }
-            PhotoAccess.NONE -> true
-        }
-    }
-
-    private fun turnScreenshotsOff(reason: Int) {
-        (application as ContinoidApplication).settings.setScreenshotSendEnabled(false)
-        Toast.makeText(applicationContext, reason, Toast.LENGTH_LONG).show()
-    }
-
-    private fun send(clip: LocalClip?, timestamp: Long) {
-        val pairing = (application as ContinoidApplication).pairing
-        val appContext = applicationContext
-        val main = Handler(Looper.getMainLooper())
-        val deviceId = intent?.getStringExtra(EXTRA_DEVICE_ID)?.takeIf { it.isNotBlank() }
-        pairing.sendCopiedItem(timestamp, deviceId = deviceId, sendClipboard = { sendClipboard(appContext, pairing, clip, deviceId) }) { result, peerName ->
-            main.post {
-                val message = if (result == ClipboardSendResult.DELIVERED) {
-                    appContext.getString(R.string.screenshot_sent, peerName)
-                } else {
-                    sendResultMessage(appContext, result)
-                }
-                Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
-            }
+        val deviceId = intent?.getStringExtra(EXTRA_DEVICE_ID)
+        if (deviceId != null && app.isContinoidEnabled && app.pairing.captureRecipient() == deviceId) {
+            val context = applicationContext
+            app.pairing.sendLatestScreenCapture(deviceId) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+        } else {
+            Toast.makeText(this, R.string.destination_unavailable, Toast.LENGTH_LONG).show()
         }
         close()
     }

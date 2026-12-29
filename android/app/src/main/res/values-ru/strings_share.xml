@@ -31,4 +31,10 @@
     <string name="share_not_allowed">Отправка выключена для %1$s.</string>
     <string name="share_reconnected">%1$s подключился заново. Повторите попытку.</string>
     <string name="share_device">устройство</string>
+    <string name="waiting_file_action">Отправить при подключении</string>
+    <string name="waiting_file_status">Ожидание %1$s · До %2$s</string>
+    <string name="waiting_file_interrupted">Отправка прервана. Нажмите «Повторить».</string>
+    <string name="waiting_file_accepted">Файлы для %1$s будут ждать до 24 часов</string>
+    <string name="waiting_file_remove_failed">Не удалось сохранить очередь. Проверьте свободное место перед перезапуском.</string>
+    <string name="waiting_file_failed">Не удалось поставить файлы в очередь. Проверьте доступ и свободное место. Лимит очереди — 1 ГБ.</string>
 </resources>

@@ -108,6 +108,7 @@ data class DeviceState(
     /** Settings sync with this device; null hides the row. */
     val sync: DeviceSyncState? = null,
     val extendedDisplayAvailable: Boolean = false,
+    val canAttach: Boolean = ContinoidFeature.FILES in available,
 )
 
 /** "Sync settings with this device": this side's switch, the global switch, and the other side's. */
@@ -328,7 +329,7 @@ private fun QuickActionGroup(state: DeviceState, actions: DeviceActions) {
     data class Action(val label: Int, val icon: ImageVector, val onClick: () -> Unit)
     val sharing = buildList {
         if (ContinoidFeature.CLIPBOARD in state.available) add(Action(R.string.composer_send_clipboard, ContinoidIcons.ContentPaste, actions.sendClipboard))
-        if (ContinoidFeature.FILES in state.available) add(Action(R.string.home_send_files, ContinoidIcons.AttachFile, actions.sendFile))
+        if (state.canAttach) add(Action(R.string.home_send_files, ContinoidIcons.AttachFile, actions.sendFile))
         if (ContinoidFeature.LINKS in state.available) add(Action(R.string.home_send_link, ContinoidIcons.Link, actions.sendLink))
     }
     val locating = buildList {

@@ -346,8 +346,10 @@
     <string name="clipboard_files_title">Копировать изображения и файлы</string>
     <string name="clipboard_files_detail">Изображения, видео, файлы и длинный текст. Большие объёмы передаются при вставке.</string>
     <!-- Clipboard > Send a fresh screenshot: Send copied item sends a screenshot from the last minute -->
-    <string name="screenshot_send_title">Отправлять свежий скриншот</string>
-    <string name="screenshot_send_detail">Если вы сделали скриншот за последнюю минуту, «Отправить скопированное» отправит его</string>
+    <string name="screenshot_send_title">Показывать отправку снимка или записи экрана</string>
+    <string name="screenshot_send_detail">Добавить в уведомление отдельное действие для последнего снимка или записи экрана</string>
+    <string name="screen_capture_send">Последний снимок или запись → %1$s</string>
+    <string name="screen_capture_missing">Доступный снимок или запись экрана не найдены</string>
     <!-- Clipboard > Send screenshots automatically: new screenshots go to the selected Mac -->
     <string name="screenshot_auto_title">Автоматически отправлять скриншоты</string>
     <string name="screenshot_auto_detail">Новые снимки экрана отправляются на выбранный Mac через функцию «Файлы». Разрешите доступ ко всем фото.</string>

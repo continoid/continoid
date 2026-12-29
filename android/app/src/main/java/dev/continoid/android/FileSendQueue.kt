@@ -28,6 +28,12 @@ internal class FileSendQueue<T> {
         return next
     }
 
+    /** Capture this queue before dispatch. Row cleanup may discard transfer metadata before completion. */
+    fun dispatchNext(start: (String, T, () -> Unit) -> Unit, advance: () -> Unit) {
+        val (id, item) = startNext() ?: return
+        start(id, item) { if (finish(id)) advance() }
+    }
+
     /** Marks the current file as done. Returns false when the ID is not the current file. */
     @Synchronized fun finish(id: String): Boolean {
         if (current != id) return false
