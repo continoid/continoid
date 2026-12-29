@@ -47,6 +47,7 @@ build_swift() {
     CLANG_MODULE_CACHE_PATH="$CACHE_ROOT/clang" \
     SWIFTPM_MODULECACHE_OVERRIDE="$CACHE_ROOT/swift" \
     swift build -c "$CONFIGURATION" --sdk "$SDK_PATH" "$@" \
+      -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
       -Xlinker -platform_version -Xlinker macos -Xlinker 13.0 -Xlinker "$SDK_VERSION"
 }
 if [ -n "$TARGET_ARCH" ]; then
@@ -146,15 +147,20 @@ for binary in "$SPARKLE_VERSIONED/Sparkle" "$SPARKLE_VERSIONED/Autoupdate" \
   "$SPARKLE_VERSIONED/Updater.app/Contents/MacOS/Updater" "$SPARKLE_VERSIONED"/XPCServices/*.xpc/Contents/MacOS/*; do
   [ ! -f "$binary" ] || thin_binary "$binary"
 done
-if ! otool -l "$APP_PATH/Contents/MacOS/ContinoidMac" | grep -q "@executable_path/../Frameworks"; then
-  install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP_PATH/Contents/MacOS/ContinoidMac"
+# The on-device model is optional. A direct load command would make its newer OS
+# requirement apply to every launch, before the runtime availability check can run.
+APP_LIBRARIES=$(otool -L "$APP_PATH/Contents/MacOS/ContinoidMac")
+if printf '%s\n' "$APP_LIBRARIES" | grep -q '/llama\.framework/'; then
+  echo "error: ContinoidMac must load llama only on supported systems" >&2
+  exit 1
+fi
+if ! otool -l "$APP_PATH/Contents/MacOS/ContinoidMac" | grep -Fq 'path @executable_path/../Frameworks '; then
+  echo "error: missing the runtime search path for embedded frameworks" >&2
+  exit 1
 fi
 # llama.cpp (MIT) for the on-device code model, also a SwiftPM binary framework. The release
 # framework is universal; keep only the architectures the app itself was built for.
-LLAMA_FRAMEWORK="$BUILD_PATH/llama.framework"
-if [ ! -d "$LLAMA_FRAMEWORK" ]; then
-  LLAMA_FRAMEWORK=$(find .build/artifacts -path "*macos*/llama.framework" -type d -prune | head -n 1)
-fi
+LLAMA_FRAMEWORK=".build/artifacts/macos/llama/llama.xcframework/macos-arm64_x86_64/llama.framework"
 [ -d "$LLAMA_FRAMEWORK" ] || { echo "llama.framework not found; run swift build first" >&2; exit 1; }
 ditto "$LLAMA_FRAMEWORK" "$APP_PATH/Contents/Frameworks/llama.framework"
 LLAMA_BINARY="$APP_PATH/Contents/Frameworks/llama.framework/Versions/A/llama"

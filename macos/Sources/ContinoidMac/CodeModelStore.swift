@@ -354,6 +354,7 @@ final class CodeModelStore: ObservableObject {
          clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          makeRunner: @escaping () -> LocalModelRunner = { LlamaRunner() },
          pinned: [CodeModelManifest] = CodeModelManifest.pinned,
+         supportsLocalModel: Bool = localCodeModelSupported(),
          useAppleIntelligence: Bool = false,
          appleAvailability: @escaping () -> AppleIntelligenceAvailability = { AppleCodeSource.availability },
          availabilityWatchInterval: UInt64 = CodeModelStore.defaultAvailabilityWatchInterval,
@@ -369,17 +370,19 @@ final class CodeModelStore: ObservableObject {
         self.checksum = checksum
         self.pinned = pinned
         self.transport = transport
-        self.manifestURL = manifestURL
+        self.manifestURL = supportsLocalModel ? manifestURL : nil
         self.assetURLPrefix = assetURLPrefix
         self.spaceQuery = spaceQuery
         self.clock = clock
         let box = path
         engine = LocalCodeEngine(idleTimeout: idleTimeout, modelPath: { box.get() }, makeRunner: makeRunner)
-        let initial = bundledManifest?.isValid(assetURLPrefix: assetURLPrefix) == true ? bundledManifest : nil
+        let initial = supportsLocalModel && bundledManifest?.isValid(assetURLPrefix: assetURLPrefix) == true ? bundledManifest : nil
         bundled = initial
         manifest = initial
         refreshSystemAvailability()
-        restore()
+        // An older system must not resume a download or mark a restored model as runnable.
+        // Leave the files intact for a future system upgrade.
+        if supportsLocalModel { restore() }
         if useAppleIntelligence { startAvailabilityWatch() }
     }
 
@@ -403,7 +406,7 @@ final class CodeModelStore: ObservableObject {
         return (try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
     }
 
-    var isAvailable: Bool { isReady || (localCodeModelSupported() && manifest != nil) }
+    var isAvailable: Bool { isReady || manifest != nil }
     var isReady: Bool { appleIntelligenceAvailable || installed != nil }
     var localSource: LocalCodeSource {
         LocalCodeSource(engine: engine, preferred: useAppleIntelligence ? AppleCodeSource() : nil)

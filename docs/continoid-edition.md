@@ -477,9 +477,11 @@ its terms are described below. Build with the macOS 26 SDK or later to include A
   the Gemma Terms of Use: `NOTICE` and `licences/` in the repository, the same texts in the app
   (Settings > About > Licences) and on the `models` release, and Continoid's model terms
   (`licences/CODE-MODEL-TERMS.txt`) pass on Google's use restrictions as a condition of use.
-  llama.cpp (b11899, MIT) is a SwiftPM binary target; `build-app.sh` embeds it, thins it to the
-  app's architectures and signs it. It is built for macOS 13.3 and later; on older systems On this
-  Mac shows as not available.
+  SwiftPM verifies the pinned llama.cpp (b11899, MIT) binary and supplies the C headers.
+  `build-app.sh` embeds and signs the framework for the app's architecture. Continoid supports
+  macOS 13.0 and later. The local model requires macOS 13.3, so the app loads llama on demand
+  after checking the OS version. On earlier versions, **On this Mac** stays unavailable and the
+  app leaves existing model files and paused downloads untouched.
 - **Published:** model version 1 is `continoid-otp-v1.gguf` (253,115,744 bytes, SHA-256
   `69fe14b205ecaebbd1fa5d167f48a25c687b493341ff92476ca163a2ea12390f`) at
   https://github.com/continoid/continoid/releases/tag/models. Its GGUF metadata preserves the

@@ -1,5 +1,12 @@
 // swift-tools-version: 5.10
 import PackageDescription
+import Foundation
+
+// SwiftPM resolves the pinned XCFramework even without a link dependency. Use only its C
+// declarations during compilation. Linking the framework would require macOS 13.3 at launch.
+let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+let llamaHeaders = root.appendingPathComponent(".build/artifacts/\(root.lastPathComponent.lowercased())/llama/llama.xcframework/macos-arm64_x86_64/llama.framework/Headers")
+let modelSettings: [SwiftSetting] = [.unsafeFlags(["-Xcc", "-I" + llamaHeaders.path])]
 
 let package = Package(
     name: "ContinoidMac",
@@ -52,11 +59,13 @@ let package = Package(
             url: "https://github.com/ggml-org/llama.cpp/releases/download/b11899/llama-b11899-xcframework.zip",
             checksum: "500a6b8953d10542514daccccd8261e4522e3275692984aa53a380475ee0e625"
         ),
+        .systemLibrary(name: "CLlamaRuntime"),
         .executableTarget(
             name: "ContinoidMac",
-            dependencies: [.product(name: "Sparkle", package: "Sparkle"), "CBlake3", "CWebP", "CCallMediaTap", "CMacVirtualDisplay", "CAoaHost", "llama"]
+            dependencies: [.product(name: "Sparkle", package: "Sparkle"), "CBlake3", "CWebP", "CCallMediaTap", "CMacVirtualDisplay", "CAoaHost", "CLlamaRuntime"],
+            swiftSettings: modelSettings
         ),
-        .testTarget(name: "ContinoidMacTests", dependencies: ["ContinoidMac", "CallMediaTapProbe"]),
+        .testTarget(name: "ContinoidMacTests", dependencies: ["ContinoidMac", "CallMediaTapProbe"], swiftSettings: modelSettings),
     ],
     swiftLanguageVersions: [.v5]
 )

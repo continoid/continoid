@@ -15,6 +15,48 @@ final class CodeModelTests: XCTestCase {
                           licenceURL: "https://ai.google.dev/gemma/terms", prohibitedUseURL: "https://ai.google.dev/gemma/prohibited_use_policy")
     }
 
+    func testLlamaIsNeverOpenedBelowItsDeploymentTarget() {
+        for minor in 0...2 {
+            let version = OperatingSystemVersion(majorVersion: 13, minorVersion: minor, patchVersion: 9)
+            XCTAssertNil(LlamaRunner.resolveAPI(version: version) {
+                XCTFail("Even locating llama is unnecessary on an unsupported system")
+                return nil
+            })
+        }
+        XCTAssertTrue(localCodeModelSupported(.init(majorVersion: 13, minorVersion: 3, patchVersion: 0)))
+        XCTAssertTrue(localCodeModelSupported(.init(majorVersion: 14, minorVersion: 0, patchVersion: 0)))
+    }
+
+    func testLlamaRejectsMissingAndIncompleteLibrariesAndLoadsThePinnedFramework() throws {
+        let supported = OperatingSystemVersion(majorVersion: 13, minorVersion: 3, patchVersion: 0)
+        XCTAssertNil(LlamaRunner.resolveAPI(version: supported) { self.directory.appendingPathComponent("missing") })
+        XCTAssertNil(LlamaRunner.resolveAPI(version: supported) { URL(fileURLWithPath: "/usr/lib/libSystem.B.dylib") })
+        guard localCodeModelSupported() else { return }
+        // Exercise an actual C function returning a struct by value, without loading model weights.
+        let api = try XCTUnwrap(LlamaRunner.resolveAPI())
+        XCTAssertGreaterThan(api.context_default_params().n_batch, 0)
+    }
+
+    @MainActor
+    func testUnsupportedSystemDoesNotOfferOrRestoreAModel() async throws {
+        let spec = manifest()
+        let transport = FakeModelTransport(data: Data())
+        let files = CodeModelFiles(directory: directory)
+        try files.prepare()
+        let queued = CodeModelDownloadRecord(manifest: spec, userPaused: false)
+        try JSONEncoder().encode(queued).write(to: files.downloadRecord)
+        let model = CodeModelStore(files: files, transport: transport, bundledManifest: spec,
+                                   manifestURL: URL(string: prefix + "models/otp-model.json"), assetURLPrefix: prefix,
+                                   supportsLocalModel: false, watchNetwork: false)
+        await model.refreshManifest(force: true)
+        model.start()
+        XCTAssertFalse(model.isAvailable)
+        XCTAssertFalse(model.isReady)
+        XCTAssertNil(model.download)
+        XCTAssertNil(model.manifest)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: files.downloadRecord.path))
+    }
+
     // MARK: Manifest
 
     func testParsesTheBundledManifest() throws {
@@ -445,7 +487,7 @@ final class CodeModelTests: XCTestCase {
         CodeModelStore(files: CodeModelFiles(directory: directory), transport: transport, bundledManifest: manifest,
                        manifestURL: URL(string: prefix + "models/otp-model.json"), assetURLPrefix: prefix,
                        spaceQuery: { _ in space }, makeRunner: { runner }, pinned: pinned,
-                       useAppleIntelligence: useAppleIntelligence, appleAvailability: appleAvailability,
+                       supportsLocalModel: true, useAppleIntelligence: useAppleIntelligence, appleAvailability: appleAvailability,
                        availabilityWatchInterval: availabilityWatchInterval, watchNetwork: false, checksum: checksum)
     }
 
