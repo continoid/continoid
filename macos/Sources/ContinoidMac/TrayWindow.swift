@@ -50,9 +50,8 @@ struct TrayView: View {
 
     static let windowTitle = L10n.text("tray.title", fallback: "Tray")
     static let windowStyle: NSWindow.StyleMask = [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel]
-    static let width: CGFloat = 340
-    static let addFilesTitle = L10n.text("tray.addFiles", fallback: "Add files…")
-    static let clearTitle = L10n.text("tray.clear", fallback: "Clear")
+    // Leave room for the title and both toolbar actions in the unified title bar.
+    static let minimumSize = CGSize(width: 440, height: 300)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -99,10 +98,18 @@ struct TrayView: View {
             }
             footer
         }
-        .frame(minWidth: Self.width, maxWidth: .infinity)
+        .frame(minWidth: Self.minimumSize.width, maxWidth: .infinity)
         .frame(maxHeight: .infinity)
         .fileWindowAppearance()
         .navigationTitle(Self.windowTitle)
+        .toolbar {
+            if !snapshot {
+                if !state.items.isEmpty {
+                    ToolbarItem(placement: .primaryAction) { clear }
+                }
+                ToolbarItem(placement: .primaryAction) { addFiles }
+            }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(c.pri, lineWidth: 2)
@@ -114,19 +121,21 @@ struct TrayView: View {
     }
 
     private var addFiles: some View {
-        Button(action: actions.addFiles) {
-            Label(Self.addFilesTitle, systemImage: "plus")
+        let title = L10n.text("tray.addFiles", fallback: "Add files…")
+        return Button(action: actions.addFiles) {
+            Label(title, systemImage: "plus")
                 .labelStyle(.iconOnly)
         }
-        .help(Self.addFilesTitle)
+        .help(title)
     }
 
     private var clear: some View {
-        Button(action: actions.clear) {
-            Label(Self.clearTitle, systemImage: "trash")
+        let title = L10n.text("tray.clear", fallback: "Clear")
+        return Button(action: actions.clear) {
+            Label(title, systemImage: "trash")
         }
         .disabled(state.preparing)
-        .help(Self.clearTitle)
+        .help(title)
     }
 
     private var empty: some View {
@@ -447,67 +456,8 @@ enum TrayController {
 }
 
 @MainActor
-final class TrayToolbar: NSObject, NSToolbarDelegate {
-    private static let addFilesID = NSToolbarItem.Identifier("TrayAddFiles")
-    private static let clearID = NSToolbarItem.Identifier("TrayClear")
-    private let toolbar = NSToolbar(identifier: "ContinoidTray")
-    private let actions: TrayActions
-    private var hasItems = false
-    private var isPreparing = false
-
-    init(window: NSWindow, actions: TrayActions) {
-        self.actions = actions
-        super.init()
-        // At the Tray's minimum width macOS 26 can overflow both SwiftUI primary
-        // actions together. Use the system's compact image items in the native toolbar.
-        toolbar.displayMode = .iconOnly
-        toolbar.delegate = self
-        window.toolbar = toolbar
-    }
-
-    func update(_ state: TrayViewState) {
-        hasItems = !state.items.isEmpty
-        isPreparing = state.preparing
-        let clearIndex = toolbar.items.firstIndex { $0.itemIdentifier == Self.clearID }
-        if hasItems, clearIndex == nil {
-            toolbar.insertItem(withItemIdentifier: Self.clearID, at: 0)
-        } else if !hasItems, let clearIndex {
-            toolbar.removeItem(at: clearIndex)
-        }
-        toolbar.items.first { $0.itemIdentifier == Self.clearID }?.isEnabled = !isPreparing
-    }
-
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.addFilesID] }
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.clearID, Self.addFilesID] }
-
-    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
-                 willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
-        guard id == Self.clearID || id == Self.addFilesID else { return nil }
-        let isClear = id == Self.clearID
-        let title = isClear ? TrayView.clearTitle : TrayView.addFilesTitle
-        let item = NSToolbarItem(itemIdentifier: id)
-        item.label = title
-        item.toolTip = title
-        item.image = NSImage(systemSymbolName: isClear ? "trash" : "plus", accessibilityDescription: title)
-        item.target = self
-        item.action = isClear ? #selector(clear) : #selector(addFiles)
-        item.autovalidates = false
-        item.isEnabled = !isClear || !isPreparing
-        return item
-    }
-
-    @objc private func addFiles() { actions.addFiles() }
-    @objc private func clear() {
-        guard hasItems, !isPreparing else { return }
-        actions.clear()
-    }
-}
-
-@MainActor
 final class TrayWindowController: NSWindowController {
     private let model: TrayModel
-    private let trayToolbar: TrayToolbar
-    private var toolbarState: AnyCancellable?
 
     func addFiles() { model.addFiles() }
 
@@ -515,7 +465,7 @@ final class TrayWindowController: NSWindowController {
         model = TrayModel(pairing: pairing)
         let hosting = NSHostingController(rootView: TrayRoot(model: model))
         let panel = ContinoidWindows.makeWindow(StatusPanel.self, content: hosting, title: TrayView.windowTitle,
-                                                 size: NSSize(width: TrayView.width, height: 420),
+                                                 size: NSSize(width: TrayView.minimumSize.width, height: 420),
                                                  styleMask: TrayView.windowStyle, unifiedToolbar: true)
         panel.isFloatingPanel = true
         panel.level = .floating
@@ -525,14 +475,15 @@ final class TrayWindowController: NSWindowController {
         panel.collectionBehavior.insert(.canJoinAllSpaces)
         // Ordered in and out at once, as the other Continoid panels: no AppKit ordering animation to wait on.
         panel.animationBehavior = .none
-        panel.contentMinSize = NSSize(width: TrayView.width, height: 300)
+        panel.contentMinSize = TrayView.minimumSize
         panel.setFrameAutosaveName("ContinoidTray")
-        let toolbar = TrayToolbar(window: panel, actions: model.actions)
-        trayToolbar = toolbar
+        let restoredSize = panel.contentRect(forFrameRect: panel.frame).size
+        if restoredSize.width < TrayView.minimumSize.width {
+            panel.setContentSize(CGSize(width: TrayView.minimumSize.width, height: restoredSize.height))
+        }
         super.init(window: panel)
-        toolbarState = model.$state.sink { [weak toolbar] state in toolbar?.update(state) }
         if panel.frame.origin == .zero, let screen = NSScreen.main {
-            panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - TrayView.width - 24, y: screen.visibleFrame.maxY - 460))
+            panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - panel.frame.width - 24, y: screen.visibleFrame.maxY - 460))
         }
     }
 
