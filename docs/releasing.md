@@ -18,6 +18,17 @@ Add these secrets under **Settings → Secrets and variables → Actions** in `c
 - `ANDROID_KEY_PASSWORD`
 
 The APK includes `arm64-v8a`, `armeabi-v7a` and `x86_64` native libraries. The release workflow builds the Rust core for all three architectures.
+The development workflow checks the package ID, version name, version code, all three native
+libraries and 16 KiB page alignment before staging. For a signed APK, every signer must match
+the configured `ANDROID_CERT_SHA256`. Without a keystore the workflow can stage an unsigned
+APK, which Android cannot install.
+
+To check a built release APK locally, provide the expected metadata from the same build:
+
+```sh
+CONTINOID_VERSION_NAME="$version" CONTINOID_BUILD_NUMBER="$build_number" \
+  sh scripts/continoid/check-release-apk.sh "$apk" signed
+```
 
 ## macOS builds and Homebrew
 
@@ -36,12 +47,21 @@ In-app self-updates (Sparkle on macOS and HTTPS channel feeds on Android) can be
 
 1. Generate an Ed25519 key pair, store the base64 32-byte private seed as `SPARKLE_ED_PRIVATE_KEY` in GitHub Actions Secrets, and set `SPARKLE_PUBLIC_ED_KEY` to the base64 public key in `continoid-edition.properties`.
 2. Set `ANDROID_CERT_SHA256` (from `keytool -list -v`) and `APP_UPDATES_ENABLED=true` in `continoid-edition.properties`.
-3. Every `release.yml` run will assemble `SHA256SUMS`, CycloneDX SBOMs, provenance, and publish signed `channels` feeds (`stable.json`, `beta.json`, `appcast.xml`, `appcast-intel.xml`).
+3. With the Sparkle key configured, the workflow assembles `SHA256SUMS`, CycloneDX SBOMs,
+   provenance and update feeds. Sparkle archive signatures appear in the channel metadata and
+   per-architecture appcasts. The workflow verifies the assembled directory before publishing.
+   Without the key, the workflow stages the installers, extensions and checksums and skips
+   update feed publishing.
 
 Stable and Beta are the active update channels. As of 1.0.5, Nightly selections migrate to Beta and publishing removes the retired Nightly feed and appcast entries.
 
 ## Cutting a release
 
-1. Update `RELEASE_NOTES.md`, `CHANGELOG.md` and `EDITION_NEXT_VERSION` in `continoid-edition.properties`, commit with DCO sign-off, and push `main` (wait for `Build` workflow to pass).
+1. Update `RELEASE_NOTES.md`, `CHANGELOG.md` and `EDITION_NEXT_VERSION` in `continoid-edition.properties`.
+   The notes become the public GitHub release body, so keep checkout-only claims in the
+   changelog until they are selected for the release. Match the requested version to
+   `EDITION_NEXT_VERSION` and the release notes heading. For example, verify the 1.0.7 draft with
+   `python3 scripts/continoid/release_tools.py version stable --version 1.0.7 --notes-file RELEASE_NOTES.md`.
+   Commit with DCO sign-off and wait for the `Build` workflow on `main` to pass.
 2. Create and push an annotated tag such as `v1.0.0` or `v1.0.0-beta.1` (or use `python3 scripts/continoid/cut-release.py beta --notes-file notes.md --push`).
 3. Wait for `.github/workflows/release.yml` to finish and verify the attached assets, update feeds and Homebrew tap. Then update the website download fallbacks and release information in `continoid/continoid.github.io`.

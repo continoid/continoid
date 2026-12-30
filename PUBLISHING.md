@@ -47,6 +47,9 @@ No Apple Developer membership (`$99/yr`) is needed; `.github/workflows/release.y
 - **Branch protection on `main`:** Require PRs and passing CI (`Build` and `Security`).
 - **Releases:** Tagging `v1.0.0` (or `v1.0.0-beta.1`) or dispatching `.github/workflows/release.yml` builds Android (ARM64, ARM32 and x86_64), macOS (Apple silicon and Intel), and browser extension zips, writes `SHA256SUMS`, publishes the GitHub Release, and (when secrets are set) updates the Stable and Beta channel feeds, per-architecture Sparkle appcasts, and `continoid/homebrew-tap`. Once the stable release is published, update the installer fallbacks and release details in `continoid/continoid.github.io`.
 
+See [Releasing Continoid](docs/releasing.md) for the release notes version check, expected Android
+signer and package checks, and when feeds and the cask are updated.
+
 ## 5. Publish the on-device code model
 
 The fixed `models` GitHub prerelease holds `continoid-otp-v1.gguf`, `otp-model.json` (from `macos/Resources/`), `NOTICE`, `GEMMA-TERMS-OF-USE.txt`, `GEMMA-PROHIBITED-USE-POLICY.txt` and `CODE-MODEL-TERMS.txt` (from `licences/`). The model's size and SHA-256 must match the pinned manifest. Keep `OTP_MODEL_MANIFEST_URL` pointed at that release and run `python3 scripts/continoid/release_tools.py verify-code-model` to check it before publishing an app update.

@@ -1,7 +1,6 @@
 # Upgrades and on-disk formats
 
-Status: draft for v0.10 (stabilisation, before 1.0). These rules are to be fixed at 1.0; until
-then they may still change. Continoid edition only.
+This guide documents the Continoid edition's upgrade rules and on-disk formats.
 
 ## Which upgrades are supported
 
@@ -50,7 +49,7 @@ build, pair again.
 | --- | --- | --- |
 | Pairing: this device's identity key and the devices it trusts | Always | None |
 | This device's id (`deviceID`, `device_id`) | Always | None |
-| Settings on both apps | Always; a setting added later starts at its default | None |
+| Settings on both apps | Current settings persist. New settings start at their defaults. | See the upgrade notes for consent changes. |
 | Activity stream | Every item | 200 items, 7 days |
 | Notification history (Mac, optional) | Every item | 200 items, 7 days |
 | Remote control audit (Mac) | Every entry | 500 entries, 30 days |
@@ -62,6 +61,19 @@ build, pair again.
 | Transfer history (Mac) | Every entry | 2,000 entries, 30 days |
 | Clipboard cache | Items still in date | 24 hours, 2 GB |
 | On-device code model, its paused download and the terms acceptance (Mac) | Always | None |
+
+### Changes since 1.0.6
+
+- The Mac replaces the old local code opt-in and sender filters with one permission for all
+  senders. The old choice is removed on upgrade. Access starts off until enabled again.
+  Codes are held in memory and disappear when the app quits.
+- Explicit offline file sends survive restart for up to 24 hours. A recorded send attempt
+  requires a manual retry after restart. The Mac stores bookmarks and selection fingerprints.
+  Android stores private file copies. See [waiting sends](file-resume.md#waiting-for-a-device).
+- The Mac still reads the same trust file format. Its stricter file checks can refuse an unsafe
+  location or file. Eligible files with loose permissions are tightened on load.
+- SMS drafts belong to the running Mac app. The conversation cache has its own setting
+  and does not include drafts.
 
 Not covered: the diagnostics logs (`diagnostics.json` on both, a bounded ring that may be reset),
 the update download cache, and Sparkle's own state. Connection health, the Mac's battery alert memory

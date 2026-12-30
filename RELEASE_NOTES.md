@@ -4,12 +4,13 @@ Continoid connects an Android device and a Mac over Wi-Fi, USB, Tailscale or an 
 
 ## What's new in 1.0.7
 
-- **File transfers.** Choose a paired device and queue files for up to 24 hours when it is offline. Cancel waiting sends from Transfers. The Mac checks that the selected files have not changed before sending.
-- **Messages and calls.** Keep drafts separate for each device and conversation, confirm retries when delivery is uncertain and browse phone contacts in the Calls window.
-- **Screen captures.** The Android connection notification names the Mac that will receive your latest accessible screenshot or recording.
-- **Device controls.** Check permissions by device, set up Focus and Do Not Disturb, and choose which media player to control.
-- **Verification codes.** Clearly labeled codes can be recognized locally. Local apps need explicit permission to access new codes.
-- **Browser sharing.** The connector setup opens its guide, and unsent links stay in memory only briefly while you choose a device.
+- **File transfers.** Choose **Send when back online** to wait up to 24 hours for a specific paired device. Cancel waiting sends in Transfers. The Mac checks the selection for changes before sending.
+- **Messages and calls.** Keep editing a draft while your phone is offline. Check the phone before retrying a message marked **Send unconfirmed** to avoid sending it twice. Browse phone contacts and choose the default Calls tab.
+- **Screen captures.** Use **Send last capture to** in the Android connection notification to send the latest accessible screenshot or recording to the named Mac. **Send copied item** sends the clipboard.
+- **Device controls.** Decide which devices can ring or ping this one. Follow the setup steps for Focus and Do Not Disturb in either direction and choose which media player to control.
+- **Mac privacy and accessibility.** Unlock to reveal also covers clipboard history. Settings and transfer windows adapt to the Mac's contrast and transparency preferences.
+- **Verification codes.** The Mac can recognise clearly labelled codes locally. If you previously allowed local apps to read codes using sender filters, access starts off again. Enabling it now lets any process running under your Mac account read new codes from all senders for up to ten minutes.
+- **Browser sharing.** Connector setup opens the installation guide. The updated extension keeps a pending link in memory for up to 30 seconds while you choose a device.
 - **Reliability.** Improved reconnects, transfer cancellation, notification cleanup and relay limits.
 
 ## Install

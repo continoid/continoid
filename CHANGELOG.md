@@ -1,14 +1,28 @@
 # Changelog
 
-## 1.0.7
+## Unreleased
+
+The latest published app release is [1.0.6](https://github.com/continoid/continoid/releases/tag/v1.0.6).
+
+### Changes since the 1.0.7 draft
+
+- Improved on-device code reading for bank messages, formatted digits and mail previews. A compatible phone can send the matching expanded text of a shortened, visible SMS to the Mac's code reader. Two different clearly labelled active codes leave the alert plain.
+- Tightened checks on Mac pairing files and interrupted transfers. Resetting Activity and logs removes saved partial files from accessible receive folders. The Mac verifies the downloaded code model again before loading it.
+- Isolated Mac test controls in the user's temporary directory and checked direct connection addresses against their declared network type, including saved addresses.
+- Split the Mac settings views from live app state. Added [shared local and CI checks](CONTRIBUTING.md#running-the-checks) for Rust, protocol, browser and release tooling, expanded dependency monitoring to Cargo and pip, and made Mac screenshot output opt-in.
+
+### Prepared for 1.0.7
 
 - Added offline file sending with a 24-hour expiry, named destinations, restart recovery and cancellation. Mac sends check the selected files for changes before dispatch.
 - Added conversation drafts, explicit retry confirmation for unconfirmed messages, paged phone contacts and a default Calls tab.
 - Added an Android action to send the latest accessible screen capture to the named Mac.
-- Improved per-device permissions, Focus and Do Not Disturb guidance, playback controls, and macOS settings and accessibility.
-- Improved notification and SMS handling, on-device verification code detection and opt-in local access to new codes.
+- Made Find device and Ping permissions independent on each receiving device. Clarified per-device grants, Focus and Do Not Disturb setup, playback direction and player selection.
+- Updated Mac settings and transfer windows with native controls, keyboard navigation and support for increased contrast and reduced transparency. Extended Unlock to reveal to clipboard history.
+- Improved notification and SMS handling and local recognition of clearly labelled codes. [Local app access](docs/local-agent-codes.md) requires a new opt-in after upgrading from sender filters and covers all senders for up to ten minutes.
 - Kept pending browser links out of persistent storage and simplified browser connector setup.
-- Improved transport queue limits, reconnects, relay configuration checks, release metadata checks and Android package verification.
+- Named devices in the Mac update notice, clarified when Continoid restarts and tightened its local update socket.
+- Bounded transport queues and signalling payloads, improved reconnects and validated relay configuration. Relay redeployment now requires an explicit option.
+- Added release version and notes checks, Android package and signer verification, and stricter checks on release checksums.
 
 ## 1.0.6
 
