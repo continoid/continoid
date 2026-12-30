@@ -50,7 +50,8 @@ struct TrayView: View {
 
     static let windowTitle = L10n.text("tray.title", fallback: "Tray")
     static let windowStyle: NSWindow.StyleMask = [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel]
-    static let width: CGFloat = 340
+    // Leave room for the title and both toolbar actions in the unified title bar.
+    static let minimumSize = CGSize(width: 440, height: 300)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -97,7 +98,7 @@ struct TrayView: View {
             }
             footer
         }
-        .frame(minWidth: Self.width, maxWidth: .infinity)
+        .frame(minWidth: Self.minimumSize.width, maxWidth: .infinity)
         .frame(maxHeight: .infinity)
         .fileWindowAppearance()
         .navigationTitle(Self.windowTitle)
@@ -464,7 +465,7 @@ final class TrayWindowController: NSWindowController {
         model = TrayModel(pairing: pairing)
         let hosting = NSHostingController(rootView: TrayRoot(model: model))
         let panel = ContinoidWindows.makeWindow(StatusPanel.self, content: hosting, title: TrayView.windowTitle,
-                                                 size: NSSize(width: TrayView.width, height: 420),
+                                                 size: NSSize(width: TrayView.minimumSize.width, height: 420),
                                                  styleMask: TrayView.windowStyle, unifiedToolbar: true)
         panel.isFloatingPanel = true
         panel.level = .floating
@@ -474,11 +475,15 @@ final class TrayWindowController: NSWindowController {
         panel.collectionBehavior.insert(.canJoinAllSpaces)
         // Ordered in and out at once, as the other Continoid panels: no AppKit ordering animation to wait on.
         panel.animationBehavior = .none
-        panel.contentMinSize = NSSize(width: TrayView.width, height: 300)
+        panel.contentMinSize = TrayView.minimumSize
         panel.setFrameAutosaveName("ContinoidTray")
+        let restoredSize = panel.contentRect(forFrameRect: panel.frame).size
+        if restoredSize.width < TrayView.minimumSize.width {
+            panel.setContentSize(CGSize(width: TrayView.minimumSize.width, height: restoredSize.height))
+        }
         super.init(window: panel)
         if panel.frame.origin == .zero, let screen = NSScreen.main {
-            panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - TrayView.width - 24, y: screen.visibleFrame.maxY - 460))
+            panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - panel.frame.width - 24, y: screen.visibleFrame.maxY - 460))
         }
     }
 
