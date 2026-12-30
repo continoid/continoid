@@ -2,6 +2,10 @@
 
 Continoid connects Android phones and tablets to a Mac over Wi-Fi or USB: sync the clipboard, forward notifications and one-time codes, handle calls and text messages, and transfer or browse files (`com.continoid.app`).
 
+**Stable downloads** are on [GitHub Releases](https://github.com/continoid/continoid/releases/latest).
+The [user guide](docs/user-guide.md) follows the source tree. See the [changelog](CHANGELOG.md#unreleased)
+for the 1.0.7 draft and subsequent work since [1.0.6](https://github.com/continoid/continoid/releases/tag/v1.0.6).
+
 ## Install
 
 Requires macOS 13 or later and Android 8 or later. Android downloads support ARM64, 32-bit ARM (`armeabi-v7a`), and x86_64 devices.
@@ -34,6 +38,12 @@ In-app updates and optional hosted services are configured in [continoid-edition
 
 Most features are off until enabled in setup or Settings, and permissions are requested only when needed. See the [user guide](docs/user-guide.md) and [compatibility notes](docs/compatibility.md).
 
+### In development
+
+- [Queue files for a paired device](docs/user-guide.md#send-when-back-online) for up to 24 hours and cancel them in Transfers. On Android, a separate action sends the latest accessible screen capture to the Mac named in the notification.
+- [Keep a draft per phone and conversation](docs/user-guide.md#text-messages), check an unconfirmed send before retrying and [browse phone contacts](docs/user-guide.md#calls) in the Calls window.
+- [Read codes from shortened messages](docs/user-guide.md#codes-from-messages) when both apps support the expanded preview. Review the [new local app permission](docs/local-agent-codes.md) before enabling it.
+
 ## Repository
 
 ```text
@@ -49,18 +59,14 @@ docs/                 User, architecture, security, and release documentation
 
 ## Developer guide
 
-Run these checks locally before opening a pull request:
+Start with the [architecture guide](docs/architecture.md) to trace a message across the apps.
+See [Running the checks](CONTRIBUTING.md#running-the-checks) for one-time setup and tool versions.
+From the repository root, run the shared checks and the checks for each platform you change.
 
-```bash
-# Android: lint, unit tests, and debug build (requires JDK 17 and Android SDK 36)
-cd android && ./gradlew :app:lintDebug :core:discovery:lintDebug \
-  :app:testDebugUnitTest :core:discovery:testDebugUnitTest :app:assembleDebug
-
-# macOS: tests (warnings as errors) and .app bundle (requires macOS 13+ and Swift 5.10+)
-cd macos && swift test -Xswiftc -warnings-as-errors --skip MacTrustRegistryTests && ./build-app.sh
-
-# Release scripts
-python3 -m unittest discover -s scripts/continoid/tests
+```sh
+./scripts/check.sh shared
+./scripts/check.sh android
+./scripts/check.sh macos
 ```
 
 ### Protocol and stored data rules

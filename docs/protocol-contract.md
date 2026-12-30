@@ -1,18 +1,16 @@
 # Continoid Protocol v1 compatibility contract
 
-Status: **draft for v0.10, to be frozen at 1.0.** It covers the native newline JSON transport that
-Continoid 0.5/0.6 and Continoid speak today. Nothing here is frozen yet: v0.10 is the
-stabilisation milestone, and this contract is what 1.0 is meant to freeze. Until then, treat the
-`upstream-v1` parts as fixed in practice (upstream peers depend on them) and the drafts as open. This page is the contract; [protocol.md](protocol.md) explains
-the design and behaviour of each feature in prose. Which entries 1.0 freezes, and how, is proposed in
-[protocol-v1.md](protocol-v1.md): the `v1` column in the tables below (core, extension, draft or deprecated). It has
-been frozen since 27 November 2026.
+The [v1 baseline](../protocol/v1-baseline.json) has been frozen since 27 November 2026.
+The `v1` column identifies core, extension, draft and deprecated entries. A name ending in
+`_draft1` can already be a frozen extension. See [the freeze rules](protocol-v1.md) for the
+classification and [protocol.md](protocol.md) for behaviour. Tables describe the source tree,
+including [unreleased additions](../CHANGELOG.md#unreleased).
 
 The machine-readable copy is [`protocol/messages.json`](../protocol/messages.json). It is the source:
 the tables at the end of this page are generated from it with
 `python3 protocol/tools/contract.py --write`, and `--check` fails when they are stale.
 
-## What 1.0 will freeze
+## What 1.0 freezes
 
 - **Framing.** One UTF-8 JSON object per line, ended by LF (a CR before the LF is ignored), at most
   65,536 bytes per frame before decoding and at most 32 levels of JSON nesting. Frames are strict
@@ -39,7 +37,7 @@ the tables at the end of this page are generated from it with
 | `edition-extension` | An optional field this edition adds to an `upstream-v1` message (for example `targetDeviceId` on `pairing.offer`, `smsDefaultApp` on `notifications.post`). Upstream peers ignore it; it never changes the meaning of the fields they know. |
 | `edition-draft` | Edition only, gated by a `*_draft1` feature key and sent only to a peer whose latest `features.update` shows that key `true`. It may still change; when upstream accepts it, it moves to a final key (below). |
 | `retired` | No longer sent or advertised. Receivers keep ignoring it, and the key and kinds are never reused. None yet. |
-| `designed` | Specified in [protocol.md](protocol.md) but not built by either client yet. Never sent. None now (settings sync was the last, built in v0.10). |
+| `designed` | Specified in [protocol.md](protocol.md) but not built by either client yet. The six proposed in-band `connect.*` kinds are never sent. |
 
 ## Compatibility rules
 
@@ -50,7 +48,9 @@ the tables at the end of this page are generated from it with
    A field never changes type or meaning; a different meaning needs a new field name or a new kind.
 3. **Feature negotiation gates everything new.** Each peer sends an encrypted `features.update`
    with a complete map of booleans after pairing and whenever local policy changes. A feature is
-   available only when both peers report `true`. The original keys (`clipboard`, `files`,
+   normally requires both peers to report `true`. In development, `find_device` and `ping`
+   express permission to receive an alert. Sending checks the destination's grant independently
+   of the sender's incoming setting. The original keys (`clipboard`, `files`,
    `notifications`, `battery`, `find_device`) must be present; every later key is optional and a
    missing key means `false`. A sender must not send a gated message to a peer whose latest map does
    not show its key `true`; a receiver that gets one anyway answers its `*.rejected` form when there
@@ -156,11 +156,11 @@ the tables at the end of this page are generated from it with
 
 <!-- BEGIN GENERATED: protocol/tools/contract.py --write -->
 
-Proposed v1 statuses ([protocol-v1.md](protocol-v1.md), not frozen yet): feature keys 6 core, 28 extension, 26 draft; message kinds 30 core, 130 extension, 58 draft.
+See [the v1 freeze rules](protocol-v1.md). Feature keys total 6 core, 28 extension, 26 draft. Message kinds total 30 core, 130 extension, 58 draft.
 
 ### Feature keys
 
-| Key | Status | v1 (proposed) | Required in the map | Missing means |
+| Key | Status | v1 | Required in the map | Missing means |
 | --- | --- | --- | --- | --- |
 | `clipboard` | upstream-v1 | core | yes | close (invalid feature state) |
 | `files` | upstream-v1 | core | yes | close (invalid feature state) |
@@ -252,7 +252,7 @@ Proposed v1 statuses ([protocol-v1.md](protocol-v1.md), not frozen yet): feature
 
 #### `pairing.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `pairing.offer` | upstream-v1 | core | either | none | no | none | frame | sessionId, deviceId, deviceName, publicKey?, targetDeviceId?, commitment?, protocolVersion? | android, macos, cli, client |
 | `pairing.answer` | upstream-v1 | core | either | none | no | none | frame | sessionId, deviceId, deviceName, publicKey, protocolVersion? | android, macos, cli, client |
@@ -278,7 +278,7 @@ Ends only the session it arrives on. reason (edition extension) says why, for th
 
 #### `heartbeat.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `heartbeat.ping` | upstream-v1 | core | either | none | no | none | frame | sessionId, messageId | android, macos, cli, client |
 | `heartbeat.pong` | upstream-v1 | core | either | none | no | none | frame | sessionId, messageId | android, macos, cli, client |
@@ -293,7 +293,7 @@ messageId echoes the ping's. Connection health (both apps) times the round trip 
 
 #### `features.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `features.update` | upstream-v1 | core | either | none | yes | messageId | frame | sessionId, messageId, nonce, ciphertext | android, macos, cli, client |
 
@@ -306,7 +306,7 @@ Sent after pairing and whenever local policy changes. A feature is available onl
 
 #### `clipboard.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `clipboard.update` | upstream-v1 | core | either | clipboard | yes | messageId | 32,768 B | sessionId, messageId, nonce, ciphertext | android, macos, cli, client |
 | `clipboard.rich` | upstream-v1 | core | either | clipboard | yes | messageId | 32,768 B | sessionId, messageId, nonce, ciphertext | android, macos, cli, client |
@@ -398,7 +398,7 @@ Explicit Android share only. Requires Clipboard grants at both ends. Copies with
 
 #### `files.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `files.offer` | upstream-v1 | core | either | files | yes | messageId | frame | sessionId, messageId, transferId, nonce, ciphertext | android, macos, cli, client |
 | `files.accept` | upstream-v1 | core | either | files | no | none | frame | sessionId, transferId | android, macos, cli, client |
@@ -485,7 +485,7 @@ From the receiver, every 30 seconds while it re-reads a kept partial before answ
 
 #### `notifications.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `notifications.post` | upstream-v1 | core | phone-to-mac | notifications | yes | messageId | frame | sessionId, messageId, nonce, ciphertext | android, macos, client |
 | `notifications.remove` | upstream-v1 | core | phone-to-mac | notifications | yes | messageId | frame | sessionId, messageId, nonce, ciphertext | android, macos, client |
@@ -556,7 +556,7 @@ The phone's active notifications at the moment of the request, newest first. Sho
 
 #### `codes.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `codes.status` | edition-draft | extension | phone-to-mac | sms_codes_draft1 | yes | messageId | 1,024 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
 | `codes.link_request` | edition-draft | extension | mac-to-phone | sms_codes_draft1 | yes | messageId | 1,024 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
@@ -680,7 +680,7 @@ Never the code.
 
 #### `quick.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `quick.request` | upstream-v1 | extension | either | links \| media | yes | sequence | 8,192 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
 | `quick.result` | upstream-v1 | extension | either | links \| media | yes | messageId | 8,192 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
@@ -709,7 +709,7 @@ Edition extension (links_open_draft1): Send to device sends links action open. T
 
 #### `media.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `media.state` | upstream-v1 | extension | mac-to-phone | media | yes | messageId | 32,768 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
 | `media.remote_state` | edition-draft | draft | phone-to-mac | phone_media_draft1 | yes | messageId | 8,192 B | sessionId, messageId, nonce, ciphertext | android, macos |
@@ -875,7 +875,7 @@ Not answered. Parts already on the wire may still arrive and are dropped by the 
 
 #### `diagnostics.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `diagnostics.request` | edition-draft | draft | mac-to-phone | diagnostics_draft1 | yes | messageId | 256 B | sessionId, messageId, nonce, ciphertext | android, macos |
 | `diagnostics.report` | edition-draft | draft | phone-to-mac | diagnostics_draft1 | yes | messageId | 32,768 B | sessionId, messageId, nonce, ciphertext | android, macos |
@@ -897,7 +897,7 @@ Normalized tokens only, as the phone's own report: no names, clipboard or notifi
 
 #### `battery.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `battery.update` | upstream-v1 | core | either | battery | yes | messageId | frame | sessionId, messageId, nonce, ciphertext | android, macos, cli, client |
 
@@ -914,7 +914,7 @@ Outside the frozen v1 shape (gated by a draft key): `network`, `networkGeneratio
 
 #### `find.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `find.start` | upstream-v1 | core | either | find_device | yes | messageId | frame | sessionId, messageId, nonce, ciphertext | android, macos, cli, client |
 | `find.stop` | upstream-v1 | core | either | find_device | yes | messageId | frame | sessionId, messageId, nonce, ciphertext | android, macos, cli, client |
@@ -943,7 +943,7 @@ Answered by `find.stopped`.
 
 #### `ping.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `ping.request` | upstream-v1 | extension | either | ping | yes | messageId | frame | sessionId, messageId, nonce, ciphertext | android, macos, cli, client |
 | `ping.ack` | upstream-v1 | extension | either | ping | no | none | frame | sessionId, messageId | android, macos, cli, client |
@@ -960,7 +960,7 @@ messageId is the request's ID. Senders time out after five seconds.
 
 #### `calls.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `calls.request` | upstream-v1 | extension | mac-to-phone | calls | yes | messageId | frame | sessionId, messageId, nonce, ciphertext | android, macos, client |
 | `calls.started` | upstream-v1 | extension | phone-to-mac | calls | no | none | frame | sessionId, messageId | android, macos, client |
@@ -1038,7 +1038,7 @@ Answers calls.control. Updated toggle states and controls also travel in calls.c
 
 #### `input.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `input.session.start` | edition-draft | extension | controller-to-host | remote_input_draft1 | yes | sequence | 2,048 B | sessionId, messageId, nonce, ciphertext | android, macos |
 | `input.session.started` | edition-draft | extension | host-to-controller | remote_input_draft1 | yes | sequence | 2,048 B | sessionId, messageId, nonce, ciphertext | android, macos |
@@ -1145,7 +1145,7 @@ A phone that receives it answers input.session.stop, reason unsupported.
 
 #### `actions.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `actions.catalog` | edition-draft | extension | mac-to-phone | mac_actions_draft1 | yes | messageId | 8,192 B | sessionId, messageId, nonce, ciphertext | android, macos |
 | `actions.run` | edition-draft | extension | phone-to-mac | mac_actions_draft1 | yes | sequence | 1,024 B | sessionId, messageId, nonce, ciphertext | android, macos |
@@ -1184,7 +1184,7 @@ The Mac keeps a private audit log of every run and refusal (owner-only, 30 days,
 
 #### `focus.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `focus.state` | edition-draft | extension | either | focus_sync_draft1 | yes | messageId | 256 B | sessionId, messageId, nonce, ciphertext | android, macos |
 
@@ -1197,7 +1197,7 @@ Sent only while the sender's share switch is on and the peer's latest map shows 
 
 #### `camera.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `camera.request` | edition-draft | extension | mac-to-phone | camera_draft1 | yes | messageId | 512 B | sessionId, messageId, nonce, ciphertext | android, macos |
 | `camera.status` | edition-draft | extension | phone-to-mac | camera_draft1 | yes | messageId | 512 B | sessionId, messageId, nonce, ciphertext | android, macos |
@@ -1222,7 +1222,7 @@ The photo itself arrives as a files.offer carrying cameraRequestId.
 
 #### `updates.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `updates.status` | edition-draft | extension | either | updates_draft1 | yes | messageId | 1,024 B | sessionId, messageId, nonce, ciphertext | android, macos |
 | `updates.start` | edition-draft | extension | either | updates_draft1 | yes | messageId | 512 B | sessionId, messageId, nonce, ciphertext | android, macos |
@@ -1270,7 +1270,7 @@ accepted also when an update was already running. Progress follows as updates.st
 
 #### `screen.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `screen.request` | edition-draft | draft | mac-to-phone | screen_draft1 | yes | messageId | 512 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
 | `screen.status` | edition-draft | draft | phone-to-mac | screen_draft1 | yes | messageId | 512 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
@@ -1399,7 +1399,7 @@ Not in the messageId window: the contract seq is the replay guard, checked by th
 
 #### `display.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `display.request` | edition-draft | draft | viewer-to-source | screen_control_draft1 | yes | messageId | 1,024 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
 | `display.status` | edition-draft | draft | source-to-viewer | screen_control_draft1 | yes | messageId | 512 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
@@ -1532,7 +1532,7 @@ Ends the stream and any control with it. A viewer refusing a start sends it with
 
 #### `sms.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `sms.status` | edition-draft | extension | phone-to-mac | sms_draft1 | yes | messageId | 2,048 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
 | `sms.changed` | edition-draft | extension | phone-to-mac | sms_draft1 | yes | messageId | 256 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
@@ -1727,7 +1727,7 @@ Opens Android's own Blocked numbers screen (TelecomManager.createManageBlockedNu
 
 #### `connect.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `connect.setup` | edition-draft | extension | either | connect_draft1 | yes | messageId | 256 B | sessionId, messageId, nonce, ciphertext | android, macos, cli, client |
 | `connect.setup.ack` | edition-draft | extension | either | connect_draft1 | yes | messageId | 64 B | sessionId, messageId, nonce, ciphertext | android, macos, cli, client |
@@ -1813,7 +1813,7 @@ Informational. Phase 1 shows each side's own route from its core instead.
 
 #### `speed.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `speed.start` | edition-draft | extension | either | files_fast_draft1 | yes | messageId | 1,024 B | sessionId, messageId, nonce, ciphertext | android, macos |
 | `speed.ready` | edition-draft | extension | either | files_fast_draft1 | yes | messageId | 1,024 B | sessionId, messageId, nonce, ciphertext | android, macos |
@@ -1886,7 +1886,7 @@ Either side stops the test (transferId is the test ID): Stop, a stall of 5 secon
 
 #### `places.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `places.list` | edition-draft | extension | mac-to-phone | places_draft1 \| files_browse_draft1 | yes | messageId | 8,192 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
 | `places.listed` | edition-draft | extension | phone-to-mac | places_draft1 \| files_browse_draft1 | yes | messageId | 32,768 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
@@ -2017,7 +2017,7 @@ Browse lane. The phone then sends folders.offer with into: true and downloadRequ
 
 #### `folders.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `folders.offer` | edition-draft | extension | sender-to-receiver | folders_draft1 \| folders_receive_draft1 | yes | messageId | 8,192 B | sessionId, messageId, transferId, nonce, ciphertext | android, macos, client |
 | `folders.manifest` | edition-draft | extension | sender-to-receiver | folders_draft1 \| folders_receive_draft1 | yes | messageId | 32,768 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
@@ -2146,7 +2146,7 @@ Answered by `folders.cancel.ack`.
 
 #### `settings.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `settings.snapshot` | edition-draft | extension | either | settings_sync_draft1 | yes | messageId | 16,384 B | sessionId, messageId, nonce, ciphertext | android, macos |
 | `settings.update` | edition-draft | extension | either | settings_sync_draft1 | yes | messageId | 16,384 B | sessionId, messageId, nonce, ciphertext | android, macos |
@@ -2196,7 +2196,7 @@ rate_limited: more than 20 settings.* messages from this peer in 10 seconds; the
 
 #### `agent.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `agent.hello` | edition-draft | extension | agent-to-phone | agent_draft1 | yes | messageId | 1,024 B | sessionId, messageId, nonce, ciphertext | android, cli |
 | `agent.grants` | edition-draft | extension | phone-to-agent | agent_draft1 | yes | messageId | 8,192 B | sessionId, messageId, nonce, ciphertext | android, cli |
@@ -2263,7 +2263,7 @@ One bounded active snapshot, never a subscription, reply or dismiss action. Phon
 
 #### `notify.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `notify.post` | edition-draft | extension | agent-to-phone | notify_draft1 | yes | messageId | 4,096 B | sessionId, messageId, nonce, ciphertext | android, cli |
 | `notify.result` | edition-draft | extension | phone-to-agent | notify_draft1 | yes | messageId | 256 B | sessionId, messageId, nonce, ciphertext | android, cli |
@@ -2290,7 +2290,7 @@ Posted as plain text in the Agent messages channel. 30 an hour, burst 5; high pr
 
 #### `ask.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `ask.request` | edition-draft | extension | agent-to-phone | ask_draft1 | yes | messageId | 4,096 B | sessionId, messageId, nonce, ciphertext | android, cli |
 | `ask.posted` | edition-draft | extension | phone-to-agent | ask_draft1 | yes | messageId | 256 B | sessionId, messageId, nonce, ciphertext | android, cli |
@@ -2364,7 +2364,7 @@ Answered by `ask.posted`, `ask.answer`, `ask.dismissed`, `ask.expired`, `ask.can
 
 #### `agents.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `agents.state` | edition-draft | extension | phone-to-mac | agents_mirror_draft1 | yes | messageId | 45,056 B | sessionId, messageId, nonce, ciphertext | android, macos |
 | `agents.grant_set` | edition-draft | extension | mac-to-phone | agents_mirror_draft1 | yes | messageId | 512 B | sessionId, messageId, nonce, ciphertext | android, macos |
@@ -2391,7 +2391,7 @@ Applied as if switched on the phone, recorded as changed on that Mac.
 
 #### `dialer.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `dialer.status` | edition-draft | draft | phone-to-mac | dialer_draft1 | yes | messageId | 2,048 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
 | `dialer.contacts` | edition-draft | draft | mac-to-phone | dialer_draft1 | yes | messageId | 1,024 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
@@ -2477,7 +2477,7 @@ A remote action: refused unless this Mac is allowed on the phone. At most one ev
 
 #### `presence.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `presence.state` | edition-draft | draft | mac-to-phone | device_presence_draft1 | yes | messageId | 512 B | sessionId, messageId, nonce, ciphertext | android, macos, client |
 
@@ -2492,7 +2492,7 @@ Trusted protocol-2 peers only, both presence keys enabled. Receiver freshness us
 
 #### `phone.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `phone.quiet_status` | edition-draft | draft | phone-to-mac | phone_quiet_draft1 | yes | messageId | 1,024 B | sessionId, messageId, nonce, ciphertext | android, macos |
 | `phone.quiet_set` | edition-draft | draft | mac-to-phone | phone_quiet_draft1 | yes | messageId | 512 B | sessionId, messageId, nonce, ciphertext | android, macos |
@@ -2536,7 +2536,7 @@ Answers phone.quiet_set. Updated state and timer remaining times follow in phone
 
 #### `device.*`
 
-| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `device.lock` | edition-draft | draft | mac-to-phone | device_lock_draft1 | yes | messageId | 256 B | sessionId, messageId, nonce, ciphertext | android, macos |
 | `device.lock.ack` | edition-draft | draft | phone-to-mac | device_lock_draft1 | yes | messageId | 256 B | sessionId, messageId, nonce, ciphertext | android, macos |

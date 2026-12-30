@@ -20,7 +20,7 @@ PLATFORMS = {"android", "macos", "cli", "client"}
 # negotiation). Senders send only listed keys, so the list itself must fit.
 MAX_FEATURE_KEYS = 128
 MAX_FEATURE_KEY_BYTES = 64
-# Proposed Continoid Protocol v1 statuses (docs/protocol-v1.md), from the most to the least frozen.
+# Continoid Protocol v1 statuses (docs/protocol-v1.md).
 V1_STATUSES = ("core", "extension", "draft", "deprecated")
 _V1_RANK = {"core": 0, "extension": 1, "draft": 2}
 
@@ -82,7 +82,7 @@ def validate(contract):
 
 
 def v1_problems(contract):
-    """The proposed v1 statuses (docs/protocol-v1.md) are complete and agree with the feature keys."""
+    """The v1 statuses (docs/protocol-v1.md) are complete and agree with the feature keys."""
     problems = []
     features = {f["key"]: f for f in contract["features"]}
     for f in contract["features"]:
@@ -224,7 +224,7 @@ def _cell(value):
 def render(contract):
     lines = [BEGIN, ""]
     lines += [_v1_summary(contract), ""]
-    lines += ["### Feature keys", "", "| Key | Status | v1 (proposed) | Required in the map | Missing means |", "| --- | --- | --- | --- | --- |"]
+    lines += ["### Feature keys", "", "| Key | Status | v1 | Required in the map | Missing means |", "| --- | --- | --- | --- | --- |"]
     for f in contract["features"]:
         lines.append(f"| `{f['key']}` | {f['status']} | {f.get('v1', '')} | {'yes' if f['requiredInMap'] else 'no'} | {_cell(f['missingMeans'])} |")
     lines += ["", "### Envelope fields", "", "| Field | Type | Required | Limits and notes |", "| --- | --- | --- | --- |"]
@@ -243,7 +243,7 @@ def render(contract):
                  "\"Replay\" is `messageId` (the shared 256-entry window), `sequence` (a per-feature or per-session "
                  "high-water mark) or none.")
     for group, messages in groups.items():
-        lines += ["", f"#### `{group}.*`", "", "| Kind | Status | v1 (proposed) | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |",
+        lines += ["", f"#### `{group}.*`", "", "| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |",
                   "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
         for m in messages:
             limit = f"{m['maxPlaintextBytes']:,} B" if "maxPlaintextBytes" in m else "frame"
@@ -273,8 +273,8 @@ def _v1_summary(contract):
     def count(entries):
         return ", ".join(f"{sum(1 for e in entries if e.get('v1') == s)} {s}" for s in V1_STATUSES
                          if any(e.get("v1") == s for e in entries))
-    return (f"Proposed v1 statuses ([protocol-v1.md](protocol-v1.md), not frozen yet): feature keys {count(contract['features'])}; "
-            f"message kinds {count(contract['messages'])}.")
+    return (f"See [the v1 freeze rules](protocol-v1.md). Feature keys total {count(contract['features'])}. "
+            f"Message kinds total {count(contract['messages'])}.")
 
 
 def splice(doc_text, generated):

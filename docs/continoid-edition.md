@@ -20,10 +20,9 @@ The sections below include inherited design and release history.
 
 ## What differs from upstream
 
-The [feature overview](../README.md#what-it-does) records implemented features and remaining work.
-Settings search shipped in Beta 23 (2026-11-04); its live keyboard, scroll and jump checks on both apps were
-done on 2026-11-26 ([Settings search](#settings-search)).
-v0.10 is still stabilisation, before the v1.0 protocol freeze and wider device acceptance.
+See the [feature overview](../README.md#what-it-does) and [changelog](../CHANGELOG.md#unreleased)
+for release status. The [v1 baseline](protocol-v1.md) is frozen. Settings search shipped
+in Beta 23 and received live keyboard, scroll and jump checks on both apps on 2026-11-26.
 
 | Area | Upstream | This edition |
 | --- | --- | --- |
@@ -164,10 +163,10 @@ allowed:
 - Phone to Mac is automatic while Continoid is open, otherwise one tap on "Send copied item" on the
   Quick Settings tile or in the connection notification, after enabling "Send copied item notification"
   in Settings > Sharing > Clipboard (off by default).
-- "Send a fresh screenshot" (Settings > Clipboard, on by default): when a screenshot was taken in
-  the last minute, after the last copy, "Send copied item" sends that screenshot as an image
-  instead, once. It asks for photo access on first use (`READ_MEDIA_IMAGES`; selected photos only
-  cannot see new screenshots) and turns itself off if access is refused.
+- In 1.0.6, **Send a fresh screenshot** can send a recent screenshot instead of the clipboard.
+  The development build uses a [separate notification action](user-guide.md#send-the-last-screen-capture-from-android)
+  for the latest accessible screenshot or recording. It checks the named Mac and sends the
+  capture through Files. **Send copied item** is for the clipboard.
 - The optional "Background clipboard (advanced)" uses the same one-time ADB setup as
   [KDE Connect](https://userbase.kde.org/KDEConnect) (it grants READ_LOGS, reading system logs),
   and is off by default.
@@ -284,12 +283,16 @@ When a one-time code arrives by SMS, the Mac can show it as "Code 482913 from HD
   stricter check that needs a code word and turns away promo codes. Codes are listed newest first by
   the phone's post time with their age; the same code by SMS and email, or from two mail apps, is one
   card; a newer code from the same service marks the older one "Older, replaced".
-- **Mac, Settings > Notifications > Codes from messages:** "Show codes from text messages" is off
+- **Mac, Settings > Device > Codes from messages:** "Show codes from text messages" is off
   by default. Only an SMS that looks like it has a code (from the phone's default SMS app, not
   hidden by Android) is read locally using Apple Intelligence or the Gemma model. The guard requires the
   code to appear in the message as a whole token (or as digit groups of 3 or more, such as "482 913"), with 4 to 8
   letters or digits and a digit in every part; "5 min me" or a date such as 30-10-26 is refused.
   Otherwise, or after 2 seconds, the plain notification shows.
+- **Shortened SMS notifications (unreleased).** With both apps updated and code reading enabled, Android can include
+  the expanded version of the same visible SMS for the Mac's code reader. It must match the visible start
+  of the message, fit within 600 UTF-16 units and contain a likely code. The extra text stays out of the
+  banner and notification history. Hidden texts still require the companion link.
 - **Copying:** the banner's Copy code button, a click on the banner, or the panel's code card (ten
   minutes). The copy is marked concealed and transient (clipboard managers and Automatic clipboard
   skip it), stays on this Mac (no Universal Clipboard), and is cleared after 60 seconds unless
@@ -360,6 +363,10 @@ the draft `sms_draft1` in `docs/protocol.md`; the permission and Play position i
   New message to a contact (searched on the phone) or a number. Group conversations are read only
   on the Mac. A message that looks like it has a one-time code offers Copy code, read with the
   engine chosen under Codes from messages.
+- **Drafts and send confirmation in development.** The Mac keeps drafts in memory for each phone and
+  recipient. A timeout or disconnect can leave a send unconfirmed. The Mac waits for a correlated
+  status from the phone and asks before retrying. It matches each confirmed send to at most one
+  sent or delivered history row.
 - **Efficient sync.** A new Mac starts from the phone's newest message and loads only the newest
   conversations; older conversations and messages load when scrolled to. After that it asks only
   for messages newer than its cursor, when the phone says something changed (at most every 2
@@ -387,7 +394,8 @@ in [sms-call-policy.md](sms-call-policy.md).
   and Shift-Option-Return starts a video call.
 - **Preferences.** In Mac Settings > Device > Calls window, choose the SIM, whether to include
   Mac contacts and how many recent calls to list (10, 20 or 50, default 20). The phone can
-  ask for confirmation before calling.
+  ask for confirmation before calling. The development Mac can choose its opening tab.
+  **Phone contacts** pages through contacts on a compatible phone using the existing Contacts grant.
 - **Never silent on the phone.** Every call from a Mac opens the phone's call screen or waits for a
   tap on a notification, and is an entry in the activity stream. Emergency numbers are refused.
 - **Privacy.** Contacts and recent calls are read when the Mac asks and kept on the Mac in memory only.
@@ -427,12 +435,17 @@ so no real keyboard or mouse was used. Screenshots are in PA `outputs/continoid/
 
 ### On-device code model
 
-On macOS 26 or later, Continoid uses Apple Intelligence when its on-device model is ready. The
-Apple Intelligence path first checks for a single clearly labeled code on the Mac. This lets
-Copy code handle messages with warnings like “Do not share” without asking the model to repeat
-the code. More complex messages go to the system model. Both paths validate the result against
-the original message. The app checks availability on each read and can fall back to Gemma if Apple Intelligence is
-unavailable. Apple Intelligence needs no app-managed model download. The Gemma download and
+The development Apple Intelligence reader on eligible Macs running macOS 26 or later checks for a
+single clearly labelled code while the system model is ready or preparing. A bank message can include a payment amount,
+card ending, reference number and a “Do not share” warning alongside the OTP. Repeating the same
+code is fine. Two different active codes with clear labels leave the notification plain.
+
+Less explicit wording goes to Apple Intelligence in a separate session for each message.
+Both paths check the answer against the full message. The Mac normalizes digit spacing,
+typographic hyphens and decimal digits from other scripts before reading. A copied code uses
+standard digits 0–9 and preserves leading zeros and letter case. The notification preview masks
+the original spelling. The app checks availability on each read and can fall back to Gemma if
+Apple Intelligence is unavailable. Apple Intelligence needs no app-managed download. The Gemma download and
 its terms are described below. Build with the macOS 26 SDK or later to include Apple Intelligence.
 - **Availability and fallback:** availability is rechecked at launch, when Settings or the menu-bar
   panel opens, when the app becomes active, before reading a code, and every five minutes while the app
@@ -442,8 +455,8 @@ its terms are described below. Build with the macOS 26 SDK or later to include A
   Apple Intelligence is unavailable or its test misses the sample code. Users can remove an
   installed copy of Gemma to free disk space. If no model is installed
   and Apple Intelligence is unavailable, a missing-model result can prompt for the download.
-- **Test and errors:** Settings' Test uses the same two-second deadline and extraction path as
-  notifications. If code reading is enabled, Apple Intelligence is prewarmed when it becomes available,
+- **Test and errors:** Settings' Test asks the model to read the sample directly, skipping local label
+  matching and keeping the two-second notification deadline. If code reading is enabled, Apple Intelligence is prewarmed when it becomes available,
   using a fresh session for its first request. Refusals and guardrail violations fall back to the ordinary notification.
   System unavailability or a model timeout can use Gemma within the remaining deadline if installed.
 - **Where it comes from:** the fixed GitHub release `models` (prerelease, never "latest") on
@@ -472,7 +485,8 @@ its terms are described below. Build with the macOS 26 SDK or later to include A
   after a download Continoid reads three synthetic messages once, so the one-time Metal shader
   compile (several seconds on a Mac's first run; macOS keeps the result) never delays a real code.
 - **Storage:** `~/Library/Application Support/com.continoid.app/Models/` (owner only, excluded
-  from backups).
+  from backups). In the development build, each cold load checks the pinned size and SHA-256
+  and passes the same checked file to the native reader.
 - **Licence:** the app code is AGPL-3.0-only. The model is a Model Derivative of Gemma, so it ships under
   the Gemma Terms of Use: `NOTICE` and `licences/` in the repository, the same texts in the app
   (Settings > About > Licences) and on the `models` release, and Continoid's model terms
@@ -795,6 +809,8 @@ After a merge, search for new hardcoded `dev.continoid` identifiers that store s
 services, support folders, task affinities, suites) and move them to the edition namespace.
 
 
-### In development: smart device routing
+### Smart device routing
 
-The unreleased `continoid/smart-device-routing` branch adds a phone-owned active-Mac notification choice, an explicit preferred fallback, quiet handling on other compatible Macs and visible destination lists for Attach and screen sharing, built on the share flow's device presence. The system share sheet stays the share flow's Send to device. Full behavior, compatibility limits and outstanding acceptance are in [smart device routing](smart-device-routing.md). This is not a released-feature or completed-roadmap claim.
+The phone chooses one Mac for alerts and can deliver quietly to other compatible Macs. Attach and
+screen sharing show the chosen recipient before sending. See [smart device routing](smart-device-routing.md)
+for fallback rules, mixed-version behaviour and the remaining device tests.

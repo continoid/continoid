@@ -41,7 +41,8 @@ is unchanged; the upstream app declares none of these permissions.
   sync), `SEND_SMS` (sending from the Mac), `READ_CONTACTS` (names next to numbers, and contact
   search for a new message). `READ_PHONE_STATE` was already declared for calls; on a dual-SIM phone
   Text messages also uses it to list the SIMs so the Mac can pick one. No `RECEIVE_SMS`,
-  `RECEIVE_MMS`, `WRITE_SMS` or call-log permission is declared.
+  `RECEIVE_MMS` or `WRITE_SMS` is declared. The separate [Calls window](#continoid-calls-window-2026-11-15)
+  uses `READ_CALL_LOG` in GitHub builds.
 - **Asked only when chosen.** Text messages is off by default (the edition's "off until chosen").
   The permissions are asked when the person turns it on, from setup or Settings, on the single
   Permissions page, each with its reason and the features that use it. Refusing SMS access leaves
@@ -73,6 +74,19 @@ is unchanged; the upstream app declares none of these permissions.
   Mail text, previews and codes are never logged on either side. The lab-only Code reader test now uses the same `READ_SMS` declaration. It still
   asks at Start, and when it ends it asks Android to drop the permission only if Text messages is
   off for every Mac.
+
+### Changes since 1.0.6
+
+- The Mac's **Show status for** menu filters the displayed access state for paired phones.
+  Grant or revoke SMS and Contacts access on the phone. The Mac keeps drafts per phone and
+  recipient in memory, separate from the conversation cache.
+- A disconnect or timeout can leave a message marked **Send unconfirmed**. Reconnecting
+  does not send it again. [Retrying](user-guide.md#drafts-and-retries) creates a new request
+  and can deliver a duplicate. A failed send can restore its text to an empty draft without
+  replacing a newer edit.
+- [Expanded SMS previews](protocol.md#codes-from-messages-sms_codes_draft1) come from a
+  matching, visible notification. They need no SMS provider access. The Mac's optional
+  [local code permission](local-agent-codes.md) is independent of the phone's SMS grant.
 
 ### Marking messages read from the Mac
 
@@ -152,6 +166,10 @@ through the phone's WhatsApp. The original project's v0.5 decision above is unch
 - **Asked only when chosen.** The Calls window is off by default on the phone and each Mac needs
   its own permission there. The Mac supports the window automatically. Phone, Contacts and Call history are
   asked for when it is turned on, each on its own row; refusing one leaves the others working.
+- **Contact browsing in development.** The existing phone Contacts grant covers on-demand pages
+  of up to 20 contacts with phone numbers. Older phones still support contact search. The Mac
+  asks separately for its own Contacts access if local contacts are included. Choosing a default
+  tab grants no extra access.
 - **Never silent.** A call from a Mac starts through `TelecomManager.placeCall`, so the phone's own
   call screen opens; with Ask on this phone first, or without `CALL_PHONE`, it waits for a tap on
   Continoid's notification. Every call from a Mac is an entry in the phone's activity stream.

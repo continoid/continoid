@@ -168,6 +168,10 @@ The tablet requests an even-sized video raster fitting within 1920 pixels on its
 
 Live, 2026-12-20, on an M4 Mac running macOS 15.8.4 with an Android 16 Pixel Tablet emulator (2560×1600) connected through an ADB-forwarded local session: both 1920×1200 landscape and 1200×1920 portrait displays streamed at 30 fps after startup. A native test window placed on the virtual monitor appeared in the tablet viewer. Stopping on the tablet and force-stopping the isolated viewer both removed the monitor from macOS. Physical tablet hardware, Wi-Fi latency, and other macOS versions still need testing.
 
+Since 1.0.5, unplugging USB can resume a screen share or extended display over Wi-Fi within the
+handoff window. Continoid keeps the capture for up to 15 seconds and starts with a fresh video key
+frame on the new route. Restart touch control if you were using it. See the [USB guide](user-guide.md#connect-over-usb).
+
 ### Measured
 
 Live, 2026-11-25: a throwaway test instance of the debug Mac app with the synthetic display (1512 by

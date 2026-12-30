@@ -1,5 +1,9 @@
 # Local agent codes on Mac
 
+**Upgrade from 1.0.6.** That release has sender filters and an adjustable lifetime. The development
+build removes those controls and drops the old opt-in. If you need to exclude particular senders,
+leave access off. This change applies only to software running on the Mac.
+
 In **Settings > Device > Codes from messages > More options**, turn on **Let other apps read verification codes** only if you want local software to retrieve codes. **Codes from messages** must already be on. Detection, the Copy button and automatic copying all work with agent access off.
 
 Any process running under your Mac account can read new codes from all senders, including banks and payment apps, while access is on. Access starts off, including after upgrading from a version with sender filters. Turning it on never imports history or existing copy cards.
@@ -22,4 +26,5 @@ The endpoint is `$TMPDIR/continoid-local-codes-<uid>/codes.sock`: a Unix socket,
 
 The read-only request is `{"version":1,"command":"read"}` followed by a newline. Other requests are refused. Each read, including empty results and refused requests, logs the user ID, result and count through macOS logging. Codes, message text and sender names never enter that log.
 
-No Continoid installation, update or release is part of this change.
+For code detection and troubleshooting, see [Codes from messages](user-guide.md#codes-from-messages).
+For the separate pairing and grants used by remote agents, see [mesh and codes](mesh-and-codes.md).

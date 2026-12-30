@@ -20,13 +20,13 @@ away (`links_open_draft1`)" and "Connection health".
 
 ## Where the settings live
 
-- **Mac:** Settings > Media and actions (the agreed order is unchanged). It holds the Mac
-  actions card (the switch, one switch per action, and Accessibility when Lock needs it), "Apps a
-  phone can open", "Shortcuts a device can run", "Devices allowed to use Mac actions" and the
-  "Action log". Each phone's grant also shows in Settings > Devices, under remote control's. "Open
-  links from phones right away" is under Web links in the Quick actions card.
-- **Phone:** Settings > Media and quick actions has a Mac actions switch (on by default on the
-  phone, because the Mac is the gate). The Mac's page has a Mac actions card and a Connection tab.
+- **Mac actions** are under **Settings > Control > Mac actions** on the Mac. Choose the actions,
+  apps and Shortcuts a device may use, grant access to that device and review the action log.
+  On Android, open the paired Mac's device page to run an allowed action.
+- **Open links from other devices right away** is under **Settings > Sharing > Links** on the Mac.
+- **Find device** and **Ping** are under **Settings > Device**. In the development build each
+  switch controls which peers may make this device sound. A widget or tile that targets a Mac
+  needs permission on that Mac, independently of the phone's incoming sound settings.
 
 ## How each Mac action works (public interfaces only)
 
@@ -69,11 +69,11 @@ process argument, never through a shell. No input is passed. A run is stopped af
 
 ## Link handoff
 
-- **Phone to Mac:** "Open on Mac" in the share sheet. It shows only the link's host and the Mac
-  (a picker when several are connected) and sends nothing until Open is tapped, because any app in
-  the foreground could start it. If the Mac's "Open links from other devices right away" is on (off by
-  default), the link opens in the Mac's default browser, at most one per phone every 3 seconds.
-  Otherwise it waits on the Mac like any received link.
+- **Phone to Mac.** Use [Send to device](phone-share-flow.md). The automatic option shows
+  **Change** and **Cancel** for 1.5 seconds. Pick **Always ask** to confirm every destination.
+  The Mac opens links in its default browser unless you turn off **Open links from other devices
+  right away**. With that switch off, the newest link waits in the menu bar panel. A phone can
+  request an immediate open once every three seconds.
 - **Mac to phone:** the panel's Link button is now a menu: Send the Copied Link, and Send the
   Current Safari (or Chrome) Tab. A fixed AppleScript asks the browser used last for the front
   tab's address. macOS asks for Automation access to that browser the first time it is used, never
@@ -164,7 +164,7 @@ let Continoid preconfigure a Set Focus action. Apple supports
 with user involvement, which could support a template if its Focus parameters can be
 configured at import.
 
-The wire format is described in [Focus and Do Not Disturb sync](protocol.md).
+The wire format is described in [Focus and Do Not Disturb sync](protocol.md#focus-and-do-not-disturb-sync-focus_sync_draft1).
 
 With **Quiet device from Mac** enabled for a connected Mac, the menu bar panel shows Do Not
 Disturb, Silent, and Vibrate directly above the controls, including changes made on the phone.
@@ -190,9 +190,10 @@ Photo with Phone, which waits up to two minutes and returns the photo). The phon
 full-screen camera with one shutter button; it asks for the camera permission the first time. It
 opens only when the phone is unlocked and the person taps (Android does not let an app start an
 activity from the background): a locked phone shows "Unlock your phone to take the photo" and the
-Mac shows "Unlock OnePlus 11 to take the photo". The photo arrives as an ordinary file in Received
-files; Settings > Files > "Copy photos from the device camera to the clipboard" (off by default)
-also puts it on the clipboard. The ML Kit document scanner is not included, because it needs
+Mac shows "Unlock OnePlus 11 to take the photo". The photo arrives as an ordinary file in the
+Mac's receive folder. Under **Settings > Sharing > Files**, **Copy to clipboard when using
+“Take Photo”** also copies the requested photo. This option starts off and leaves photos taken
+independently on the phone alone. The ML Kit document scanner is not included, because it needs
 Google Play services, which this edition does not depend on.
 
 ## Setup, Permissions and Reset (v0.10)

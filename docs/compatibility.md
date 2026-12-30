@@ -8,11 +8,11 @@ The compatibility matrix records inherited device testing and platform limitatio
   version. It says nothing about a phone maker's battery rules, Bluetooth or a real network.
 - **Not tested** means nobody has reported a result yet. It does not mean unsupported.
 
-Automated checks (Android lint and unit tests on Ubuntu, Swift tests and the app build on macOS 15
-runners, see [releasing and CI](continoid-edition.md#with-continoid-ci)) run on every push. They catch code
-errors, not device behaviour, so they never move a row to Tested.
+The development [Build workflow](../.github/workflows/ci.yml) runs shared and Android checks on
+Ubuntu and Swift checks and the app build on macOS 26. It runs on pull requests and pushes to
+`main`. See the [local check commands](../CONTRIBUTING.md#running-the-checks).
 
-Last updated: 2026-10-29.
+The matrix records dated device results. CI and local build results alone leave those rows as they are.
 
 ## Matrix
 
@@ -32,7 +32,7 @@ Last updated: 2026-10-29.
 | Mac | macOS | Status | Where |
 | --- | --- | --- | --- |
 | Apple silicon (M4) | 27.0.1 | Tested live | With the OnePlus 11 row above; Swift tests and app build run here too |
-| Apple silicon | 13, 14, 15, 26 | Not tested | The automated Mac checks run on macOS 15 runners; that is not a device test |
+| Apple silicon | 13, 14, 15, 26 | See feature notes | [Extended display](screen-sharing.md) was exercised on macOS 15.8.4 with a tablet emulator. |
 | Intel | any | Not tested | See [macOS versions](#macos-versions) |
 
 Per-feature manual checklists are tracked alongside [testing-remote-input.md](testing-remote-input.md).
@@ -71,8 +71,8 @@ The app supports Android 8.0 (API 26, `minSdk`) and up. It is built for Android 
 | --- | --- | --- |
 | 8.0 to 8.1 | 26 to 27 | Lowest supported version. |
 | 9 | 28 | Diagnostics add the app standby bucket from here (see [diagnostics](diagnostics.md)). |
-| 10 to 12L | 29 to 32 | Android 10 and later let an app read the clipboard only while it is on screen (see below). Photo access for "Send a fresh screenshot" uses the older storage permission up to Android 12L. |
-| 13 to 14 | 33 to 34 | Notification permission is a runtime prompt. Android 13 adds the sensitive-clip flag that Continoid honours. "Keep Wi-Fi awake" applies to Android 13 and older only. Photo access has a "selected photos only" mode, which cannot see new screenshots. Sideloaded apps hit "restricted settings" (see below). |
+| 10 to 12L | 29 to 32 | Clipboard reads are restricted in the background. Screen capture access uses the older storage permission. |
+| 13 to 14 | 33 to 34 | Notification permission is a runtime prompt. Android 13 adds the sensitive-clip flag that Continoid honours. "Keep Wi-Fi awake" applies to Android 13 and earlier. On Android 14, selected media access limits the manual capture action to media the app can read. Automatic screenshot sharing needs full photo access. Sideloaded apps can encounter restricted settings. |
 | 15 | 35 | Android hides the text of notifications it thinks hold a code unless the phone is linked to the Mac (see below). |
 | 16 | 36 | As Android 15. |
 
@@ -109,6 +109,12 @@ The compatibility matrix above records earlier testing. USB compatibility varies
 Install the rebranded Continoid build on both devices. Its discovery and session identifiers are
 specific to Continoid. For existing installations, update both devices together and pair again if
 the previous pairing no longer connects.
+
+With mismatched versions, the development Mac only requests contact pages if the phone
+advertises support. It can still search older phones. Both apps must support expanded SMS
+previews for the Mac to read beyond the visible notification. The phone otherwise sends the
+ordinary notification fields. Older builds can still require Find device and Ping to be enabled
+at both ends. Update both devices for independent incoming permissions.
 
 ## Phone makers and skins
 
@@ -170,8 +176,8 @@ The app needs macOS 13 or later (`macos/Package.swift`, `LSMinimumSystemVersion`
 | 13.0 to 13.2 | Untested | Supported by the app, but "On this Mac" for codes shows as not available (the model runtime needs 13.3). |
 | 13.3 and later 13.x | Untested | |
 | 14 | Untested | |
-| 15 | Untested | The automated Mac checks run on macOS 15. That is not a device test. |
-| 26 | Untested | |
+| 15 | Feature test | Extended display with a tablet emulator. |
+| 26 | Automated checks | Eligible Macs support Apple Intelligence when enabled. Live device coverage remains pending. |
 | 27 | Tested live (27.0.1, M4) | With the OnePlus 11 row above. |
 
 | Mac hardware | Status | Notes |
@@ -188,6 +194,8 @@ macOS permissions that matter, and when they are asked:
   grant after an update of an ad-hoc signed build is not tested (see
   [testing-remote-input.md](testing-remote-input.md)).
 - **Automation:** Music or Spotify, only if media control is chosen.
+- **Contacts:** for Mac contacts in the Calls window.
+- **Screen Recording:** for sharing the Mac screen or extending it to a tablet.
 
 ## How to report a result
 

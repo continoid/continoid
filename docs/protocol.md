@@ -1,9 +1,9 @@
 # Continoid Protocol v1
 
-Status: mixed implementation reference and future design draft. The native
-clients currently use newline-delimited JSON over TCP, **not TLS/WebSockets**.
-The proposed WebSocket envelope and `core.hello` negotiation below are future
-design, not the wire format shipped in 0.5/0.6. JSON is UTF-8 encoded.
+The native clients use UTF-8 newline-delimited JSON over TCP and can negotiate binary file
+frames. See the [frozen v1 baseline](protocol-v1.md) and [message tables](protocol-contract.md).
+The WebSocket envelope and `core.hello` negotiation below are proposals. This page also covers
+[unreleased changes](protocol-v1.md#additions-since-106) to the native clients.
 
 ## Current native transport (0.5/0.6)
 
@@ -45,7 +45,7 @@ UTF-8 and advisory:
 | `version` | Highest supported envelope major version | 8 bytes |
 | `platform` | `android`, `macos`, or a future identifier | 16 bytes |
 
-The SRV port identifies the TLS WebSocket listener. TXT, hostnames, addresses,
+The SRV port identifies the native TCP listener. TXT, hostnames, addresses,
 and ports are attacker-controlled until the peer authenticates. Implementations
 must deduplicate discoveries by service instance and refresh endpoints on every
 network change.
@@ -1712,6 +1712,13 @@ After that it sends `sms.sync` on connect and after each `sms.changed`. The phon
 cursor is ahead of the phone (a restored phone) or more than 1,000 messages behind; the Mac then
 drops its cache and starts again. Opening a conversation refreshes its newest page, which picks up
 delivery reports and messages deleted on the phone.
+
+**Send confirmation (development build).** Drafts belong to a phone and a conversation or
+recipient in Mac memory. A timeout or disconnect can leave a send unconfirmed. Only a matching
+`sms.send_status` from that phone resolves the request. Android's message history lacks the
+Mac's request IDs. The Mac reconciles already confirmed sends with matching sent or delivered
+rows, consuming each match once, even if the page arrived before the status. Retrying an
+unconfirmed send needs explicit confirmation and creates a fresh request.
 
 **The Mac's cache.** At most 200 conversations and the newest 200 messages of each, per phone, in one
 file under Application Support with permissions 0600. It is deleted when Text messages is turned off

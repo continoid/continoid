@@ -3,8 +3,7 @@
 Continoid's extension sends the page you are on, or a link, from Chrome, Edge, Firefox, Brave or Arc to a phone
 or computer paired with Continoid. It uses the link handoff the apps already have (`quick.request` with
 `feature: "links"`, opened at once where the receiving device allows it, see
-[protocol.md](protocol.md#open-links-right-away-links_open_draft1)). The roadmap item is "Package browser
-extensions for link handoff" (v0.9).
+[protocol.md](protocol.md#open-links-right-away-links_open_draft1)).
 
 - **Toolbar button:** a popup with the page, your devices and their state, **Send**, and your last five sends.
 - **Right-click** a page or a link: **Send this page to Pixel 8**, **Send link to Work Mac**.
@@ -28,8 +27,9 @@ Download the ZIP for your browser from [Continoid releases](https://github.com/c
 Choose the file ending in `-Chrome.zip`, `-Edge.zip` or `-Firefox.zip`.
 
 1. Open your browser at least once. On your Mac, go to **Settings > Sharing > Links > Browser extensions**
-   in Continoid and click **Get the extension**. This registers the Mac connector for your user account
-   and opens this guide. If you came here from that button, continue with your browser below.
+   in Continoid. In **1.0.6**, click **Install Mac connector**, then **Get the extension**.
+   In the **development build**, **Get the extension** registers the connector for your user
+   account and opens this guide in one step. If you came here from that button, continue below.
 2. **Chrome, Brave, Arc, Vivaldi:** unzip the Chrome zip into a folder you keep (for example
    `~/Continoid extension`). Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and
    pick the folder. Chrome may remind you at start that developer mode extensions are on.
@@ -112,9 +112,12 @@ Only two requests exist, and only addresses (http, https, mailto, tel) and the d
    waits until the first is answered.
 
 The extension caches paired device details and your last device choice in this browser. **Clear** removes
-the last five sends, which include the page title and site name. While you choose a device, the extension
-keeps the full link in memory for up to 30 seconds. It discards the link when the popup reads it, when
-you clear recent sends or when the background worker stops.
+the last five sends, which include the page title and site name.
+
+**Pending links in the development extension.** A link waiting for the popup stays in memory for
+up to 30 seconds. The background worker discards it on pickup, expiry, **Clear** or shutdown.
+If the choice expires, right-click the link again. The worker also removes any old `pendingTarget`
+entry from local storage. Updating the Mac app alone leaves the installed extension unchanged.
 
 A note on IDs: a store-installed extension's ID is guaranteed by the store. An unpacked extension's ID comes from
 the key in its manifest, so someone who can load unpacked extensions in your browser (developer mode, on your
@@ -172,7 +175,7 @@ The manifests name `<app>/Contents/Helpers/continoid-browser-host`. They are wri
 with browser support on, so a moved or updated app keeps working. Continoid refuses to install while macOS runs it
 from a temporary copy (App Translocation) and asks to move it to Applications first. To stop using the extension,
 disable or remove it in your browser. Resetting Continoid's settings clears its connector registration.
-A test instance writes its manifests to `/tmp/<bundle ID>-browsers`
+A test instance writes its manifests to `$TMPDIR/<bundle ID>-browsers`
 and never touches the browsers.
 
 ## Safari
@@ -222,9 +225,9 @@ The browser extension manifests and privacy disclosures are self-contained insid
 
 | What | Where it runs |
 | --- | --- |
-| Extension logic (address checks, requests, device list, recent sends): `node --test extensions/browser/test/*.test.js` | continoid-ci/python (through `scripts/continoid/tests/test_browser_extension.py` when node is there) |
-| Packaging (manifests per browser, versions, fixed ID, reproducible zips, locales, no em dashes) and the release assets in `SHA256SUMS` and the provenance: `scripts/continoid/tests/test_browser_extension.py` | continoid-ci/python |
-| Helper: framing, strict requests, address rules, unknown extension IDs refused, the app's answers reduced, socket owner and mode checks, the real binary over stdio against a fake app: `cargo test -p continoid-browser-host` | CI / local Rust workspace |
+| Extension logic, address checks, device availability, pending links and recent sends (`node --test extensions/browser/test/*.test.js`) | `./scripts/check.sh shared` |
+| Browser packages, versions, fixed ID, reproducible ZIPs, locales, checksums and provenance (`scripts/continoid/tests/test_browser_extension.py`) | `./scripts/check.sh shared` |
+| Helper framing, caller IDs, socket ownership, modes and the real binary over stdio against a fake app (`cargo test --manifest-path rust/Cargo.toml -p continoid-browser-host`) | `./scripts/check.sh shared` |
 | Mac: addresses, strict requests, manifests per browser, install and remove, the socket (mode, other users refused, timeouts), browser links to one device: `swift test --filter BrowserSupport` | macOS runner |
 | End to end, browser: a headless Chromium loads the built Chrome package with a test-only host permission; its native host is the real helper; a stub app answers on a Unix socket: `NODE_PATH=$(npm root -g) node extensions/browser/test/e2e.mjs --chrome <chromium>` | by hand (needs puppeteer-core and Chromium) |
 | End to end, Mac: the real helper, run the way a browser runs it, against a throwaway test instance paired with the scripted peer: `extensions/browser/test/mac-live.sh` | by hand on a Mac (no browser is started and no real browser folder is touched) |

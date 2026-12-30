@@ -1,12 +1,14 @@
 # Choose the Mac you are using
 
-Implementation branch: `continoid/smart-device-routing`. Unreleased; owned compilation, device checks and three-Mac acceptance must pass before this is called ready.
+The routing implementation is present in 1.0.6. This page also covers unreleased
+file-queue changes. The [three-Mac acceptance](#acceptance-still-required) is still pending.
 
 Phone notifications can appear on several Macs because forwarding previously sent the same alert to every connected device. Smart notification routing chooses one place to interrupt you, while compatible other Macs receive the notification quietly. Notification history still follows each Mac's existing local-history setting; this does not turn on stored history.
 
 ## Notification destination
 
-On the phone, open **Settings → Notifications → Smart notification routing**. It starts on. **Preferred Mac** is an explicit, local choice on this phone, with **None** available; it is not selected by connection order and is not synced to another phone.
+On the phone, open **Settings > Device > Notification forwarding > Smart notification routing**.
+It starts on. **Preferred Mac** is a local choice with **None** available. The choice stays on this phone.
 
 1. Choose the connected, eligible Mac with the most recent input, using fresh activity samples. It must be unlocked and have input within the last two minutes.
 2. If activity is unclear, use the connected preferred Mac. A known locked preferred Mac is excluded. An explicitly preferred older Mac can work without activity support.
@@ -24,7 +26,8 @@ Older Macs cannot understand quiet presentation. They receive an alert only when
 
 ## Sharing from the phone
 
-The system share sheet (**Send to device**, including links that used to go through Open on Mac) is the share flow from [phone share flow](phone-share-flow.md): its **When I share** setting, its grace/choose screens and its use of the Mac's activity are unchanged by this branch. Smart routing reads the same activity state; it does not add a second one.
+The system share sheet (**Send to device**) uses the same activity state and has its own
+**When I share** setting and confirmation steps. See [the share flow](phone-share-flow.md).
 
 Attach and the generic Share screen tile show a device list, including a single available device. The active Mac is suggested first, with the preferred notification Mac as a fallback suggestion. A suggestion does not send anything: choose a row and confirm the named destination. Explicit device-page actions remain addressed to that device.
 
@@ -36,7 +39,10 @@ On Mac, Share/Services already show a destination chooser. Menu-bar quick drop r
 
 ## Activity and privacy
 
-Activity comes from the phone share flow's presence state: the Mac's **Share when I'm using this device** setting (Notifications settings, on by default) controls it, and turning it off also stops notification routing from treating that Mac as active. It sends only a coarse active/idle/locked/unknown state and whole seconds since input. It does not capture keys, foreground application names, screenshots or browsing history, and needs no event tap or Accessibility grant.
+The Mac's **Share when I'm using this device** switch under **Settings > Device > Notifications**
+controls presence. It starts on. If you turn it off, routing stops treating that Mac as active.
+Presence sends a coarse active, idle, locked or unknown state and whole seconds since input.
+Sampling needs no Accessibility grant.
 
 Samples use the encrypted, authenticated protocol-2 session and are kept in memory. The phone measures freshness using its own monotonic clock; it never compares wall clocks on different Macs. Samples expire after 20 seconds. Per-session sequence fences reject reordered samples and survive same-session activity-sharing off/on cycles even when the activity sample is discarded; replacement, disconnect, revocation and forgetting invalidate prior activity. The Mac samples aggregate idle time only while a trusted compatible phone subscribes, at approximately two-second intervals, and sends changes or a ten-second keepalive. Lock/sleep events report unavailable immediately. No server chooses the active device or stores this activity.
 

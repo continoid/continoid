@@ -1,9 +1,9 @@
 {
   "contract": "Continoid Protocol v1, native newline JSON transport, as spoken by Continoid",
   "contractVersion": 1,
-  "contractStatus": "draft for v0.10 (stabilisation), to be frozen at 1.0; last reviewed 2026-10-29",
+  "contractStatus": "v1 baseline frozen since 2026-11-27; includes current edition drafts",
   "v1": {
-    "state": "proposed, not frozen until docs/protocol-v1.md is finalized",
+    "state": "frozen baseline; edition drafts can evolve under the v1 compatibility rules",
     "proposal": "docs/protocol-v1.md",
     "baseline": "protocol/v1-baseline.json",
     "statuses": {

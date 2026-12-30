@@ -14,8 +14,23 @@ change. This page sets out which parts of the protocol 1.0 freezes, why, and how
 
 | | Core | Extension | Draft | Deprecated |
 | --- | --- | --- | --- | --- |
-| Feature keys (47) | 6 | 28 (4 upstream, 24 edition) | 13 | 0 |
-| Message kinds (202) | 30 | 130 (9 upstream, 121 edition) | 42 | 0 |
+| Feature keys (60) | 6 | 28 (4 upstream, 24 edition) | 26 | 0 |
+| Message kinds (218) | 30 | 130 (9 upstream, 121 edition) | 58 | 0 |
+
+These totals cover the [current registry](../protocol/messages.json), including drafts and six
+designed message kinds. The original classification below records the freeze decision.
+
+### Additions since 1.0.6
+
+- The development phone can advertise `browseContacts` in `dialer.status`. A compatible Mac
+  can then request [contact pages](protocol.md#draft-calls-window-dialer_draft1).
+  A peer without that flag still accepts a non-empty search.
+- The new draft key `sms_code_preview_draft1` gates an optional `smsCodePreview` field
+  on [notifications.post](protocol.md#codes-from-messages-sms_codes_draft1). Missing means
+  off. Existing SMS notification fields keep their meaning.
+- Offline sends, SMS drafts and the Mac's local code permission add no message kinds.
+
+### Original freeze decision
 
 The notable calls:
 
@@ -138,7 +153,7 @@ The full list is in the generated tables of [protocol-contract.md](protocol-cont
 
 ## Transport and envelope (core)
 
-Frozen as [protocol-contract.md](protocol-contract.md#what-10-will-freeze) and `protocol/messages.json` describe them
+Frozen as [protocol-contract.md](protocol-contract.md#what-10-freezes) and `protocol/messages.json` describe them
 today:
 
 - **Framing.** One UTF-8 JSON object per line, ended by LF (a CR before it is ignored). At most 65,536 bytes per frame
@@ -238,7 +253,7 @@ that show it, and keep the old key working. Once no new build needs to send the 
 
 ### Deprecation
 
-Proposed window ([open question 2](#open-questions-for-rahul)): a deprecated entry stays accepted and answered for at
+The [agreed deprecation window](#decisions) keeps a deprecated entry accepted and answered for at
 least 12 months after the first Stable release that stops sending it, and never while the
 [upgrade policy](upgrade-policy.md) still supports a build that needs it. Then it is retired as rule 6 of the contract
 says: never sent or advertised, ignored when received, and its key and kinds are never reused.
@@ -247,7 +262,7 @@ Deprecated behaviours today, not entries:
 
 | Behaviour | Kept for | Proposed end |
 | --- | --- | --- |
-| Protocol 1 reconnects (no commitment, no envelope tags) for pairs that never connected on protocol 2 | The original project and edition builds before 0.10 Beta 11, already paired | 12 months after Stable 1.0 ([open question 3](#open-questions-for-rahul)); never for a first pairing |
+| Protocol 1 reconnects (no commitment, no envelope tags) for pairs that never connected on protocol 2 | The original project and edition builds before 0.10 Beta 11, already paired | 12 months after Stable 1.0 ([decision 3](#decisions)). First pairing requires protocol 2. |
 | A peer that has sent no `features.update` is treated as enabling the five original keys | Upstream builds before 0.2.1 | Same window as protocol 1 |
 
 ## Mixed-version guarantees

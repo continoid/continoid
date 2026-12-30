@@ -1,8 +1,8 @@
 # Send to device
 
-Owner: Rahul. Base: `main`. This change replaces Android's two share targets with **Send to device**. The launcher name is **Continoid** in English and Russian.
-
-A link previously went to the selected device, could sit silently in its menu bar, and could be declined if another link was already there. Shares now own a named destination and show the outcome.
+Choose **Share > Send to device** in an Android app to send a link, text or files to a paired Mac.
+The sheet names the destination and shows the outcome. The development build adds an explicit
+[offline file queue](#offline-files) to the connected-device flow in 1.0.6.
 
 ## Destination and controls
 
@@ -13,7 +13,9 @@ The sharing device chooses among connected, trusted devices with the required fe
 3. The only eligible connected device.
 4. Otherwise, show the list.
 
-**Settings > Media and quick actions > When I share** chooses **Send to the device I'm using** (default) or **Always ask**. This choice and the last successful destination stay on this phone. Always ask preselects the suggested device without sending. Offline devices stay visible and disabled.
+In **Settings > Sharing > Files > When I share**, choose **Send to the device I'm using**
+(default) or **Always ask**. This choice and the last successful destination stay on this phone.
+Always ask preselects the suggested device without sending. Automatic sending only targets a connected Mac.
 
 Automatic sending has a visible 1.5-second grace period with **Change** and **Cancel**. Backgrounding pauses it; returning starts a full grace period. Change cancels automatic sending and opens the list. The destination and authenticated session are fixed before dispatch. A disconnect, replacement session or permission change fails that attempt instead of choosing another device. Retry is an explicit action and may use the named device's new session. Rotation preserves the operation; process death requires a fresh choice.
 
@@ -21,11 +23,27 @@ Links request browser opening. Unset **Open links from other devices right away*
 
 Plain text uses the named device's Clipboard grant and normal delivery acknowledgement. `share_receive_draft1` adds `clipboard.share`, which shows a small notification with only the sender name. Older Macs receive `clipboard.update`. Text over 32 KiB asks to be sent as a file. Files use the normal transfer queue; the sheet waits for its own batch and retries only failed files.
 
+## Offline files
+
+In the development build, choose **Change** during the countdown if needed, select an eligible
+offline Mac and tap **Send when back online**. This also works from Attach. The offline action
+accepts files only. Links, clipboard text and Android folder sends need a connection.
+
+Android copies the selection into private storage before confirming it, since the source app may
+withdraw read access when its share sheet closes. The whole selection must fit within the queue
+limits of 50 files and 1 GiB. If staging fails, check storage and source access before trying again.
+An accepted send survives a restart and waits for the same Mac for up to 24 hours. Open **Transfers**
+to check the expiry or cancel it. See [waiting and interrupted sends](file-resume.md#waiting-for-a-device).
+
+The separate [last capture action](user-guide.md#send-the-last-screen-capture-from-android) requires
+the named Mac to be connected. It checks the destination again after looking up the capture.
+
 ## Presence and privacy
 
-Only the presence portion of PR #7 is ported: `device_presence_draft1`, strict shared vectors, the Mac sampler/publisher and Android's in-memory store. PR #7 should rebase onto this change. Notification routing, call/media work from #5, Attach drafts and Mac send/menu-bar choosers are outside this change.
+The share sheet and [smart notification routing](smart-device-routing.md) use the same
+`device_presence_draft1` samples. Each has its own destination rules.
 
-**Mac Settings > Notifications > Share when I'm using this device** starts on and can be turned off. Sampling runs only while a trusted, compatible protocol-2 phone subscribes. Agent devices and Mac peers cannot subscribe. The Mac reads aggregate idle time, without keys, foreground app names, screenshots or browsing history. Lock and sleep report unavailable immediately.
+**Mac Settings > Device > Notifications > Share when I'm using this device** starts on and can be turned off. Sampling runs only while a trusted, compatible protocol-2 phone subscribes. Agent devices and Mac peers cannot subscribe. The Mac reads aggregate idle time, without keys, foreground app names, screenshots or browsing history. Lock and sleep report unavailable immediately.
 
 Samples carry active/idle/locked/unknown and whole seconds since input. Android uses its own monotonic arrival time, expires samples at 20 seconds, and adds sample age to the input age. Sequence fences reject reordered packets and survive same-session opt-out. Reconnect, disconnect and forgetting invalidate old samples. See [the contract](protocol-contract.md) and [shared vectors](../protocol/test-vectors/device-presence-v1.json).
 
