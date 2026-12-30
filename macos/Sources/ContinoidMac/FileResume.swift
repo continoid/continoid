@@ -139,6 +139,17 @@ enum FileResume {
 /// a link where a partial waits, for up to a day, and the resume would cut the link's target and write the incoming
 /// file into it; or plant a dangling link at a part's name before it is created.
 enum ReceivedPartial {
+    /// A part can be replaced while the transfer is interrupted. Unlink just its name, even
+    /// when a link is there now. Never recursively remove a directory at the old part name.
+    @discardableResult
+    static func remove(_ url: URL) -> Bool {
+        guard ResumeRecord.validPart(url.lastPathComponent) else { return false }
+        let directory = Darwin.open(url.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { return false }
+        defer { Darwin.close(directory) }
+        return unlinkat(directory, url.lastPathComponent, 0) == 0
+    }
+
     /// Opens `url` read and write without following a link at its name; `create` makes a new file and fails when the
     /// name exists in any form, which already proves it is ours and fresh. A kept partial (not `create`) is taken
     /// only as a plain file of this user with no other name. New files skip that check, so a receive folder on a
@@ -246,8 +257,9 @@ struct ResumeRecord: Codable, Equatable {
 
     var isValid: Bool {
         let hash = { (text: String) in Data(base64Encoded: text)?.count == 32 }
-        return UUID(uuidString: peer) != nil && size >= 0 && length >= 0 && length <= size && hash(sha256) && hash(prefix)
-            && dir.hasPrefix("/") && ResumeRecord.validPart(part)
+        return UUID(uuidString: peer) != nil && FileLimits.allows(size: size, large: true)
+            && length >= 0 && length <= size && hash(sha256) && hash(prefix)
+            && dir.hasPrefix("/") && !dir.contains("\0") && !dir.split(separator: "/").contains("..") && ResumeRecord.validPart(part)
     }
 
     /// Only names this app gives partials of single files: `something.continoid-part`, never a path, so a damaged record
@@ -376,11 +388,17 @@ struct ResumeStore {
         let inUse = claimed
         return take { $0.peer != peer || inUse.contains($0.key) }
     }
+
+    mutating func forgetInterrupted() -> [URL] {
+        let inUse = claimed
+        return take { inUse.contains($0.key) }
+    }
 }
 
 /// The store with its private file (Application Support/<support folder>/file-resume.json) and the part files it
 /// lets go. Main thread only.
 final class ResumePartials {
+    static let fileName = "file-resume.json"
     private(set) var store = ResumeStore()
     let fileURL: URL
     private let now: () -> Int64
@@ -393,12 +411,12 @@ final class ResumePartials {
     static func defaultFileURL() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-        return base.appendingPathComponent("\(Edition.supportFolderName)/file-resume.json")
+        return base.appendingPathComponent(Edition.supportFolderName).appendingPathComponent(fileName)
     }
 
     /// At start: the records, less those that can no longer be resumed, whose part files are deleted.
     func load() {
-        store = ResumeStore.decode(try? Data(contentsOf: fileURL))
+        store = ResumeStore.decode(OwnedFile.read(fileURL, limit: 1 << 20))
         let gone = store.sweep(now: now()) { url in
             guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true else { return nil }
             return Int64(values.fileSize ?? 0)
@@ -427,10 +445,27 @@ final class ResumePartials {
         if !gone.isEmpty { changed(gone) }
     }
 
-    private func changed(_ gone: [URL]) {
-        for part in gone where ResumeRecord.validPart(part.lastPathComponent) {
-            try? FileManager.default.removeItem(at: part)
+    /// Reset also runs before the coordinator exists on the next launch. In a live Activity
+    /// reset keep the checkpoints of ongoing transfers, including their in-memory claims.
+    static func reset(fileURL: URL, live: ResumePartials?) -> [URL] {
+        let partials: ResumePartials
+        if let live {
+            partials = live
+        } else {
+            partials = ResumePartials(fileURL: fileURL)
+            partials.store = ResumeStore.decode(OwnedFile.read(fileURL, limit: 1 << 20))
         }
+        var removed = partials.store.forgetInterrupted().filter(ReceivedPartial.remove)
+        if partials.store.records.isEmpty {
+            if unlink(fileURL.path) == 0 { removed.append(fileURL) }
+        } else {
+            partials.changed([])
+        }
+        return removed
+    }
+
+    private func changed(_ gone: [URL]) {
+        for part in gone { ReceivedPartial.remove(part) }
         let manager = FileManager.default
         let directory = fileURL.deletingLastPathComponent()
         try? manager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -450,7 +485,7 @@ extension ResumePartials {
     func openIncoming(_ offer: FileOfferPayload, from peer: String, access: ReceiveDirectoryAccess, resumable: Bool) -> IncomingFileTransfer? {
         if resumable, let record = claim(peer: peer, size: offer.size, sha256: offer.sha256, name: receivedFileName(offer.name), dir: access.url) {
             if let transfer = try? IncomingFileTransfer(resuming: record, offer: offer, directoryAccess: access) { return transfer }
-            try? FileManager.default.removeItem(at: record.partURL)
+            ReceivedPartial.remove(record.partURL)
             release(record.partURL, keep: false)
         }
         guard let transfer = try? IncomingFileTransfer(offer: offer, directoryAccess: access, resumable: resumable, peer: peer) else { return nil }

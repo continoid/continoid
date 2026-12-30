@@ -639,6 +639,9 @@ final class SetupCenter: ObservableObject {
 
     private func performResetAfterMedia(_ choice: ResetChoice) {
         let reset = LocalDataReset(defaults: store.defaults)
+        // Keep access to a bookmarked destination while removing interrupted downloads.
+        let access = choice == .activity || choice == .everything ? settings?.receiveDirectoryAccess() : nil
+        defer { withExtendedLifetime(access) {} }
         switch choice {
         case .activity:
             pairing?.activity.clear()
@@ -657,7 +660,7 @@ final class SetupCenter: ObservableObject {
             // Text messages kept on this Mac, in memory and on disk.
             pairing?.textMessages.deleteAll()
             ClipboardHistory.shared.clear()
-            reset.perform(.activity)
+            reset.perform(.activity, resumePartials: pairing?.resumePartials)
         case .caches:
             pairing?.codeModel.remove()
             reset.perform(.caches)
@@ -671,7 +674,7 @@ final class SetupCenter: ObservableObject {
                 pairing.cancel()
                 for phone in pairing.connectedPhones { pairing.disconnect(deviceID: phone.id) }
             }
-            reset.perform(choice)
+            reset.perform(choice, resumePartials: pairing?.resumePartials)
             reset.schedule(choice)
             resetMessage = choice.doneMessage
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { Self.relaunch() }

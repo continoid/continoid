@@ -682,7 +682,7 @@ final class PairingCoordinator: ObservableObject {
     private var lastCodesAdvertiseAt = Date.distantPast
     private var incomingFiles: [String: IncomingFileTransfer] = [:]
     /// files_resume_draft1: kept partials of single files and their private records (FileResume.swift).
-    private let resumePartials = ResumePartials()
+    let resumePartials = ResumePartials()
     /// Kept partials being read again before files.resume, by transfer.
     private var resumeChecks: [String: ResumeCheck] = [:]
     /// Single files a disconnect interrupted, sent again when their phone reconnects (Resume interrupted files
@@ -8689,7 +8689,7 @@ final class IncomingFileTransfer {
               receivedSize == expectedSize,
               completionHash == expectedHash,
               actual == expectedHash else {
-            try? FileManager.default.removeItem(at: partialURL)
+            ReceivedPartial.remove(partialURL)
             throw PairingError.invalidMessage
         }
         // The name is chosen now: the one the part reserved while it is free, else the next free one. Never
@@ -8698,7 +8698,7 @@ final class IncomingFileTransfer {
             ? reservedURL
             : uniqueReceivedFileURL(directory.appendingPathComponent(displayName), ownPart: partialURL)
         guard receivedFileIsContained(destination, in: directory) else {
-            try? FileManager.default.removeItem(at: partialURL)
+            ReceivedPartial.remove(partialURL)
             throw PairingError.invalidMessage
         }
         FinderMetadata.quarantine(partialURL)
@@ -8728,7 +8728,7 @@ final class IncomingFileTransfer {
     /// Cancelled, failed or invalid: the partial goes.
     func cancel() {
         close()
-        try? FileManager.default.removeItem(at: partialURL)
+        ReceivedPartial.remove(partialURL)
     }
 }
 

@@ -107,6 +107,55 @@ final class LocalDataResetTests: XCTestCase {
         XCTAssertTrue(report.removedKeys.isEmpty)
     }
 
+    private func record(_ name: String) -> ResumeRecord {
+        let digest = Data(repeating: 1, count: 32).base64EncodedString()
+        return ResumeRecord(peer: UUID().uuidString.lowercased(), size: 10, sha256: digest, length: 1,
+                            prefix: digest, dir: root.path, part: name + FileResume.partSuffix, name: name,
+                            updated: FileResume.nowMilliseconds())
+    }
+
+    func testActivityForgetsInterruptedFilesWithoutStoppingActiveReceives() throws {
+        let journal = support(ResumePartials.fileName)
+        let live = ResumePartials(fileURL: journal)
+        let interrupted = record("interrupted")
+        let active = record("active")
+        for item in [interrupted, active] {
+            try Data([1]).write(to: item.partURL)
+            live.save(item)
+        }
+        live.release(interrupted.partURL, keep: true)
+        reset.perform(.activity, resumePartials: live)
+        assertFiles(gone: [interrupted.partURL], kept: [active.partURL, journal])
+        XCTAssertEqual(live.store.records.map(\.part), [active.part])
+        XCTAssertEqual(live.store.claimed, [active.key])
+        XCTAssertEqual(ResumeStore.decode(try Data(contentsOf: journal)).records, live.store.records)
+        live.release(active.partURL, keep: true)
+        reset.perform(.activity, resumePartials: live)
+        assertFiles(gone: [active.partURL, journal], kept: [outside])
+        XCTAssertTrue(live.store.records.isEmpty)
+    }
+
+    func testPendingResetUsesOnlyRecordedPartNamesAndNeverRecursivelyDeletesOne() throws {
+        let journal = support(ResumePartials.fileName)
+        let interrupted = record("interrupted")
+        let unexpectedFolder = record("folder")
+        let link = record("link")
+        let unrelated = record("unrelated")
+        var invalid = record("invalid")
+        invalid.part = "../" + unrelated.part
+        let child = unexpectedFolder.partURL.appendingPathComponent("keep")
+        try FileManager.default.createDirectory(at: unexpectedFolder.partURL, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: link.partURL, withDestinationURL: outside)
+        for url in [interrupted.partURL, unrelated.partURL, child] { try Data([1]).write(to: url) }
+        try ResumeStore(records: [interrupted, unexpectedFolder, link, invalid]).encode().write(to: journal)
+        reset.perform(.caches)
+        reset.perform(.settings)
+        assertFiles(gone: [], kept: [journal, interrupted.partURL, unrelated.partURL, child, outside])
+        reset.schedule(.everything)
+        XCTAssertEqual(reset.performPending(), .everything)
+        assertFiles(gone: [journal, interrupted.partURL, link.partURL], kept: [unrelated.partURL, child, outside])
+    }
+
     func testModelsAndCachesDeletesOnlyCaches() {
         reset.perform(.caches)
         assertFiles(gone: cacheFolders.map(support) + [locations.caches],

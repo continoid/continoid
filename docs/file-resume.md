@@ -14,6 +14,23 @@ its verified length and the SHA-256 of those bytes; the sender checks the hash a
 `files.resume.ack` with that offset, or 0. Chunks follow from there and the whole file's SHA-256 is checked before the
 file is saved, as for any file.
 
+## Waiting for a device
+
+**Send when back online** is an unreleased sender-side queue. It works before the first
+`files.offer` and adds no new wire message. A waiting item stays tied to its original peer for
+up to 24 hours. The sender checks the current session and grants before starting a transfer.
+Forgetting the peer or cancelling the waiting item retires it. If the app restarts after
+recording an attempt, the user must retry it explicitly to avoid a duplicate.
+
+| Sender | What survives a restart |
+| --- | --- |
+| [Mac](../macos/Sources/ContinoidMac/WaitingFileSends.swift) | `waiting-file-sends.json` stores up to 50 requests. Each can contain up to 100 top-level bookmarks, the chosen send options and metadata fingerprints covering nested entries. A stale bookmark or changed selection requires a fresh choice. For an unavailable volume, reconnect it and retry. |
+| [Android](../android/app/src/main/java/dev/continoid/android/sharing/WaitingFileSends.kt) | `continoid.waitingFiles` records the destination and attempt state. Private copies in `filesDir/waiting-file-sends` hold up to 50 files and 1 GiB in total. The Android queue excludes folders. |
+
+Once a file is in flight, the receiver's verified prefix and the sender's automatic retry list
+serve different purposes. The prefix can survive a restart. The automatic retry list lives in
+memory. Resending the same content to the same peer can still reuse a valid partial.
+
 ## Decisions and why
 
 | Choice | Why | Cost |
@@ -61,10 +78,12 @@ and `protocol/test-vectors/session-client-resume-v1.json`.
   before any file arrives, the sweep drops records that can no longer be resumed and deletes this app's pending
   entries directly in `Download/Continoid` that no record names (folders write below it and keep their own). The free
   space check counts only what a kept partial still lacks, so a nearly full phone can still finish a file.
-- **Receiver, Mac.** Single files are `name.continoid-part` beside the name they reserve, opened with
-  `FileHandle(forUpdating:)`; a kept one is reopened the same way, re-read, then `truncate(atOffset:)` and
-  `seekToEnd()`. Records are `file-resume.json` in the Application Support folder (owner-only). The final name is
-  chosen when the file is saved: the reserved one while it is free, else the next free one, never overwriting.
+- **Receiver, Mac.** Single files use `name.continoid-part` beside the name they reserve. The receiver creates
+  each file exclusively. To resume, it opens the file without following symlinks and checks that it is a regular
+  file owned by the current user with one link. It checks the bytes and resumes through that same descriptor.
+  Records live in `file-resume.json` in Application Support. Reset Activity removes interrupted records and
+  unlinks the corresponding partials in accessible receive folders. Active transfers keep their checkpoints.
+  The final save uses the reserved name when free or the next free name, without overwriting.
 - **Both.** The partial is synced before a record names its bytes: at the start of a resumable file (nothing verified),
   every 64 MiB, and when it is kept. A disconnect, this end's own stall timeout or quitting keeps a resumable partial
   (`cancelTransfers` and the stall sweep now do); a cancel from either side, a failed check, an invalid answer or
@@ -73,7 +92,7 @@ and `protocol/test-vectors/session-client-resume-v1.json`.
   send that stops moving (no acknowledgement in time, or a failed write, while the session still looks alive) ends as
   interrupted without `files.cancel`, so the receiver keeps its partial and automatic retry picks the file up; seen in
   the live check, where a receiver killed over a Connect anywhere tunnel left the session up for another 50 seconds.
-- **Resume interrupted files automatically** (Settings > Files, on by default; Android `files.auto_resume`, Mac
+- **Resume interrupted files automatically** (Settings > Sharing > Files, on by default; Android `files.auto_resume`, Mac
   `settings.files.autoResume`, on that device only, not synced). Single files a disconnect interrupted to a device that
   showed the key (the one in flight and the queued ones) go again, in their order, through the same path as Retry
   when that device reconnects with Files on within 24 hours. Off, they wait for Retry as before. The list lives in

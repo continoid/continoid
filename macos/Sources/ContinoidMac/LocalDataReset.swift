@@ -87,7 +87,7 @@ enum ResetItem: String, CaseIterable {
         case .notificationHistory: L10n.setup("reset.item.history", fallback: "Notification and clipboard history")
         case .diagnostics: L10n.setup("reset.item.diagnostics", fallback: "Diagnostics events, connection health and the log on this Mac")
         case .remoteAudit: L10n.setup("reset.item.remoteAudit", fallback: "Remote control audit log")
-        case .transferHistory: L10n.setup("reset.item.transfers", fallback: "Transfer history")
+        case .transferHistory: L10n.setup("reset.item.transfers", fallback: "Transfer history and unfinished files saved for resuming")
         case .macActionsAudit: L10n.setup("reset.item.macActionsAudit", fallback: "Mac actions log")
         case .textMessages: L10n.setup("reset.item.textMessages", fallback: "Text messages kept on this Mac (your device keeps them)")
         case .codeModel: L10n.setup("reset.item.codeModel", fallback: "Code model (Codes from messages, On this Mac)")
@@ -261,10 +261,14 @@ struct LocalDataReset {
 
     /// Deletes exactly `choice`'s items. Disconnect sessions first for Everything (the caller does).
     @discardableResult
-    func perform(_ choice: ResetChoice) -> ResetReport {
+    func perform(_ choice: ResetChoice, resumePartials: ResumePartials? = nil) -> ResetReport {
         var report = ResetReport()
         let manager = FileManager.default
         for item in Self.items(choice) {
+            if item == .transferHistory {
+                let journal = locations.support.appendingPathComponent(ResumePartials.fileName)
+                report.removedFiles += ResumePartials.reset(fileURL: journal, live: resumePartials)
+            }
             for url in locations.files(item) where manager.fileExists(atPath: url.path) {
                 if (try? manager.removeItem(at: url)) != nil { report.removedFiles.append(url) }
             }
