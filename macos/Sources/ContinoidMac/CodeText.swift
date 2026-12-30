@@ -8,7 +8,8 @@ import Foundation
  * - `codeReadText` joins codes flattened from HTML digit boxes ("4 8 2 9 1 3", "6-0-2-7-3-1"); the model and the
  *   guard read the joined text.
  * - `looksLikeCodeText` is the gate before the model: the relay's pre-check after that join, or a split
- *   letters-and-digits code ("7Q3-9XT"). The phone's preview gate is the same rule (CodeCore.kt).
+ *   letters-and-digits code ("7Q3-9XT"). On the Mac we also handle typographic separators,
+ *   decimal digits in other scripts and spaces between mixed groups.
  * - `codeGuardText` blanks links and copyright years, so a code found only in a link ("/verify/482913") or
  *   "(c) 2026" is refused by the guard.
  *
@@ -51,19 +52,49 @@ private let codeCopyrightPattern = codeTextRegex("(?:\u{00A9}|\\(c\\)|copyright)
 private let codeSpacedDigits = codeTextRegex(codeTextEdgeLeft + "[0-9]{1,2}(?: [0-9]{1,2}){2,7}" + codeTextEdgeRight, caseInsensitive: false)
 /// 4 to 8 single digits joined by hyphens: "6-0-2-7-3-1" (dates have two-digit parts and stay).
 private let codeHyphenDigits = codeTextRegex("(?<![0-9A-Za-z\\-])[0-9](?:-[0-9]){3,7}(?![0-9A-Za-z\\-])", caseInsensitive: false)
-/// A split letters-and-digits code, each half with a digit: "7Q3-9XT", "AB12-CD34".
+/// A split letters-and-digits code, each half with a digit. A 2FA label or validity
+/// duration adjacent to a four-digit OTP is not part of the code.
 let codeAlnumSplitPattern = codeTextRegex(
-    codeTextEdgeLeft + "(?=[A-Za-z]*[0-9])[0-9A-Za-z]{3,4}-(?=[A-Za-z]*[0-9])[0-9A-Za-z]{3,4}" + codeTextEdgeRight,
-    caseInsensitive: false
+    codeTextEdgeLeft + #"(?!(?i:2fa) )(?=[A-Za-z]*[0-9])[0-9A-Za-z]{3,4}[ -]"#
+        + #"(?!\d(?i:min|sec)\b)(?=[A-Za-z]*[0-9])[0-9A-Za-z]{3,4}"# + codeTextEdgeRight
 )
 
-/// Joins codes flattened from HTML digit boxes. The phone's preview gate does the same join.
+// Fold decimal digits only, never lookalike letters, fractions or other numeric symbols.
+private let localDigits = codeTextRegex(#"[[:Nd:]&&[^0-9]]"#)
+// Text renderers insert non-breaking spaces and hyphens or invisible breaks in codes.
+// Only normalise separators inside runs. Keep case and line boundaries intact.
+private let invisibleBreaks = #"\u200B\u200E\u200F\u2060\uFEFF"#
+private let typographicHyphens = #"\u2010-\u2013"#
+private let codeFormatting = codeTextRegex(
+    #"(?<=[0-9])(?:[\#(invisibleBreaks)]+|\p{Zs}+)(?=[0-9])"#
+    + #"|(?<=[a-zA-Z0-9])[\#(typographicHyphens)](?=[a-zA-Z0-9])"#)
+
+/// Normalise presentation before the gate, model and guard so all three see identical tokens.
 func codeReadText(_ text: String) -> String {
-    let spaced = codeTextReplacing(codeSpacedDigits, in: text) { match in
+    let decimal = codeTextReplacing(localDigits, in: text) { $0.first?.wholeNumberValue.map(String.init) }
+    let formatted = codeTextReplacing(codeFormatting, in: decimal) { match in
+        if match.first?.isWhitespace == true { return " " }
+        return match.first?.isPunctuation == true ? "-" : ""
+    }
+    let spaced = codeTextReplacing(codeSpacedDigits, in: formatted) { match in
         let digits = match.replacingOccurrences(of: " ", with: "")
         return (4...8).contains(digits.count) ? digits : nil
     }
     return codeTextReplacing(codeHyphenDigits, in: spaced) { $0.replacingOccurrences(of: "-", with: "") }
+}
+
+/// Match the detected code in the original preview without changing other digits or spacing.
+func codeMaskPattern(_ code: String, in text: String) -> String {
+    var variants: [Int: Set<Character>] = [:]
+    for scalar in text.unicodeScalars where !scalar.isASCII && scalar.properties.generalCategory == .decimalNumber {
+        if let value = Character(scalar).wholeNumberValue { variants[value, default: []].insert(Character(scalar)) }
+    }
+    return code.map { character in
+        if let value = character.wholeNumberValue, let digits = variants[value] {
+            return "[\(character)\(String(digits))]"
+        }
+        return NSRegularExpression.escapedPattern(for: String(character))
+    }.joined(separator: #"[\s\#(invisibleBreaks)\#(typographicHyphens)-]*"#)
 }
 
 /// Links and copyright years replaced by spaces of the same length (UTF-16), so offsets stay.

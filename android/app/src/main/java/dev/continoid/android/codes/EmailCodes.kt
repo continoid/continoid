@@ -102,7 +102,7 @@ fun emailPreview(content: EmailNotificationContent, redacted: Boolean): String? 
     if (redacted) return null
     val expanded = emailExpandedText(content) ?: return null
     val capped = capEmailPreview(expanded) ?: return null
-    return capped.takeIf(::looksLikeCodeText)
+    return capped.takeIf(::looksLikeMacCodePreview)
 }
 
 /** The notification's text (or big text, lines, or messages) is Android's "Sensitive notification content hidden". */

@@ -10,7 +10,7 @@ func notificationPresentationOptions(for content: UNNotificationContent) -> UNNo
 /// Keep a detected code out of the banner and notification history preview.
 func mirroredMessagePreview(_ text: String, hiding code: String?) -> String {
     guard let code, !code.isEmpty else { return text }
-    let pattern = code.map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: "[\\s-]*")
+    let pattern = codeMaskPattern(code, in: text)
     return text.replacingOccurrences(of: pattern, with: "••••", options: [.regularExpression, .caseInsensitive])
 }
 

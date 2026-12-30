@@ -28,21 +28,39 @@ final class CodeReaderTests: XCTestCase {
 
     private func sample(_ id: String) -> Sample { samples.first { $0.id == id }! }
 
-    func testExplicitAppleCodesIncludeWarningsAndSplitDigits() throws {
-        for id in ["otp06", "otp11", "otp13", "otp25", "otp26", "otp27", "otp30"] {
-            let item = sample(id)
-            let expected = try XCTUnwrap(CodeGuard.accept(item.codes.first, in: item.body))
-            XCTAssertEqual(AppleCodeSource.explicitCode(in: item.body), expected, id)
+    func testAppleReadsSyntheticSMSWithinNotificationBudget() async throws {
+        try XCTSkipUnless(AppleCodeSource.isAvailable, "Requires a ready system model")
+        let reader = CodeReader(source: AppleCodeSource())
+        for item in samples {
+            let expected = item.codes.first.flatMap { CodeGuard.accept($0, in: item.body) }
+            guard let candidate = codeCandidate(packageName: "com.google.android.apps.messaging",
+                                                smsDefaultApp: true, redacted: false, text: item.body) else {
+                XCTAssertTrue(item.codes.isEmpty, item.id)
+                continue
+            }
+            let outcome = await reader.read(text: candidate.text, sender: item.sender)
+            if let expected {
+                XCTAssertTrue(outcome == .code(expected), "\(item.id) got \(outcome.diagnosticName)")
+            } else if case .code = outcome {
+                XCTFail("\(item.id) false positive")
+            }
         }
-        let joined = try XCTUnwrap(smsCodeText(" OTP is 0 4 8 2 9 1 "))
-        XCTAssertEqual(AppleCodeSource.explicitCode(in: joined), "048291")
-        let split = try XCTUnwrap(smsCodeText("Your sign-in code is 7q3-9XT"))
-        XCTAssertEqual(AppleCodeSource.explicitCode(in: split), "7q39XT")
     }
 
-    func testExplicitAppleCodesLeaveAmbiguousMessagesToTheModel() {
+    func testExplicitAppleCodesIncludeWarningsOtherNumbersAndSplitDigits() throws {
+        for item in samples where !item.codes.isEmpty {
+            let expected = try XCTUnwrap(CodeGuard.accept(item.codes.first, in: item.body))
+            XCTAssertEqual(AppleCodeRules(item.body).decision, .candidate(expected), item.id)
+        }
+        let joined = try XCTUnwrap(smsCodeText(" OTP is 0 4 8 2 9 1 "))
+        XCTAssertEqual(AppleCodeRules(joined).decision, .candidate("048291"))
+        let split = try XCTUnwrap(smsCodeText("Your sign-in code is 7q3-9XT"))
+        XCTAssertEqual(AppleCodeRules(split).decision, .candidate("7q39XT"))
+    }
+
+    func testExplicitAppleCodesNeverSelectAmbiguousMessages() {
         for item in samples where item.codes.isEmpty {
-            XCTAssertNil(AppleCodeSource.explicitCode(in: item.body), item.id)
+            if case .candidate = AppleCodeRules(item.body).decision { XCTFail(item.id) }
         }
         for text in [
             "Your OTP is 123456. Your other OTP is 654321.",
@@ -53,9 +71,8 @@ final class CodeReaderTests: XCTestCase {
             "Use promo code SAVE50 for 50% off. Do not share.",
             "Your verification code is https://example.com/123456",
             "Your OTP: © 2026",
-            CodeModelSample.text, // Keep the multi-number Settings test exercising the model.
         ] {
-            XCTAssertNil(AppleCodeSource.explicitCode(in: text), text)
+            XCTAssertEqual(AppleCodeRules(text).decision, .rejected, text)
         }
     }
 
@@ -263,16 +280,29 @@ final class CodeClipboardTests: XCTestCase {
         CodeClipboard(pasteboard: pasteboard) { [weak self] delay, work in self?.scheduled.append((delay, work)) }
     }
 
-    func testAppleCodeCopiesSplitDigitsToAPrivatePasteboard() async throws {
+    func testAppleCodesFromSMSAndMailCopyToAPrivatePasteboard() async throws {
         try XCTSkipUnless(AppleCodeSource.isAvailable, "Requires a ready system model")
         let board = NSPasteboard(name: NSPasteboard.Name("continoid.tests.\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
-        let text = try XCTUnwrap(smsCodeText("Your Example code: 081-406 Don't share this code with others"))
-        let outcome = await CodeReader(source: AppleCodeSource()).read(text: text, sender: "Example")
-        guard case let .code(code) = outcome else { return XCTFail(outcome.diagnosticName) }
+        let engine = LocalCodeEngine(modelPath: { nil }, makeRunner: { LlamaRunner() })
+        let reader = CodeReader(source: LocalCodeSource(engine: engine, preferred: AppleCodeSource()))
         let clip = CodeClipboard(pasteboard: board) { _, _ in }
-        XCTAssertTrue(clip.copy(code))
-        XCTAssertEqual(board.string(forType: .string), "081406")
+        for (body, expected) in [
+            ("Your Example code: 081-406 Don't share this code with others", "081406"),
+            (CodeModelSample.text, CodeModelSample.expectedCode),
+            ("Verification code: ９５３\u{2011}０２１. Ref 5342.", "953021"),
+            ("Your account login code is 7q3-9XT. Expires in 5 minutes.", "7q39XT"),
+        ] {
+            for mail in [false, true] {
+                let candidate = try XCTUnwrap(codeCandidate(packageName: mail ? "com.google.android.gm" : "com.android.mms",
+                                                            smsDefaultApp: !mail, redacted: false, text: mail ? "Example" : body,
+                                                            emailApp: mail, preview: mail ? body : nil, emailCodes: mail))
+                let outcome = await reader.read(text: candidate.text, sender: "Example", channel: candidate.isEmail ? .email : .sms)
+                guard case let .code(code) = outcome else { return XCTFail(outcome.diagnosticName) }
+                XCTAssertTrue(clip.copy(code))
+                XCTAssertEqual(board.string(forType: .string), expected)
+            }
+        }
     }
 
     func testClearsAfterSixtySecondsWhenUnchanged() {

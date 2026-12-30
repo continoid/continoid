@@ -1,7 +1,20 @@
 # Codes from email: plan
 
-Status: **Phase 1 built** (branch `continoid/codes-email`); Phase 2 not built. Continoid edition. Written 2026-10-31 after Rahul
-asked: "I also want to plan support for adding OTP detection through email."
+Phase 1 reads supported Android mail notifications on the Mac and is available in 1.0.6.
+The sections below preserve the original 2026-10-31 plan and its test results. Direct mailbox
+access remains a proposal.
+
+## Current behaviour
+
+Enable **Also read codes in email** on both devices under **Settings > Device > Codes from messages**.
+The Mac uses the [on-device reader](continoid-edition.md#on-device-code-model). The phone uses the
+expanded notification when eligible and caps it at 600 UTF-16 units, cutting only at whitespace.
+Redacted notifications and multi-mail summaries never supply an expanded preview.
+
+In the development build, the Android preview gate also recognises codes written with Unicode
+decimal digits or formatted with spaces or hyphens that the Mac can normalise. The Mac still checks
+the text for signs of a verification code and filters out promotional codes. The existing
+`email_codes_draft1` fields and grants still apply.
 
 **Rahul's decisions (2026-10-31)**, which win over the recommendations below:
 
@@ -351,7 +364,7 @@ peer whose latest `features.update` showed `email_codes_draft1: true`:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `emailApp` | boolean, on mail-app notifications | the notification came from a mail app (category email or a known mail package) |
-| `preview` | string, at most 600 UTF-16 units, optional | the expanded text (`EXTRA_BIG_TEXT`, else `EXTRA_TEXT`), only when it passes `looksLikeOtpTraffic` on the phone and is not a group summary; never cut, so a longer text is left out |
+| `preview` | string, at most 600 UTF-16 units, optional | the expanded text, cut only at whitespace and sent when it passes the phone's code pre-check. Group summaries and hidden text are excluded |
 | `redacted` | boolean, now also with `emailApp: true` | Android's placeholder replaced the text |
 
 No new messages. `codes.status` keeps its meaning; a hidden mail notification counts like a hidden

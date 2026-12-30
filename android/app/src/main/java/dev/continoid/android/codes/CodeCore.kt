@@ -13,6 +13,14 @@ import org.json.JSONObject
 
 /** Draft, edition only: features.update key, `smsDefaultApp`/`redacted` fields and `codes.*` messages. */
 const val SMS_CODES_FEATURE_KEY = "sms_codes_draft1"
+const val SMS_CODE_PREVIEW_FEATURE_KEY = "sms_code_preview_draft1"
+
+/** Evaluate against the recipient's current session at dispatch, separately for each Mac. */
+internal fun smsPreviewForPeer(
+    expanded: String?, smsDefaultApp: Boolean, redacted: Boolean?, protocol2: Boolean, agent: Boolean, requested: Boolean,
+): String? = expanded?.takeIf {
+    smsDefaultApp && redacted == false && protocol2 && !agent && requested && it.length in 1..CODE_TEXT_MAX
+}
 
 /** codes.advertise_stop: the Mac stops advertising [serviceUuid]; [linked] says whether the companion link was made. */
 fun codesAdvertiseStopPayload(serviceUuid: java.util.UUID, linked: Boolean): ByteArray =
@@ -156,6 +164,28 @@ fun joinCodeDigitBoxes(text: String): String {
 fun looksLikeCodeText(text: String): Boolean {
     val joined = joinCodeDigitBoxes(text)
     return looksLikeOtpTraffic(joined) || ALNUM_SPLIT.containsMatchIn(joined)
+}
+
+// Only Mac notification previews support these extra formats. Preserve the shared
+// reader's original SMS gate and text for separately granted agent devices.
+private val LOCAL_DIGITS = Regex("""[\p{Nd}&&[^0-9]]""")
+private val CODE_FORMATTING = Regex(
+    """(?<=[0-9])(?:[\u200B\u200E\u200F\u2060\uFEFF]+|\p{Zs}+)(?=[0-9])|(?<=[a-zA-Z0-9])[\u2010-\u2013](?=[a-zA-Z0-9])""",
+)
+// Longer groups already pass the whole-token gate.
+private val SPACED_ALNUM = Regex("""(?<![0-9A-Za-z])(?!(?i:2fa) )(?=[A-Za-z]*[0-9])[0-9A-Za-z]{3} (?=[A-Za-z]*[0-9])[0-9A-Za-z]{3}(?![0-9A-Za-z])""")
+
+internal fun looksLikeMacCodePreview(text: String): Boolean {
+    val decimal = LOCAL_DIGITS.replace(text) { Character.digit(it.value.codePointAt(0), 10).toString() }
+    val formatted = CODE_FORMATTING.replace(decimal) {
+        val first = it.value.first()
+        when {
+            first.isWhitespace() -> " "
+            first in '\u2010'..'\u2013' -> "-"
+            else -> ""
+        }
+    }
+    return looksLikeCodeText(formatted) || SPACED_ALNUM.containsMatchIn(formatted)
 }
 
 /** Links, as the guard blanks them (the Mac's and the Rust reader's `code_guard_text`). */

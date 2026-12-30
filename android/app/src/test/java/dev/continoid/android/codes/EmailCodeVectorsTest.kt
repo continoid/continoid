@@ -21,7 +21,7 @@ class EmailCodeVectorsTest {
         assertTrue(vectors.length() > 400)
         val failures = (0 until vectors.length()).filter { index ->
             val vector = vectors.getJSONObject(index)
-            looksLikeCodeText(vector.getString("text")) != vector.getBoolean("phoneGate")
+            looksLikeMacCodePreview(vector.getString("text")) != vector.getBoolean("phoneGate")
         }
         assertEquals("vectors that differ from email_guard.py (indexes only; texts are not printed)", emptyList<Int>(), failures)
     }
@@ -37,5 +37,17 @@ class EmailCodeVectorsTest {
             "Your code\n4 8 2 9 1 3",
             emailPreview(EmailNotificationContent(text = "Your code", bigText = "4 8 2 9 1 3"), redacted = false),
         )
+    }
+
+    @Test fun phonePreservesTheOriginalPreviewForTheMacsExtendedFormats() {
+        for (token in listOf("３９８２０１", "٧٤٥٣١٩", "०४७५८२", "007\u2011406", "9qX 4uT",
+            "00\u200b74\u200b06", "1\u202f0\u202f2\u202f3\u202f4\u202f5")) {
+            val body = "Your verification code is $token"
+            val content = EmailNotificationContent(text = "Sign in", bigText = body)
+            assertEquals("Sign in\n$body", emailPreview(content, redacted = false))
+            assertEquals(null, emailPreview(content, redacted = true))
+        }
+        assertFalse(looksLikeMacCodePreview("Fractions ¼⅓²³"))
+        assertEquals(null, smsCandidateText("OTP ９５３０２１"))
     }
 }

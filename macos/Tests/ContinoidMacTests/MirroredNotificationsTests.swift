@@ -13,6 +13,11 @@ final class MirroredNotificationsTests: XCTestCase {
         XCTAssertEqual(mirroredMessagePreview("Your code is Ab1-234", hiding: "aB1234"), "Your code is ••••")
     }
 
+    func testMirroredPreviewMasksOriginalCodeFormattingWithoutChangingAmounts() {
+        let text = "₹१२३४. OTP: ०३७\u{2011}४६१, ٠٣٧\u{200b}٤٦١, ０３７\u{202f}４６１, 037461."
+        XCTAssertEqual(mirroredMessagePreview(text, hiding: "037461"), "₹१२३४. OTP: ••••, ••••, ••••, ••••.")
+    }
+
     func testNativeAppAlertsKeepTheirPresentationOptions() {
         let content = UNMutableNotificationContent()
         XCTAssertEqual(notificationPresentationOptions(for: content), [.banner, .list, .sound])

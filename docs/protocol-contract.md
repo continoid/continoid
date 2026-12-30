@@ -156,7 +156,7 @@ the tables at the end of this page are generated from it with
 
 <!-- BEGIN GENERATED: protocol/tools/contract.py --write -->
 
-Proposed v1 statuses ([protocol-v1.md](protocol-v1.md), not frozen yet): feature keys 6 core, 28 extension, 25 draft; message kinds 30 core, 130 extension, 58 draft.
+Proposed v1 statuses ([protocol-v1.md](protocol-v1.md), not frozen yet): feature keys 6 core, 28 extension, 26 draft; message kinds 30 core, 130 extension, 58 draft.
 
 ### Feature keys
 
@@ -174,6 +174,7 @@ Proposed v1 statuses ([protocol-v1.md](protocol-v1.md), not frozen yet): feature
 | `clipboard_files_draft1` | edition-draft | extension | no | false |
 | `remote_input_draft1` | edition-draft | extension | no | false |
 | `sms_codes_draft1` | edition-draft | extension | no | false |
+| `sms_code_preview_draft1` | edition-draft | draft | no | false |
 | `email_codes_draft1` | edition-draft | extension | no | false |
 | `folders_draft1` | edition-draft | extension | no | false |
 | `places_draft1` | edition-draft | extension | no | false |
@@ -505,6 +506,7 @@ From the receiver, every 30 seconds while it re-reads a kept partial before answ
 - `applicationIcon`: string, optional base64 PNG, at most 28 KiB encoded
 - `callType`: optional: incoming | ongoing | screening | unknown
 - `actions`: array of at most 4 {actionToken (at most 64), title (at most 64), allowsReply}
+- `smsCodePreview`: optional sms_code_preview_draft1 string, at most 600 UTF-16 units. The complete unredacted incoming default-app SMS matching the truncated notification text, for local code reading only. Never logged.
 - `smsDefaultApp`: boolean, edition extension (sms_codes_draft1)
 - `redacted`: boolean, edition extension, only with smsDefaultApp true or (email_codes_draft1) emailApp true
 - `emailApp`: boolean, edition extension (email_codes_draft1), only to a Mac that shows the key: the notification came from a supported mail app (Gmail, Outlook, Proton Mail, Spark) and is not a group summary
@@ -514,7 +516,7 @@ From the receiver, every 30 seconds while it re-reads a kept partial before answ
 - `presentation`: optional alert | quiet, only when both peers advertise notification_routing_draft1; missing means alert. Quiet retains history/call state/code extraction but forbids banners, sound, call overlays, code floats and automatic code copying
 - `eventId`: optional 64 lowercase hexadecimal SHA-256 characters, notification_routing_draft1 only, never with callType: opaque logical-message identity. Reposts retain ownership; a new message in a reused conversation notification chooses the current active/preferred Mac and may alert again.
 
-Outside the frozen v1 shape (gated by a draft key): `presentation`, `eventId`, `callerPhoto`.
+Outside the frozen v1 shape (gated by a draft key): `presentation`, `eventId`, `callerPhoto`, `smsCodePreview`.
 
 Content is sensitive and never logged. Smart routing chooses one alert recipient on the phone; compatible other Macs receive quiet history. Legacy peers receive content only if chosen, since they cannot honor quiet. Alert ownership sticks per logical message; a new message event may choose the current Mac. Calls can fall back to the most recently used unlocked Mac or a sole eligible Mac whose lock state is not known to be locked. Calls and non-message updates stay pinned until removal; call/media state uses its independent all-device protocol.
 

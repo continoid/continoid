@@ -119,7 +119,7 @@ let knownMailPackages: Set<String> = [
 
 /// What the code reader may look at in one forwarded notification, and which text it reads.
 enum CodeCandidate: Equatable {
-    /// A text message: the notification text.
+    /// A text message: the notification text or its matching expanded SMS.
     case sms(String)
     /// A mail-app notification: the phone's `preview` if present, else the notification text.
     case email(String)
@@ -149,10 +149,20 @@ func isCodeCandidate(packageName: String, smsDefaultApp: Bool?, redacted: Bool?,
 /// A mail notification counts only when the phone marked it `emailApp` (it does so only for the four mail
 /// apps and never for a group summary) and, as a second check, its package is one of `knownMailPackages`.
 func codeCandidate(packageName: String, smsDefaultApp: Bool?, redacted: Bool?, text: String,
-                   emailApp: Bool? = nil, preview: String? = nil, emailCodes: Bool = false) -> CodeCandidate? {
+                   emailApp: Bool? = nil, preview: String? = nil, emailCodes: Bool = false,
+                   smsCodePreview: String? = nil) -> CodeCandidate? {
     guard redacted != true else { return nil }
     let fromSmsApp = smsDefaultApp ?? knownSmsPackages.contains(packageName)
-    if fromSmsApp { return smsCodeText(text).map(CodeCandidate.sms) }
+    if fromSmsApp {
+        if smsDefaultApp == true, redacted == false, let smsCodePreview,
+           let expanded = readableCodeText(smsCodePreview), let visible = readableCodeText(text) {
+            let start = visible.replacingOccurrences(of: #"(?:…|\.\.\.)$"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !start.isEmpty, expanded.hasPrefix(start), expanded.count > start.count,
+               let joined = smsCodeText(expanded) { return .sms(joined) }
+        }
+        return smsCodeText(text).map(CodeCandidate.sms)
+    }
     guard emailCodes, emailApp == true, knownMailPackages.contains(packageName) else { return nil }
     let source = preview.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } ?? text
     guard let trimmed = readableCodeText(source) else { return nil }
@@ -216,6 +226,8 @@ enum CodeReadFailure: String, Equatable, Sendable {
 enum CodeModelAnswer: Equatable, Sendable {
     case candidate(String)
     case noCode
+    /// The full message ruled out a code. A shorter mail snippet could hide that context.
+    case rejected
     case failed(CodeReadFailure)
 }
 
@@ -259,35 +271,34 @@ struct CodeReader: Sendable {
         let deadline = Date().addingTimeInterval(budget)
         let guardText = codeGuardText(text)
         let pieces = channel == .email ? [text] + emailModelSnippets(text) : [text]
-        var outcome = CodeReadOutcome.noCode
         for (index, piece) in pieces.enumerated() {
             let left = deadline.timeIntervalSinceNow
-            guard left > 0.05 else { return index == 0 ? .fallback(.timeout) : outcome }
-            outcome = await readOnce(text: piece, sender: sender, guardText: guardText, budget: left)
-            if outcome != .noCode { return outcome }
+            guard left > 0.05 else { return index == 0 ? .fallback(.timeout) : .noCode }
+            switch await readOnce(text: piece, sender: sender, budget: left) {
+            case let .candidate(code):
+                if let accepted = CodeGuard.accept(code, in: guardText) { return .code(accepted) }
+            case .noCode:
+                continue
+            case .rejected:
+                return .noCode
+            case let .failed(reason):
+                return .fallback(reason)
+            }
         }
-        return outcome
+        return .noCode
     }
 
-    private func readOnce(text: String, sender: String?, guardText: String, budget: TimeInterval) async -> CodeReadOutcome {
+    private func readOnce(text: String, sender: String?, budget: TimeInterval) async -> CodeModelAnswer {
         // Whichever comes first, the answer or the budget. The engine is not waited for after the
         // budget: the model on this Mac cannot be stopped mid-answer, and the plain notification
         // must not wait for it.
         let race = CodeAnswerRace()
-        let answer: CodeModelAnswer = await withTaskCancellationHandler {
+        return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 race.start(continuation, budget: budget) { await source.answer(text: text, sender: sender) }
             }
         } onCancel: {
             race.finish(.failed(.timeout))
-        }
-        switch answer {
-        case let .candidate(code):
-            return CodeGuard.accept(code, in: guardText).map(CodeReadOutcome.code) ?? .noCode
-        case .noCode:
-            return .noCode
-        case let .failed(reason):
-            return .fallback(reason)
         }
     }
 }

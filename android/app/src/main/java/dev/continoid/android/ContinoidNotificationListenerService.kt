@@ -285,6 +285,9 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
         forwardedNotifications.record(notificationId, sbn.key, sbn.packageName)
         // Detect codes: when no Mac reads codes, an agent the user allowed may read this text message for its code.
         val detectSmsCodeCandidate = smsDefaultApp && !groupSummary && redacted != true
+        val smsPreview = if (detectSmsCodeCandidate) {
+            smsCodePreview(notification, text, codeAccess.redactedPlaceholder)
+        } else null
         val alertEventId = notificationMessageEventId(notificationId, sbn.packageName, notification, title, text,
             smsDefaultApp, emailApp)
         cancelPendingCallPost(notificationId)
@@ -322,6 +325,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
                     smsThreadId = threadId,
                     emailApp = emailApp,
                     preview = mailPreview,
+                    smsCodePreview = smsPreview,
                     detectSmsCodeCandidate = detectSmsCodeCandidate,
                     alertEventId = if (callType == null) alertEventId else null,
                 )
@@ -1504,6 +1508,28 @@ internal fun emailNotificationContent(notification: Notification, text: String):
 /** The keys Notification.MessagingStyle.Message writes into each EXTRA_MESSAGES bundle. */
 private const val MESSAGE_TEXT_KEY = "text"
 private const val MESSAGE_TIME_KEY = "time"
+
+/** Only extend the visible start of this SMS. Never search a conversation for an older code. */
+internal fun smsCodePreview(notification: Notification, text: String, placeholder: String?): String? {
+    if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 ||
+        text.isBlank() || isRedactedNotificationText(text, placeholder)) return null
+    val expanded = runCatching {
+        val extras = notification.extras
+        if (extras.containsKey(Notification.EXTRA_TEXT_LINES)) return null
+        if (extras.containsKey(Notification.EXTRA_MESSAGES)) {
+            val latest = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+                ?.messages?.lastOrNull() ?: return null
+            if (latest.person == null) return null // Inline reply from the phone's owner.
+            latest.text
+        } else extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+    }.getOrNull()?.toString()?.trim() ?: return null
+    val start = text.trim().removeSuffix("…").removeSuffix("...").trimEnd()
+    if (start.isEmpty() || expanded.length <= start.length || expanded.length > dev.continoid.android.codes.CODE_TEXT_MAX ||
+        !expanded.startsWith(start) || isRedactedNotificationText(expanded, placeholder)) return null
+    return expanded.takeIf { smsCodeWord.containsMatchIn(it) && dev.continoid.android.codes.looksLikeMacCodePreview(it) }
+}
+
+private val smsCodeWord = Regex("""\b(?:otp|code|passcode|pin|2fa|mfa|verification|verify|one[ -]?time|sign[ -]?in|log[ -]?in|код|código)\b|ओटीपी|कोड|验证码|認証コード|رمز التحقق""", RegexOption.IGNORE_CASE)
 
 internal fun canPerformSystemCallAction(
     action: SystemCallAction,

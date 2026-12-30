@@ -759,14 +759,29 @@ peer whose latest `features.update` showed `true`.
 | --- | --- | --- |
 | `smsDefaultApp` | boolean, every notification | the notification came from the phone's default SMS app |
 | `redacted` | boolean, only with `smsDefaultApp: true` | Android replaced the text with its "Sensitive notification content hidden" placeholder |
+| `smsCodePreview` | optional string, only with `sms_code_preview_draft1` | expanded text of the same incoming SMS for code reading, up to 600 UTF-16 units |
+
+**Short SMS previews (unreleased).** On protocol 2, both peers must advertise `sms_codes_draft1` and
+`sms_code_preview_draft1`. The phone enables the latter for notification recipients other
+than agents. The Mac enables it only while notifications for that phone and Codes from
+messages are on. The phone checks each recipient when it sends the notification.
+
+For a visible SMS from the default app, the phone can use the expanded notification or
+the last incoming MessagingStyle entry if it extends the visible text and contains a code
+word and a code-shaped token. It skips group summaries, inbox lists, outgoing replies,
+hidden text, mismatched prefixes and overlong entries. The Mac checks the prefix again,
+allowing a trailing ellipsis on the short text. Only the code reader uses this optional
+field. Banners and history continue to use the original notification fields. The expanded
+text is never logged or sent to an agent.
 
 A Mac without these fields (an older phone) treats a short list of known SMS packages as SMS apps.
 The Mac looks for a code only in an SMS-app notification that is not `redacted`, when its own
-"Codes from messages" setting is on (off by default). The on-device model reads the text. The app accepts a code only if it appears verbatim in the message and
-has a plausible shape (4 to 10 letters or digits, every part with a digit, an optional one or two letter
-prefix such as `G-`), and otherwise, or after 2 seconds, posts the plain notification. The code
-notification replaces the plain one under the same request identifier, so there is never a second
-banner. Message text and codes are never logged on either side, whatever the logging settings say.
+"Codes from messages" setting is on (off by default). The [on-device reader](continoid-edition.md#on-device-code-model)
+checks any proposed code against the full normalised message. The code must occur as a complete
+token or matching groups and have 4 to 8 letters or digits, with a digit in every group. A short
+prefix such as `G-` can be removed. If validation fails or the two-second deadline passes, the app
+posts the plain notification. The code notification uses the same request identifier to avoid a
+second banner. Message text and codes stay out of logs on both devices.
 
 **Messages.** All are encrypted on the authenticated session like `quick.request` (outer `kind`,
 `sessionId`, unique `messageId`, `nonce`, `ciphertext`; the `messageId` goes into the replay
@@ -812,7 +827,7 @@ or non-boolean key means `false`.
 | `preview` | string, optional, only with `emailApp: true` | the expanded text: the big text (subject and the start of the body), with the subject in front when the big text lacks it; for messaging-style notifications the newest message. At most 600 UTF-16 units, cut only at whitespace so a code is never split. Sent only when it looks like it holds a code (the code-message pre-check). An inbox-style summary of several mails has none |
 | `redacted` | boolean, now also with `emailApp: true` | Android's "Sensitive notification content hidden" placeholder replaced the text; it counts towards `codes.status` like a hidden SMS |
 
-**On the Mac.** Mail codes are read by an on-device model. If no model is ready, mail notifications stay plain. Before the model runs, a stricter pre-check than for SMS needs a code word near the code and
+**On the Mac.** The local reader handles mail after a stricter pre-check than for SMS. It needs a code word near the code and
 turns away promo, coupon and referral codes. The guard, the 2 second budget and the Copy code card
 are the same as for SMS. Codes are ordered by the phone's post time (`timestamp`). The same code from
 the same service within the card's 10 minutes (by SMS, or from two mail apps syncing one account)

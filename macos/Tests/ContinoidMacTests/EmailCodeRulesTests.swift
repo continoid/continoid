@@ -86,6 +86,16 @@ final class EmailCodeReadTests: XCTestCase {
         XCTAssertEqual(source.texts.first, preview)
     }
 
+    func testRejectedFullPreviewCannotLoseCompetingCodeInASnippet() async {
+        let text = "Your OTP is 730164. " + String(repeating: "Extra context. ", count: 12) + "Your other OTP is 914267."
+        XCTAssertEqual(AppleCodeRules(text).decision, .rejected)
+        XCTAssertGreaterThan(emailModelSnippets(text).count, 1)
+        let source = ScriptedSource { $0 == text ? .rejected : .candidate("730164") }
+        let outcome = await CodeReader(source: source).read(text: text, sender: "Example", channel: .email)
+        XCTAssertEqual(outcome, .noCode)
+        XCTAssertEqual(source.texts.count, 1)
+    }
+
     func testAModelMissingAnswerStopsAtOnce() async {
         let source = ScriptedSource { _ in .failed(.modelMissing) }
         let outcome = await CodeReader(source: source).read(text: preview, sender: "Acme", channel: .email)

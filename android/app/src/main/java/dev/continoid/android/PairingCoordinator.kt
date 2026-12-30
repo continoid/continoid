@@ -3283,6 +3283,7 @@ class PairingCoordinator(
         smsThreadId: Long? = null,
         emailApp: Boolean = false,
         preview: String? = null,
+        smsCodePreview: String? = null,
         detectSmsCodeCandidate: Boolean = false,
         alertEventId: String? = null,
     ): List<DeviceConnection> = synchronized(notificationDispatchLock) {
@@ -3322,7 +3323,8 @@ class PairingCoordinator(
             })
         // Text messages (sms_draft1): only a Mac that shows the key hears that it can reply by SMS.
         // Codes from email (email_codes_draft1): only a Mac that shows the key gets emailApp, redacted and preview.
-        fun body(callsEnabled: Boolean, sms: Boolean, email: Map<String, Any>, presentation: String?, photo: String?): ByteArray = payload(callsEnabled).apply {
+        fun body(callsEnabled: Boolean, sms: Boolean, email: Map<String, Any>, presentation: String?, photo: String?,
+                 expandedSms: String?): ByteArray = payload(callsEnabled).apply {
             if (presentation != null) put("presentation", presentation)
             if (presentation != null && ticket.eventId != null) put("eventId", ticket.eventId)
             if (sms) {
@@ -3330,6 +3332,7 @@ class PairingCoordinator(
                 smsThreadId?.takeIf { it >= 1 }?.let { put("smsThreadId", it) }
             }
             photo?.let { put("callerPhoto", it) }
+            expandedSms?.let { put("smsCodePreview", it) }
             email.forEach { (key, value) -> put(key, value) }
         }.toString().toByteArray()
         val smsCapable = smsDefaultApp && smsReply
@@ -3346,7 +3349,9 @@ class PairingCoordinator(
                         registry.state(current.remoteDeviceId)?.remoteEmailCodes == true, settings.state.value.emailCodes)
                     val sent = sendEncrypted(current, "notifications.post", body(callsEnabled, sms, email,
                         if (supportsRouting) { if (alert) "alert" else "quiet" } else null,
-                        callerPhoto.takeIf { callType != null && callsEnabled && current.envelopeKey != null && current.peerCallerPhoto }))
+                        callerPhoto.takeIf { callType != null && callsEnabled && current.envelopeKey != null && current.peerCallerPhoto },
+                        dev.continoid.android.codes.smsPreviewForPeer(smsCodePreview, smsDefaultApp, redacted,
+                            protocol2 = current.envelopeKey != null, agent = current.agent, requested = current.peerSmsCodePreview)))
                     if (sent) ContinoidLogging.line(dev.continoid.android.codes.forwardedNotificationLogLine(
                         ContinoidLogging.policy, applicationName, packageName, smsDefaultApp, title, text))
                     sent
@@ -6433,6 +6438,8 @@ class PairingCoordinator(
         // Draft, edition only: SMS notifications are marked for the Mac's code reader, and this phone
         // reports code access and makes the companion link.
         featureValues.put(dev.continoid.android.codes.SMS_CODES_FEATURE_KEY, settings.isEnabled(ContinoidFeature.NOTIFICATIONS, current.remoteDeviceId))
+        featureValues.put(dev.continoid.android.codes.SMS_CODE_PREVIEW_FEATURE_KEY, !current.agent && current.envelopeKey != null &&
+            settings.isEnabled(ContinoidFeature.NOTIFICATIONS, current.remoteDeviceId))
         // Draft, edition only: mail-app notifications carry emailApp and preview for this Mac, while notifications
         // are on for it and Also read codes in email is on (settings.state changes re-advertise).
         featureValues.put(
@@ -6507,6 +6514,9 @@ class PairingCoordinator(
             scope.launch { sendFeatureState(current) }
         }
         current.peerCallerPhoto = !current.agent && current.envelopeKey != null && decodeFeatureFlag(plaintext, "caller_photos_draft1")
+        current.peerSmsCodePreview = !current.agent && current.envelopeKey != null &&
+            drafts[dev.continoid.android.codes.SMS_CODES_FEATURE_KEY] == true &&
+            decodeFeatureFlag(plaintext, dev.continoid.android.codes.SMS_CODE_PREVIEW_FEATURE_KEY)
         val previouslySupportedPhoneMedia = registry.state(deviceId)?.remotePhoneMedia == true
         val previouslySupportedPhoneNetwork = registry.state(deviceId)?.remotePhoneNetwork == true
         val previouslySupportedDeviceName = registry.state(deviceId)?.remoteDeviceName == true
@@ -7716,6 +7726,7 @@ class PairingCoordinator(
             frames.binaryAllowed = true
         }
         @Volatile var peerCallerPhoto = false
+        @Volatile var peerSmsCodePreview = false
         var id = ""
         @Volatile var peerName = "Device"
         var remoteDeviceId = ""

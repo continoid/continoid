@@ -198,6 +198,8 @@ private struct RemoteNotificationPayload: Codable {
     var callerPhoto: String? = nil
     /// Edition (sms_codes_draft1): the notification came from the phone's default SMS app.
     var smsDefaultApp: Bool? = nil
+    /// Only for code reading. Never use this expanded text in banners, storage or logs.
+    var smsCodePreview: LenientText? = nil
     /// Edition (sms_codes_draft1): Android hid the text from Continoid ("Sensitive notification content hidden").
     var redacted: Bool? = nil
     /// Edition (sms_draft1): the phone answers this notification by sms.send with its notificationId.
@@ -4119,6 +4121,8 @@ final class PairingCoordinator: ObservableObject {
                     link.remotePlaces = draftKeys[placesFeatureKey] == true
                     link.remoteBrowse = draftKeys[filesBrowseFeatureKey] == true
                     link.remoteSmsCodes = draftKeys[smsCodesFeatureKey] == true
+                    link.remoteSmsCodePreview = link.remoteSmsCodes && current.envelopeKey != nil &&
+                        decodeFeatureFlag(plaintext, "sms_code_preview_draft1")
                     link.remoteEmailCodes = draftKeys[emailCodesFeatureKey] == true
                     link.remoteFocusSync = draftKeys[focusSyncFeatureKey] == true
                     if !link.remoteFocusSync { link.sharedDndActive = false }
@@ -4981,6 +4985,8 @@ final class PairingCoordinator: ObservableObject {
         features[filesBrowseFeatureKey] = false
         // Draft, edition only: this Mac reads codes from SMS and can advertise for the phone's companion link.
         features[smsCodesFeatureKey] = settings.isEnabled(.notifications, for: current.remoteDeviceID)
+        features["sms_code_preview_draft1"] = current.remoteProtocol >= 2 && current.envelopeKey != nil &&
+            settings.isEnabled(.notifications, for: current.remoteDeviceID) && settings.codesEnabled
         // Draft, edition only: this Mac reads codes in mail previews from this phone (always on this Mac).
         features[emailCodesFeatureKey] = settings.isEnabled(.notifications, for: current.remoteDeviceID)
             && settings.codesEnabled && settings.codesEmail
@@ -6099,7 +6105,9 @@ final class PairingCoordinator: ObservableObject {
         guard settings.codesEnabled,
               let candidate = codeCandidate(packageName: payload.packageName, smsDefaultApp: payload.smsDefaultApp, redacted: payload.redacted,
                                             text: payload.text, emailApp: payload.emailApp?.value, preview: payload.preview?.value,
-                                            emailCodes: settings.codesEmail) else {
+                                            emailCodes: settings.codesEmail,
+                                            smsCodePreview: registry.state(for: deviceID)?.remoteSmsCodePreview == true
+                                                ? payload.smsCodePreview?.value : nil) else {
             recordNotificationHistory(payload, deviceID: deviceID)
             postNotification(payload, deviceID: deviceID, ticket: ticket)
             return
@@ -6468,10 +6476,9 @@ final class PairingCoordinator: ObservableObject {
                 self?.codeReadPermissions.update(enabled: enabled, emailEnabled: emailEnabled)
             }
             .store(in: &settingsSyncCancellables)
-        // email_codes_draft1 follows Codes from messages and Also read codes in email: phones learn at once.
+        // Re-advertise the SMS preview switch even if email code reading stays off.
         settings.$codesEnabled.combineLatest(settings.$codesEmail)
-            .map { $0 && $1 }
-            .removeDuplicates()
+            .removeDuplicates { $0.0 == $1.0 && $0.1 == $1.1 }
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.sendFeatureState() }
