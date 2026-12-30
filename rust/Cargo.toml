@@ -25,7 +25,7 @@ if-addrs = "0.14"
 socket2 = "0.6"
 jni = "0.21"
 axum = { version = "0.8", features = ["ws"] }
-toml = "0.9"
+toml = "1.2"
 
 # Speed, not size: the core carries every Connect anywhere byte (QUIC, TLS, the socket batching, tokio), and
 # "z" cost it throughput (docs/transfer-speed.md section 4).
