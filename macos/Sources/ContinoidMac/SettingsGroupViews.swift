@@ -1,10 +1,8 @@
 import SwiftUI
 
-/*
- * The six groups' cards. Each card is built from the rows the old panes drew (SettingsWindow.swift and the files
- * named per card), so every setting keeps its control, its stored value and its search anchor; only where it sits
- * changed. Default rows are the ones people use and ask about most; the rest are in More options.
- */
+// This file assembles the groups and their cards. Shared controls live in SettingsControls,
+// with rows in SettingsDeviceViews, SettingsFeatureViews, SettingsAppViews and the individual
+// feature files. Keep search anchors on the rows they reveal, including those in More options.
 
 /// A group's cards, top to bottom. `startCard` (screenshots only) starts the list at a card, as a link scrolled to it.
 struct SettingsGroupView: View {
