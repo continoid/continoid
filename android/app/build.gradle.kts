@@ -143,7 +143,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.7.0")
     implementation("androidx.camera:camera-view:1.7.0")
     // Pair a device away from this network: reads the QR code continoid pair shows (ZXing core, Apache 2.0).
-    implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.zxing:core:3.6.0")
     // Home-screen widget (Mac actions): Glance, Compose-style RemoteViews.
     implementation("androidx.glance:glance-appwidget:1.1.1")
     // Glance brings WorkManager 2.7.1 with Room 2.2.5, whose keep rules predate R8 full mode: the
@@ -156,7 +156,7 @@ dependencies {
     testImplementation("org.json:json:20240303")
     // Test only: JVM screenshots of the Stream screens (nothing here ships in the APK).
     testImplementation("org.robolectric:robolectric:4.18.1")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.77.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.84.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.84.0")
     // Test only: Google's Accessibility Test Framework, run on the rendered screens (ui/AccessibilityChecksTest).
     testImplementation("com.google.android.apps.common.testing.accessibility.framework:accessibility-test-framework:4.1.1")
