@@ -1,2 +1,2 @@
 # Test vectors and update signing fixtures in scripts/continoid/tests.
-cryptography==50.0.1
+cryptography==51.0.1
