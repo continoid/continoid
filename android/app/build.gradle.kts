@@ -153,7 +153,7 @@ dependencies {
     // Controlled scheduling for notification-routing races; match core:discovery's coroutine runtime.
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     // Real org.json for JVM unit tests of the update feed parser (android.jar only has stubs).
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20261213")
     // Test only: JVM screenshots of the Stream screens (nothing here ships in the APK).
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.84.0")
