@@ -156,7 +156,7 @@ dependencies {
     testImplementation("org.json:json:20240303")
     // Test only: JVM screenshots of the Stream screens (nothing here ships in the APK).
     testImplementation("org.robolectric:robolectric:4.18.1")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.77.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.84.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.82.0")
     // Test only: Google's Accessibility Test Framework, run on the rendered screens (ui/AccessibilityChecksTest).
     testImplementation("com.google.android.apps.common.testing.accessibility.framework:accessibility-test-framework:4.1.1")
