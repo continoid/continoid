@@ -24,12 +24,14 @@ create diagnostics file".
 ### Mac
 
 1. Open Continoid's Settings (the gear in the menu-bar panel) and choose **Privacy**.
-2. In the **Logging** card, find **Export diagnostics** and press **Export...**.
-3. A save panel titled "Export Continoid Diagnostics" opens, with the name `Continoid-Diagnostics.json`.
+2. In the **Logging** card, find **Save Logs** and press **Export…**.
+3. A save panel titled **Save Continoid logs** opens, with the name `Continoid-Diagnostics.json`.
    Choose a folder and save.
 
-If the report cannot be built or written, the Mac app shows no message and no file appears. Try
-again, or choose another folder.
+The Mac requests reports from connected devices that support remote diagnostics and waits up
+to three seconds for replies. It can save the available reports even if a device misses the
+deadline. If saving fails, choose another writable folder. For a missing phone report, try
+the Android export directly.
 
 ## What is inside
 
@@ -43,6 +45,8 @@ The same layout is used on both platforms, with a few platform fields.
 | `platform` | `android` or `macos`. |
 | `osApi` (Android) | The Android API level, for example 36. |
 | `osVersion` (Mac) | macOS's own version string. |
+| `phoneReports` (Mac, optional) | Reports returned by connected devices for this export. |
+| `phonesWithoutReport` (Mac, optional) | Number of requests still waiting for a reply at the deadline. |
 | `connectionState` | `idle`, `connecting`, `verification`, `connected` or `failed`. |
 | `activeTransferCount`, `historyCount` | How many transfers are running, and how many finished or failed entries are in the list. Counts only. |
 | `localFeatures`, `remoteFeatures` | One true or false per feature: whether this device has it on, and what the connected peer reports. Both are the same list of feature keys. |
@@ -138,7 +142,9 @@ whether that category is recorded at all, in both the local log and in diagnosti
 
 Two more rules apply whatever the switches say:
 
-- Text messages never reach the local log: no title, no text and no code.
+- SMS and supported mail notifications omit titles, bodies, expanded previews and codes from
+  the local log. If reporting a missed code, give the app versions, mail or SMS app, code
+  access status and the result of **Test**. Use a synthetic example if the formatting matters.
 - The Mac's remote control audit is a separate file and is not part of diagnostics.
 
 The activity stream (what moved between your devices) is stored separately and is never included.

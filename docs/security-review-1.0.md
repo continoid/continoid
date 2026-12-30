@@ -5,6 +5,9 @@ LAN first, file resume, fast transfers and the speed test, the Transfers window,
 and phone control, browser extensions, local agent codes, and the updaters. Accessibility and localisation
 are documented separately. This is an internal engineering review, not an outside audit.
 
+Updates to the findings below include [unreleased work](../CHANGELOG.md#unreleased).
+Local test results do not establish the status of a hosted deployment.
+
 ## Scope and method
 
 The threat model is [SECURITY.md](../SECURITY.md): the network is hostile (it can watch, change, replay, race and
@@ -36,8 +39,8 @@ unless they start at the repository root. IDs: C Connect anywhere, F files, S sc
 | --- | --- | --- | --- |
 | Critical | 0 | 0 | 0 |
 | High | 1 | 1 | 0 |
-| Medium | 6 | 4 | 2 |
-| Low | 20 | 10 (C5 in part) | 10 |
+| Medium | 7 | 5 | 2 |
+| Low | 21 | 14 (C5 in part) | 7 (C10 in part) |
 
 Operational follow-ups are listed under [Operational follow-ups](#operational-follow-ups).
 
@@ -51,19 +54,18 @@ Operational follow-ups are listed under [Operational follow-ups](#operational-fo
 | S1 | Medium | Mac | The touchpad could press Allow on the screen prompt | Fixed |
 | S2 | Medium | Mac, Android | A controlling device could raise its own grants in Settings | Fixed |
 | I2 | Medium | Updaters | Update feeds are not signed (Mac) | Open, separate PR |
-
 | C5 | Low | Core | Unauthenticated direct tunnels could crowd out ICE tunnels | Fixed (QUIC Retry open) |
 | C6 | Low | Control service | `X-Real-IP` believed from any peer | Fixed, deploy pending |
 | C7 | Low | Control service | `/v1/status` is public | Fixed 27 Nov: tailnet only at the edge; port 18450 was already unreachable from outside |
 | C8 | Low | Relays | Relay logs kept without a limit | Fixed, deploy pending |
 | C9 | Low | Core | Timing events carried IP addresses | Fixed |
-| C10 | Low | Core, Mac | Learned addresses not checked against their kind; restricted devices get a pair secret | Open |
+| C10 | Low | Core, Mac | Learned address validation and restricted devices receiving a pair secret | Core validation fixed, restricted-device policy open |
 | C11 | Low | Core, control service | Signalling replay after a session ends; TURN answers matched by ID only | Open |
 | F4 | Low | Mac | No back-pressure from the main queue on fast chunk floods | Open |
-| F5 | Low | Mac | Reset > Activity leaves resume records and kept partials | Open |
+| F5 | Low | Mac | Reset > Activity leaves resume records and kept partials | Fixed |
 | F6 | Low | Session client | No free-space check for received files | Fixed |
 | F7 | Low | Mac | Core library path from the environment in release builds | Fixed |
-| F8 | Low | Mac | Debug test instance control folder in shared `/tmp` | Open (debug only) |
+| F8 | Low | Mac | Debug test instance control folder in shared `/tmp` | Fixed |
 | F9 | Low | Scripts | The stress script picked any adb device | Fixed |
 | S3 | Low | Android | Phone control grants survived Reset > Everything | Fixed |
 | S4 | Low | Mac | Lock state came only from notifications | Fixed |
@@ -72,7 +74,7 @@ Operational follow-ups are listed under [Operational follow-ups](#operational-fo
 | S7 | Low | Android, Mac | Prompts show the name the peer reports | Open |
 | S8 | Low | Mac | Settings sync can turn Remote control back on globally | Open, decision |
 | I6 | Low | Extensions | The Firefox add-on ID is not reserved | Open |
-| I12 | Low | Mac | A restored code model is checked by size only | Open |
+| I12 | Low | Mac | A restored code model is checked by size only | Fixed |
 
 ## High
 
@@ -104,7 +106,7 @@ Operational follow-ups are listed under [Operational follow-ups](#operational-fo
   anything; dial a learned LAN address only on the network it was learned on (a keyed network tag); leave the device
   name out of reconnect offers.
 
-### C4. coturn could relay to its own host's addresses, open
+### C4. Isolating other UDP services on relay hosts
 
 - **Where:** `server/relay/turnserver.conf.template:25-36`, `entrypoint.sh:54-56`.
 - **What:** the denied ranges covered private and special addresses but not the relay host's own public address, so
@@ -115,7 +117,7 @@ Operational follow-ups are listed under [Operational follow-ups](#operational-fo
   request (review of PR #67).
 - **Proposed fix (relay hosts, at the next redeploy):** a host firewall rule that drops UDP from the relay's own
   address and relay ports to anything but other relay ports, in
-  [connect-anywhere-deploy.md](connect-anywhere-deploy.md#3-the-relays); check `ss -ulpn` on each host. The template
+  [relay host firewall guide](connect-anywhere-deploy.md#relay-host-firewall). Check `ss -ulpn` on each host. The template
   now also denies 240.0.0.0/4.
 
 ### F3. Any paired device could start speed tests without limit (Android, Mac)
@@ -166,34 +168,34 @@ Operational follow-ups are listed under [Operational follow-ups](#operational-fo
 | --- | --- | --- | --- |
 | C5 | 16 unauthenticated direct tunnels from the local network (or a global IPv6 address) refused every ICE tunnel too; sources counted per exact IPv6 address; handshakes not counted (`node.rs:1685-1693`) | ICE tunnels have their own allowance; IPv6 sources counted per /64; at most 32 handshakes | `incoming_tunnels_cannot_crowd_out_ice` |
 | C6 | `X-Real-IP` taken from any peer, so a client reaching the published port directly chose its own address for the per-address limit (`main.rs:273-275`) | Believed only from loopback or private (proxy) peers | `real_ip_only_from_the_proxy` |
+| C7 | Public status page exposed service usage | Tailnet only at the edge as of 27 Nov | See operational follow-ups for self-hosted sites |
 | C8 | coturn session lines (client and peer addresses) kept in Docker's log without a limit | 10 MB, three files | Config |
 | C9 | Dial and accept errors in timing events carried the peer's address, which the Mac logs as public (`node.rs:778-789`, `:1711-1715`) | Route kind and reason only | Code review |
-
 | S5 | The Mac remembered 64 ended input sessions and 16 phone screen streams, so a recorded one could be replayed later in the same connection | 4,096 and 1,024 | `testAnEndedSessionStaysRefusedAfterManyMore` |
+| F5 | Reset left interrupted file data behind | Activity and Everything clear recorded partials. Active receives keep their checkpoints during Activity reset. | `LocalDataResetTests` |
+| F8 | Other accounts could prepare debug command files in shared temporary storage | Test controls and browser fixtures require private directories owned by the current user. | `TestInstanceSecurityTests` |
+| I12 | Restored model bytes were trusted based on the record and file size | Verify the pinned SHA-256 on every cold load and pass the same file descriptor to the native loader. | `CodeModelTests` |
 
 ### Open
 
 | # | Finding | Proposed fix |
 | --- | --- | --- |
-| C7 | `/v1/status` is public and shows usage, tier and mint errors | Serve only `/health` publicly; keep the rest on the tailnet |
-| C10 | `connect.addresses` entries are not checked against their kind; restricted tailnet devices and agents get a pair secret on the Mac | `lan` private, `vpn` CGNAT or Tailscale, `public6` global; decide whether restricted devices may connect from anywhere |
+| C10 | The shared core now checks address kinds before scheduling direct dials (`peer_updates_keep_only_valid_dial_targets`). The Mac still gives restricted tailnet devices and agents a pair secret. | Decide whether restricted devices may connect from anywhere |
 | C11 | Sealed signalling can be replayed by the operator after a session ends (refusal of service only); TURN answers matched by transaction ID only | Remember ended session IDs for 5 minutes; check the source and integrity of TURN answers |
 | F4 | The Mac decrypts chunks off the main queue and queues writes without back-pressure | Read the next batch only when the main queue has drained, or cap queued bytes |
-| F5 | Reset > Activity leaves `file-resume.json` and kept partials; Everything removes the records but not the partials in the receive folder | Forget every peer's partials in both |
-| F8 | The debug test instance's control folder is in shared `/tmp` without an owner check | A 0700 folder under `$TMPDIR` |
 | S6 | A Mac can raise the phone's control prompt again and again; Allow has no tap delay; the capture dialog opens at once while Continoid is in front | Back off after a decline; ignore Allow for 600 ms; route requests through a card |
 | S7 | Prompts and pills show the name the peer reports | Show the stored name of the pinned device |
 | S8 | Settings sync can turn the global Remote control switch back on while per-device grants persist (documented; now refused while controlled) | Ask on this Mac before a remote turn-on of a grant-gated feature (decision) |
 | I6 | The Firefox add-on ID `continoid@continoid.invalid` is not reserved on AMO | Reserve it with an unlisted upload when publishing to AMO |
-| I12 | A restored Mac code model is checked by size only (the manifest is now pinned in the build) | Hash it again before loading |
 
 ### Info
 
 - The control service limits grants per node, but a client creating multiple nodes can still consume coturn bandwidth.
 - A warm relay username is per node and lasts 12 hours, so the relay can link one device's addresses over
   that time. QUIC Initial packets show `continoid` (SNI) and `continoid/1` (ALPN), so the traffic is recognisable.
-- Any process of the same user can read codes from the Mac's local agent codes socket while that switch is on
-  (documented).
+- While the development build's [local code permission](local-agent-codes.md) is on, any
+  process running as the current Mac user can read new codes from all senders for up to ten minutes.
+  Upgrading from sender filters requires fresh consent.
 - The phone shows the Mac's screen in an activity without `FLAG_SECURE`, so it can appear in Android's recents; the
   Mac's phone screen window is not excluded from screen capture. Product decision.
 - The outer-only `files.resume.wait` has no message ID and can be repeated within a session (refusal of service
@@ -248,7 +250,7 @@ What each party can see after this branch, and what it keeps.
 | GitHub | Update feed and download requests: address, version, channel, timing; model downloads | GitHub's own retention |
 | Someone on the device's network | The same as a relay on relayed or direct paths. Open (C3): an active party at an address the device learned on another network | |
 | Paired device | What the person granted it, as before; a speed test answer shows the other device's network type and screen state only once it is accepted | |
-| This device | Transfer history (Mac, up to 2,000 entries over 30 days, 0600), resume records (file names, up to 16, 24 hours), kept partials in the receive folder (24 hours), grants bound to identity keys, logs without content | Reset and Forget remove them, with the gaps in F5 |
+| This device | Transfer history (Mac, up to 2,000 entries over 30 days, 0600), resume records (file names, up to 16, 24 hours), kept partials in the receive folder (24 hours), grants bound to identity keys, logs without content | Reset and Forget remove them. Deleting a partial requires access to its receive folder. |
 
 ## After review
 
@@ -271,7 +273,7 @@ The review of this branch (PR #67) found two blockers and four should-fix items 
 
 1. **Deploy the control service** (C2, C6) when running self-hosted Connect anywhere.
 2. **Deploy relays** (C8) with the host firewall rule for C4 in
-   [connect-anywhere-deploy.md](connect-anywhere-deploy.md#3-the-relays), and check `ss -ulpn` on each relay host.
+   the [relay host firewall guide](connect-anywhere-deploy.md#relay-host-firewall). Check `ss -ulpn` on each relay host.
 3. **Restrict `/v1/status`** (C7) to private/admin access at the reverse proxy.
 4. **Sign update feeds** (`SURequireSignedFeed`, I2) once feed signing keys are configured.
 5. **Reserve the Firefox add-on ID** (I6) if publishing signed Firefox builds later.

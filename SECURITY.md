@@ -2,8 +2,10 @@
 
 ## Supported versions
 
-Continoid is pre-release software. Security fixes are applied to the latest main
-branch only. Do not use it yet for sensitive production workflows.
+Security fixes go to the latest `main` branch. Check the
+[changelog](CHANGELOG.md#unreleased) and [published releases](https://github.com/continoid/continoid/releases)
+to see whether a fix is available in a package. Avoid relying on development builds for
+sensitive production workflows.
 
 ## Reporting a vulnerability
 
@@ -96,13 +98,21 @@ LAN features communicate directly between paired devices. When a self-hosted Con
 is configured, it helps paired devices find one another and can provide an encrypted relay. The
 rendezvous server and relay see network addresses and traffic metadata. For the details of what
 each service receives, see [Connect anywhere](docs/connect-anywhere.md).
-The optional Mac code reader processes text and email previews using an on-device model. Mail text,
-previews and codes are never written to logs or diagnostics on either side. Sensitive
+The optional Mac code reader handles SMS and supported mail notifications on the Mac. The
+development build can receive expanded text for a matching visible SMS when both devices
+negotiate that capability. Only the reader uses the extra text. Android's redaction still applies.
+Message text, code previews and codes stay out of logs and diagnostics on both devices. Sensitive
 OS access requires explicit permission. Global and per-device switches gate
 feature execution; permission-light features default on. Mac media control
 defaults off and requires a locally selected player and Automation consent. Continoid
 does not weaken platform background/privacy controls to obtain clipboard or
 notification data.
+
+In the development build, **Let other apps read verification codes** starts off and requires
+fresh consent after upgrading from the version with sender filters. Any process running under
+the Mac account can read new accepted codes from any sender for up to ten minutes while the
+setting is on. Detection and copying work with the setting off. See the
+[local code endpoint guide](docs/local-agent-codes.md).
 
 Remote call requests are accepted only from an authenticated paired session,
 are encrypted and replay-protected, and are subject to per-peer feature policy,
@@ -117,8 +127,9 @@ Keychain. Its long-term P-256 signing key (raw bytes, base64) and the list of
 trusted phones live in
 `~/Library/Application Support/com.continoid.app/trust-v3.json`, in a 0700
 folder with a 0600 file, written atomically, excluded from backups, and
-validated on every load (looser modes are tightened; symlinks and files owned by
-another user are refused).
+validated on every load. The app checks the opened file's owner and accepts only
+a regular file with a single link. It refuses symbolic links and named pipes.
+It tightens loose permissions through the checked file and folder descriptors.
 
 Why: the edition is not signed with an Apple-issued certificate. For such code
 the login keychain's partition list records the build's code directory hash
@@ -201,10 +212,10 @@ Update all lets one device ask the devices connected to it to update themselves 
 - **The command line (`ContinoidMac --update-all`) accepts only the user running Continoid.** The running
   app listens on a Unix socket in its Application Support folder: the folder is 0700 and the socket
   0600, so other users cannot reach it, and every connection's user is checked again with
-  `getpeereid` and refused when it differs. It is deliberately not a URL scheme (a web page could open
-  one) or a distributed notification (any process on the Mac can post one). The request is "check
-  now, then Update all" and names nothing to install, so it can do no more than clicking Update all
-  in that user's own session; it still waits for anyone busy.
+  `getpeereid` and refused when it differs. The development build also validates the directory
+  and any existing socket before binding and puts the socket in place with mode `0600`.
+  The command asks Continoid to check its own feed and start an Update all run with the existing
+  busy checks.
 
 ## Continoid edition: mesh pairing and Detect codes
 
@@ -223,7 +234,8 @@ Design and threat table: `docs/mesh-and-codes.md` (sections 3.5, 4 and 7). The d
   side; each read is in the phone's and the server's activity.
 - **The code model.** The Mac and `continoid` use only a manifest pinned in the build (file, size, SHA-256, name and
   terms); `continoid` fetches no manifest, and the Mac offers an online manifest only if it is pinned, so a new model
-  needs a new build. `continoid` downloads with `curl -q` (no `~/.curlrc`) and starts again when a resume is refused.
+  needs a new build. Before each cold load, the Mac verifies the pinned SHA-256 and passes the same open file
+  to the native reader. `continoid` downloads with `curl -q` (no `~/.curlrc`) and starts again when a resume is refused.
 - **A server's peers.** A release `continoid` cannot join invites, so its only peers are devices that joined its own
   invite and passed the code check: in practice the phone. It reads code candidates only from such a peer that has not
   introduced itself as an agent in the current session. A custom client that joins the invite would be taken for a phone; accepted until

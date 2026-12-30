@@ -6,12 +6,14 @@ endpoint and would not exercise the encrypted Continoid protocol.
 
 The project therefore uses layered checks:
 
-- Android Lint, Kotlin/JVM unit tests, Swift tests, compiler warnings as errors,
-  script syntax checks, and metadata validation on every pull request and push;
+- The development [Build workflow](../.github/workflows/ci.yml) runs the
+  [shared and native check commands](../CONTRIBUTING.md#running-the-checks) on pull
+  requests and pushes to `main`. The shared checks cover Rust, browser and protocol
+  tooling as well as release metadata and SARIF parsing.
 - CodeQL `security-extended` analysis for Kotlin/Java and Swift on pull requests,
   pushes to `main`, and a weekly schedule;
 - GitHub Dependency Review on pull requests and weekly Dependabot checks for
-  Gradle, SwiftPM, and GitHub Actions;
+  Gradle, SwiftPM, GitHub Actions, Cargo and pip in the development checkout.
 - negative tests for untrusted discovery fields, settings policy, manifest
   permissions, and protocol boundary behavior;
 - shared deterministic Android/macOS cryptographic vectors covering P-256 ECDH,
@@ -51,6 +53,10 @@ envelope/sequence design and independent security review remain hardening work.
 ## 1.0 review
 
 `docs/security-review-1.0.md` lists each finding with the test that guards it. Coverage includes partial files swapped for links and hard links (Rust and Swift), injected events marked so they never press Allow, and grant and reset limits.
+
+The latest local hardening adds regression coverage for checked Mac trust and partial files,
+code model loading, private test directories and direct peer-address validation. See the
+[review record](security-review-1.0.md) for open issues and deployment follow-ups.
 
 Future device-level dynamic coverage should extend the interoperability harness
 to run both UI applications, mutate authenticated protocol frames, and interrupt
