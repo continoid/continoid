@@ -272,6 +272,7 @@ private struct KeychainStateV2: Decodable {
 enum PairingFileError: Error, Equatable {
     case notADirectory
     case notARegularFile
+    case multipleLinks
     case symlink
     case wrongOwner
     case tooLarge
@@ -332,17 +333,35 @@ enum PairingFile {
             guard lstat(url.path, &info) == 0 else { throw PairingFileError.system("lstat folder", errno) }
         }
         if info.st_mode & S_IFMT == S_IFLNK { throw PairingFileError.symlink }
-        guard info.st_mode & S_IFMT == S_IFDIR else { throw PairingFileError.notADirectory }
-        guard info.st_uid == getuid() else { throw PairingFileError.wrongOwner }
-        if info.st_mode & 0o777 != 0o700 {
-            NSLog("PAIRING_STORE folder mode %@ is not 700; repairing", String(info.st_mode & 0o777, radix: 8))
-            guard chmod(url.path, 0o700) == 0 else { throw PairingFileError.system("chmod folder", errno) }
+        close(try openPrivateDirectory(url, repair: true))
+    }
+
+    /// Recheck the parent for each operation. An already running app must not
+    /// write a new identity into a replacement symlink after its initial load.
+    private static func openPrivateDirectory(_ url: URL, repair: Bool = false) throws -> Int32 {
+        let fd = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw PairingFileError.notADirectory }
+        do {
+            var info = stat()
+            guard fstat(fd, &info) == 0 else { throw PairingFileError.system("fstat folder", errno) }
+            guard info.st_uid == geteuid() else { throw PairingFileError.wrongOwner }
+            if info.st_mode & 0o777 != 0o700 {
+                guard repair else { throw PairingFileError.system("folder permissions", EACCES) }
+                NSLog("PAIRING_STORE folder mode %@ is not 700; repairing", String(info.st_mode & 0o777, radix: 8))
+                guard fchmod(fd, 0o700) == 0 else { throw PairingFileError.system("fchmod folder", errno) }
+            }
+            return fd
+        } catch {
+            close(fd)
+            throw error
         }
     }
 
-    /// Reads the file if it exists. Refuses symlinks and other owners; tightens a loose mode.
+    /// Refuse aliases before repairing permissions. A named pipe must not stall startup.
     static func readIfPresent(_ url: URL) throws -> Data? {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        let directoryFD = try openPrivateDirectory(url.deletingLastPathComponent())
+        defer { close(directoryFD) }
+        let fd = openat(directoryFD, url.lastPathComponent, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         if fd < 0 {
             if errno == ENOENT { return nil }
             if errno == ELOOP { throw PairingFileError.symlink }
@@ -352,6 +371,7 @@ enum PairingFile {
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw PairingFileError.system("fstat", errno) }
         guard info.st_mode & S_IFMT == S_IFREG else { throw PairingFileError.notARegularFile }
+        guard info.st_nlink == 1 else { throw PairingFileError.multipleLinks }
         guard info.st_uid == getuid() else { throw PairingFileError.wrongOwner }
         guard info.st_size <= maximumSize else { throw PairingFileError.tooLarge }
         if info.st_mode & 0o777 != 0o600 {
@@ -377,11 +397,13 @@ enum PairingFile {
     /// On any failure the temp file is removed and the old file is untouched.
     static func writeAtomically(_ data: Data, to url: URL, beforeRename: ((URL) throws -> Void)? = nil) throws {
         let directory = url.deletingLastPathComponent()
+        let directoryFD = try openPrivateDirectory(directory)
+        defer { close(directoryFD) }
         let temp = directory.appendingPathComponent(".\(url.lastPathComponent).tmp-\(UUID().uuidString)")
-        let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let fd = openat(directoryFD, temp.lastPathComponent, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw PairingFileError.system("create temp", errno) }
         var renamed = false
-        defer { if !renamed { unlink(temp.path) } }
+        defer { if !renamed { unlinkat(directoryFD, temp.lastPathComponent, 0) } }
         do {
             defer { close(fd) }
             guard fchmod(fd, 0o600) == 0 else { throw PairingFileError.system("fchmod temp", errno) }
@@ -401,21 +423,24 @@ enum PairingFile {
         }
         excludeFromBackup(temp)
         try beforeRename?(temp)
-        guard rename(temp.path, url.path) == 0 else { throw PairingFileError.system("rename", errno) }
-        renamed = true
-        let directoryFD = open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        if directoryFD >= 0 {
-            _ = fsync(directoryFD)
-            close(directoryFD)
+        var original = stat(), current = stat()
+        guard fstat(directoryFD, &original) == 0, lstat(directory.path, &current) == 0,
+              original.st_dev == current.st_dev, original.st_ino == current.st_ino else { throw PairingFileError.verifyFailed }
+        guard renameat(directoryFD, temp.lastPathComponent, directoryFD, url.lastPathComponent) == 0 else {
+            throw PairingFileError.system("rename", errno)
         }
+        renamed = true
+        _ = fsync(directoryFD)
     }
 
     /// A crash between write and rename leaves `.trust-v3.json.tmp-*` behind; it is never read.
     static func removeStaleTemporaryFiles(in directory: URL, for fileName: String) {
+        guard let fd = try? openPrivateDirectory(directory) else { return }
+        defer { close(fd) }
         let prefix = ".\(fileName).tmp-"
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         for name in names where name.hasPrefix(prefix) {
-            unlink(directory.appendingPathComponent(name).path)
+            unlinkat(fd, name, 0)
         }
     }
 

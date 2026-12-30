@@ -122,6 +122,27 @@ final class MacPairingStoreTests: XCTestCase {
         XCTAssertTrue(keychain.reads.isEmpty)
     }
 
+    func testTrustFileWithAnotherNameIsRefusedBeforeChangingPermissions() throws {
+        XCTAssertTrue(makeStore().isReady)
+        let other = root.appendingPathComponent("other")
+        try FileManager.default.linkItem(at: file, to: other)
+        XCTAssertEqual(chmod(other.path, 0o644), 0)
+        let keychain = FakeKeychain()
+        let store = makeStore(keychain)
+        XCTAssertFalse(store.isReady)
+        XCTAssertEqual(store.issue, .fileUnreadable(String(describing: PairingFileError.multipleLinks)))
+        XCTAssertEqual(mode(other), 0o644)
+        XCTAssertTrue(keychain.reads.isEmpty)
+    }
+
+    func testNamedPipeCannotBlockTrustLoading() throws {
+        try PairingFile.prepareDirectory(directory)
+        XCTAssertEqual(mkfifo(file.path, 0o600), 0)
+        XCTAssertThrowsError(try PairingFile.readIfPresent(file)) { error in
+            XCTAssertEqual(error as? PairingFileError, .notARegularFile)
+        }
+    }
+
     func testDamagedFileIsNeverOverwritten() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let garbage = Data("{\"version\":3,\"identityKey\":\"bm90IGEga2V5\",\"devices\":[]}".utf8)
@@ -135,6 +156,28 @@ final class MacPairingStoreTests: XCTestCase {
     }
 
     // MARK: Atomic writes
+
+    func testReplacingTheStoreFolderCannotRedirectAReadOrSave() throws {
+        let manager = FileManager.default
+        let store = makeStore()
+        let registry = MacTrustRegistry(store: store, migrating: [])
+        let old = root.appendingPathComponent("original")
+        let replacement = root.appendingPathComponent("elsewhere")
+        let oldFile = old.appendingPathComponent(file.lastPathComponent)
+        let before = try Data(contentsOf: file)
+        try PairingFile.prepareDirectory(replacement)
+        store.beforeRename = { [directory] _ in
+            try manager.moveItem(at: directory, to: old)
+            try manager.createSymbolicLink(at: directory, withDestinationURL: replacement)
+        }
+        XCTAssertFalse(registry.remember(deviceID: deviceID, name: "Phone", identityKey: device.identityKey))
+        XCTAssertTrue(registry.deviceIDs.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: oldFile), before)
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: old.path), [file.lastPathComponent])
+        XCTAssertThrowsError(try PairingFile.readIfPresent(file))
+        XCTAssertThrowsError(try PairingFile.writeAtomically(before, to: file))
+        XCTAssertTrue(try manager.contentsOfDirectory(atPath: replacement.path).isEmpty)
+    }
 
     func testCrashBeforeRenameKeepsTheOldFile() throws {
         let store = makeStore()

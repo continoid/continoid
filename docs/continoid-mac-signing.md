@@ -1,6 +1,7 @@
 # macOS pairing storage and signing
 
-Continoid edition only. Findings from 2026-10-26, tested on macOS 27.0.1 with Sparkle 2.10.0.
+The original signing tests used macOS 27.0.1 and Sparkle 2.10.0 on 2026-10-26.
+The storage section also covers the [unreleased changes](../CHANGELOG.md#unreleased).
 
 ## Where the Mac keeps its pairing state
 
@@ -8,12 +9,13 @@ Continoid edition only. Findings from 2026-10-26, tested on macOS 27.0.1 with Sp
 P-256 signing key (raw 32 bytes, base64) and the phones it trusts (id, name, public identity
 key). `MacPairingStore` (`macos/Sources/ContinoidMac/MacPairingStore.swift`):
 
-- creates the folder 0700 and the file 0600, and on every load tightens a looser mode (logged
-  as `PAIRING_STORE ... repairing`). It refuses a symlinked file or folder, a file owned by
-  another user, and anything over 1 MiB;
-- writes atomically: a 0600 temp file opened with `O_EXCL | O_NOFOLLOW`, `F_FULLFSYNC` (or
-  `fsync`), `rename` over the target, then `fsync` of the folder. A crash leaves at most a
-  `.trust-v3.json.tmp-*` file, which is never read and is removed on the next load;
+- creates the folder with mode `0700` and the file with mode `0600`. The development build
+  checks ownership on the opened descriptors before tightening permissions. It refuses
+  symlinks, named pipes, files with multiple links and files over 1 MiB.
+- writes a temporary file with `O_EXCL | O_NOFOLLOW` inside the checked directory and flushes
+  it with `F_FULLFSYNC` or `fsync`. Before `renameat` it checks that the directory still
+  has the original device and inode. The store syncs the directory and cleans up abandoned
+  `.trust-v3.json.tmp-*` files on a later load.
 - excludes the file from Time Machine and other backups (`isExcludedFromBackupKey`);
 - validates on load (version 3, a P-256 key that parses, well-formed device entries). A
   damaged file is never overwritten: pairing waits and the panel says so;
