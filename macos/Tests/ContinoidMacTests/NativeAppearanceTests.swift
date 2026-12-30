@@ -275,11 +275,27 @@ final class NativeAppearanceTests: XCTestCase {
             if multiple {
                 tray.items = [TrayItem(id: "1", kind: .folder, name: "Receipts", size: 64000, addedAt: Date())]
             }
-            try mount(TrayView(state: tray, actions: TrayActions()), size: CGSize(width: TrayView.width, height: 300),
+            try mount(TrayView(state: tray, actions: TrayActions()), size: TrayView.minimumSize,
                       dark: !multiple, name: "tray", type: StatusPanel.self, style: TrayView.windowStyle,
                       unifiedToolbar: true) { view in
+                let window = try XCTUnwrap(view.window)
+                XCTAssertEqual(window.contentRect(forFrameRect: window.frame).width, TrayView.minimumSize.width)
                 try check(view, title: TrayView.windowTitle)
-                XCTAssertTrue(view.window?.styleMask.contains(.nonactivatingPanel) == true)
+                XCTAssertTrue(window.styleMask.contains(.nonactivatingPanel))
+                if #available(macOS 26, *) {
+                    let toolbar = try XCTUnwrap(window.toolbar)
+                    XCTAssertEqual(toolbar.items.count, multiple ? 2 : 1)
+                    if multiple {
+                        for width: CGFloat in [340, 380, 420, TrayView.minimumSize.width] {
+                            window.setContentSize(CGSize(width: width, height: TrayView.minimumSize.height))
+                            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                            window.layoutIfNeeded()
+                            let actualWidth = window.contentRect(forFrameRect: window.frame).width
+                            print("Tray toolbar at \(actualWidth) pt: \(toolbar.visibleItems?.count ?? 0) of \(toolbar.items.count) actions visible")
+                        }
+                        try check(view, title: TrayView.windowTitle)
+                    }
+                }
             }
         }
     }
