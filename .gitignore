@@ -9,6 +9,7 @@ macos/dist/
 macos/Resources/Continoid.tiff
 __pycache__/
 *.pyc
+.venv/
 
 # Android / Gradle
 .gradle/

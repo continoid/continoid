@@ -10,8 +10,10 @@ final class LocalAgentCodesScreenshots: XCTestCase {
         if let output = ProcessInfo.processInfo.environment["CONTINOID_SCREENSHOT_DIR"], !output.isEmpty {
             return URL(fileURLWithPath: output).appendingPathComponent("local-agent-codes", isDirectory: true)
         }
-        return URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-            .appendingPathComponent(".continoid-ci-reports/local-agent-codes", isDirectory: true)
+        // Keep ordinary test runs separate from the checked-in reference screenshots.
+        let package = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return package.appendingPathComponent(".build/reports/local-agent-codes", isDirectory: true)
     }
 
     func testLocalCodesSettings() throws {

@@ -6,11 +6,11 @@ Closes #
 
 ## How it was tested
 
-<!-- Commands you ran, and what you checked by hand. -->
+<!-- Tick the checks you ran. Mention any relevant skips or failures. See CONTRIBUTING.md for setup. -->
 
-- [ ] `cd android && ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug`
-- [ ] `cd macos && swift test -Xswiftc -warnings-as-errors --skip MacTrustRegistryTests`
-- [ ] `python3 -m unittest discover -s scripts/continoid/tests`
+- [ ] `./scripts/check.sh shared`
+- [ ] `./scripts/check.sh android`
+- [ ] `./scripts/check.sh macos`
 - [ ] Checked by hand on a device (say which)
 
 ## Checklist

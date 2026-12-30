@@ -13,6 +13,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  shared:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: python3 -m pip install -r ci/requirements.txt
+      - name: Rust workspace, protocol, browser extension and tooling tests
+        run: ./scripts/check.sh shared
+
   android:
     runs-on: ubuntu-latest
     steps:
@@ -25,10 +39,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
       - name: Rust for the Connect anywhere core
         run: sh scripts/continoid/rust-toolchain.sh android
-      - run: chmod +x android/gradlew
       - name: Android lint, tests, and debug build
-        run: ./gradlew :app:lintDebug :core:discovery:lintDebug :app:testDebugUnitTest :core:discovery:testDebugUnitTest :app:assembleDebug
-        working-directory: android
+        run: ./scripts/check.sh android
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -48,19 +60,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Rust for the Connect anywhere core
         run: sh scripts/continoid/rust-toolchain.sh mac
-      - run: chmod +x build-app.sh
-        working-directory: macos
-      - name: Swift tests with warnings as errors
-        run: swift test -Xswiftc -warnings-as-errors
-        working-directory: macos
-      - name: Validate scripts, Python, and app metadata
-        run: |
-          sh -n build-app.sh package-release.sh
-          python3 -m py_compile create-icns.py
-          plutil -lint Resources/Info.plist
-        working-directory: macos
-      - run: ./build-app.sh
-        working-directory: macos
+      - name: macOS metadata, Swift tests with warnings as errors, and debug build
+        run: ./scripts/check.sh macos
+      - name: Check that tests and packaging left tracked files unchanged
+        run: git diff --exit-code --stat
       - run: ditto -c -k --sequesterRsrc --keepParent ".build/debug/Continoid.app" Continoid-macOS-debug.zip
         working-directory: macos
       - uses: actions/upload-artifact@v7

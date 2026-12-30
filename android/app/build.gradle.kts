@@ -191,7 +191,7 @@ val connectRustDir: File = rootProject.projectDir.parentFile.resolve("rust")
 val connectJniDir = layout.buildDirectory.dir("connectJniLibs")
 val connectSdkDir = androidComponents.sdkComponents.sdkDirectory
 val connectNdkVersion = android.ndkVersion
-val buildConnectCore by tasks.registering(Exec::class) {
+val buildConnectCore = tasks.register<Exec>("buildConnectCore") {
     description = "Builds libcontinoid_connect.so with cargo-ndk"
     onlyIf { !connectCoreSkip }
     val toolHome = File(System.getProperty("user.home"))
@@ -236,7 +236,7 @@ if (!connectCoreSkip) {
 }
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach { dependsOn(buildConnectCore) }
 
-val copyProjectLicense by tasks.registering(Copy::class) {
+val copyProjectLicense = tasks.register<Copy>("copyProjectLicense") {
     val repoRoot = rootProject.projectDir.parentFile
     into(layout.buildDirectory.dir("generated/projectLicense/META-INF"))
     from(repoRoot.resolve("LICENSE")) { rename { "Continoid-LICENSE.txt" } }

@@ -37,23 +37,53 @@ is the whole agreement; there is no copyright assignment and no CLA.
 
 ## Running the checks
 
-These are close to what CI runs. Run them before you open the pull request.
+The [pull request workflow](.github/workflows/ci.yml) runs the same [check script](scripts/check.sh)
+you can run locally. Start at the repository root. Run the shared checks and whichever app checks
+apply to your change. Mention any checks you could not run in your pull request.
 
-```bash
-# Android: lint, unit tests and a debug build
-cd android && ./gradlew :app:lintDebug :core:discovery:lintDebug \
-  :app:testDebugUnitTest :core:discovery:testDebugUnitTest :app:assembleDebug
+| Command | What it checks |
+| --- | --- |
+| `./scripts/check.sh shared` | Rust workspace, protocol contract and frozen vectors, browser extension and native host, release scripts and CI tooling |
+| `./scripts/check.sh android` | App and discovery lint and unit tests, then the debug APK |
+| `./scripts/check.sh macos` | Packaging scripts and metadata, Swift tests with warnings as errors, then the debug app |
 
-# macOS: tests (warnings are errors) and the app bundle
-cd macos && swift test -Xswiftc -warnings-as-errors --skip MacTrustRegistryTests && ./build-app.sh
+### Shared checks
 
-# Release scripts
-python3 -m unittest discover -s scripts/continoid/tests
+Use Linux or macOS with Git, stable Rust and Cargo, Python 3.13 and Node.js 22. The browser
+helper tests need local Unix sockets. The release tests use temporary repositories and test keys.
+Create a virtual environment once and activate it again in each new shell.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r ci/requirements.txt
+./scripts/check.sh shared
 ```
 
-Android needs JDK 17 and Android SDK 36. The Mac needs Swift 5.10 or later (the package is Swift 6
-strict-concurrency clean, and CI treats warnings as errors). The Rust workspace builds with the
-toolchain in `scripts/continoid/rust-toolchain.sh`.
+### Native apps
+
+Both apps use Rust for Connect anywhere. The optional setup commands below install missing
+tools via [rustup and the Android SDK manager](scripts/continoid/rust-toolchain.sh).
+
+- **Android** needs JDK 17, Android SDK 36, CMake 3.22.1 and the NDK version in
+  [the app build file](android/app/build.gradle.kts). Set `ANDROID_HOME` to the SDK directory
+  and run `sh scripts/continoid/rust-toolchain.sh android` to prepare the NDK, Rust targets
+  and cargo-ndk. The debug APK is `android/app/build/outputs/apk/debug/app-debug.apk`.
+- **macOS** needs macOS 13 or later, Xcode with Swift 5.10 or later and Python 3.
+  Run `sh scripts/continoid/rust-toolchain.sh mac` if Rust is missing. The check runs
+  `./build-app.sh` in `macos/`. Open `macos/.build/debug/Continoid.app` for manual testing.
+  Build Android first if you want the local pairing page to include the debug APK.
+
+To inspect the Mac settings UI, run the following from the repository root. This opts into
+the screenshot tests and keeps their output under the ignored build directory.
+
+```sh
+(cd macos && CONTINOID_SCREENSHOT_DIR="$PWD/.build/reports" swift test --filter SettingsSearchScreenshots)
+```
+
+The [architecture guide](docs/architecture.md) maps features to source files. For changes that
+cross devices, also check the [compatibility notes](docs/compatibility.md) and describe which
+devices and connection routes you exercised.
 
 ## Rules the code follows
 
