@@ -9,9 +9,10 @@
 #            instance's own support folder and checks its SHA-256, so the instance reads codes on this Mac.
 #   --synthetic-screen  Mac screen to phone shares a synthetic display (a moving test pattern) instead of a real one,
 #            and records control input instead of posting it: no Screen Recording or Accessibility is ever asked for.
-# Prints the app path. Control files go in /tmp/<bundle id>-control/ (PairingCoordinator test control).
+# Prints the app path. Control files go in $TMPDIR/<bundle id>-control/ (PairingCoordinator test control).
 set -eu
 LABEL=$1
+case "$LABEL" in ''|*[!A-Za-z0-9.-]*) echo "Invalid test instance label" >&2; exit 2 ;; esac
 PORT=$2
 WANT_MODEL=
 WANT_SYNTHETIC_SCREEN=
@@ -26,7 +27,8 @@ BASE=$(value EDITION_APP_ID)
 APP_NAME=$(value EDITION_MAC_APP_NAME)
 SOURCE=".build/debug/$APP_NAME.app"
 BID="$BASE.test.$LABEL"
-OUT_DIR="/tmp/continoid-test-$LABEL"
+MAC_TEMP=$(getconf DARWIN_USER_TEMP_DIR)
+OUT_DIR="${MAC_TEMP:?}/continoid-test-$LABEL"
 APP="$OUT_DIR/Continoid Test $LABEL.app"
 [ -d "$SOURCE" ] || { echo "no debug app: run ./build-app.sh first" >&2; exit 1; }
 case "$BID" in "$BASE") echo "refusing to reuse the installed bundle ID" >&2; exit 1 ;; esac

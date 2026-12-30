@@ -26,14 +26,16 @@ set -eu
 BID=${STRESS_MAC_BID:-com.continoid.app.test.stress}
 PORT=${STRESS_MAC_PORT:-42497}
 SERVICE=${STRESS_MAC_SERVICE:-_continoidst._tcp}
+case $BID in *[!A-Za-z0-9.-]*) echo "Invalid test bundle ID" >&2; exit 2 ;; esac
 case $BID in com.continoid.app.test.?*) ;; *) echo "STRESS_MAC_BID must be com.continoid.app.test.<label>" >&2; exit 2 ;; esac
+MAC_TEMP=$(getconf DARWIN_USER_TEMP_DIR)
+CTL="${MAC_TEMP:?}/$BID-control"
 
 . "$(dirname -- "$0")/stress-instance.sh"
 
 if [ "${1:-}" = control ]; then
   shift
   : "${STRESS_APP:?}" "${STRESS_RECV:?}" "${STRESS_APPSRC:?}" "${STRESS_BIN:?}"
-  CTL="/tmp/$BID-control"
   SUPPORT="$HOME/Library/Application Support/$BID"
   app_pid() { pgrep -f "$STRESS_APP/Contents/MacOS/ContinoidMac" | head -n 1 || true; }
   # Quits the instance (TERM, then KILL after 10 s) and waits until it is gone.
@@ -251,7 +253,7 @@ fi
 APP_IN=""
 KEEP=0
 HISTORY=0
-WORK=${STRESS_WORK:-${RUNNER_TEMP:-/tmp}/continoid-stress-mac}
+WORK=${STRESS_WORK:-${RUNNER_TEMP:-$MAC_TEMP}/continoid-stress-mac}
 OUT=""
 DRIVER=run
 NEW_APP=""
@@ -275,16 +277,19 @@ fi
 OUT=${OUT:-$WORK/out}
 case "$BID" in "$(edition_value EDITION_APP_ID)") die "refusing the installed bundle ID" ;; esac
 APP="$WORK/app/Continoid Stress.app"
-CTL="/tmp/$BID-control"
 LOCKED=0
 LOG_PID=""
 PEER_PID=""
+LEGACY_LINK=0
 
 cleanup() {
   [ -n "$PEER_PID" ] && kill "$PEER_PID" 2>/dev/null
   [ $LOCKED = 1 ] && rmdir /tmp/app-build-mac.lock 2>/dev/null
   [ -n "$LOG_PID" ] && kill "$LOG_PID" 2>/dev/null
   pkill -9 -f "$APP/Contents/MacOS/ContinoidMac" 2>/dev/null || true
+  if [ "$LEGACY_LINK" = 1 ]; then
+    python3 -I "$CONTINOID_ROOT/scripts/continoid/legacy-mac-control.py" unlink "$BID"
+  fi
   [ $KEEP = 1 ] && { echo "kept $WORK and the instance's data ($BID)"; return 0; }
   for s in "$BID.trust" "$BID.identity"; do
     while security delete-generic-password -s "$s" >/dev/null 2>&1; do :; done
@@ -326,7 +331,12 @@ fi
 
 echo "== making the throwaway instance ($BID, port $PORT)"
 rm -rf "$WORK/app" "$CTL"
-mkdir -p "$WORK/app" "$WORK/app-src" "$WORK/app-received" "$CTL"
+mkdir -p "$WORK/app" "$WORK/app-src" "$WORK/app-received"
+mkdir -m 700 "$CTL"
+if [ "$DRIVER" = accept ]; then
+  python3 -I "$CONTINOID_ROOT/scripts/continoid/legacy-mac-control.py" link "$BID"
+  LEGACY_LINK=1
+fi
 make_instance "$APP_IN" "$APP"
 defaults write "$BID" setup.completedVersion -int 1
 defaults write "$BID" settings.onboarding.completed -bool true

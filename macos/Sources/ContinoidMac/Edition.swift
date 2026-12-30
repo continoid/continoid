@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 /// Continoid identifiers for Keychain items, support folders, and test instances.
@@ -20,7 +21,7 @@ enum Edition {
 /// relay). Debug builds only, and only when Info.plist has `ContinoidTestInstance` = true: release builds compile
 /// this to `enabled = false`, so none of it can switch on in a shipped app. It takes its own bundle ID (support
 /// folder, Keychain, preferences), its own TCP port (`ContinoidTestPort`), and reads commands from files in
-/// `/tmp/<bundle id>-control/` (TestControl in Pairing.swift).
+/// `$TMPDIR/<bundle id>-control/` (TestControl in Pairing.swift).
 enum TestInstance {
     #if DEBUG
     static let enabled = Bundle.main.object(forInfoDictionaryKey: "ContinoidTestInstance") as? Bool == true
@@ -34,6 +35,36 @@ enum TestInstance {
     /// Its own Bonjour type (`ContinoidTestServiceType`, such as `_continoidst._tcp.`), so no real Continoid on the network
     /// lists it and it lists none of them; nil keeps `_continoid._tcp.`.
     static let serviceType: String? = enabled ? (Bundle.main.object(forInfoDictionaryKey: "ContinoidTestServiceType") as? String).flatMap { $0.hasPrefix("_") ? $0 : nil } : nil
+
+    static var controlDirectory: URL? {
+        enabled ? privateDirectory(named: "\(Edition.identifier)-control") : nil
+    }
+
+    /// Fail closed if the system falls back to a shared temporary directory, or an old
+    /// directory already contains files another user could have supplied.
+    static func privateDirectory(named name: String, root: URL = FileManager.default.temporaryDirectory) -> URL? {
+        func isPrivate(_ url: URL) -> Bool {
+            var info = stat()
+            return lstat(url.path, &info) == 0 && info.st_uid == geteuid()
+                && info.st_mode & S_IFMT == S_IFDIR && info.st_mode & 0o777 == 0o700
+        }
+        guard !name.isEmpty, !name.contains("/"), !name.contains("\0"), name != ".", name != "..", isPrivate(root) else { return nil }
+        let directory = root.appendingPathComponent(name, isDirectory: true)
+        guard mkdir(directory.path, 0o700) == 0 || errno == EEXIST, isPrivate(directory) else { return nil }
+        return directory
+    }
+
+    static func command(_ name: String, in directory: URL, consume: Bool = true) -> String? {
+        let file = directory.appendingPathComponent(name)
+        guard let data = OwnedFile.read(file, limit: 1 << 20), let text = String(data: data, encoding: .utf8),
+              !consume || unlink(file.path) == 0 else { return nil }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func snapshot(_ name: String, in directory: URL) -> URL? {
+        guard name.hasSuffix(".png"), !name.contains("/"), !name.contains("\0") else { return nil }
+        return directory.appendingPathComponent(name)
+    }
 }
 
 /// The pasteboard Continoid's clipboard features read and write: the system clipboard, except in a debug test instance,

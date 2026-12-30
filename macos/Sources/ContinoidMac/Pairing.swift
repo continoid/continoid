@@ -9081,7 +9081,7 @@ extension PairingCoordinator: BrowserSupportHost {
 
 // MARK: - Test instance control (debug builds with ContinoidTestInstance only)
 
-/// Commands for live tests, as files in `/tmp/<bundle id>-control/` (each is deleted once read):
+/// Commands for live tests, as files in `$TMPDIR/<bundle id>-control/` (each is deleted once read):
 /// `pair` ("host:port", dials that phone like a pairing the user started), `drop-lan` (closes every LAN
 /// session, refuses new ones and turns on relay only: the phone left home), `restore-lan` ("host:port": ends
 /// relay only and tunnel sessions, listens again and dials the trusted phone there over the LAN; the phone came
@@ -9096,23 +9096,13 @@ extension PairingCoordinator: BrowserSupportHost {
 /// and whether Codes is on) and how many codes.found it sent, so a test can time connects and failovers, follow a
 /// transfer and follow a code to the phone.
 extension PairingCoordinator {
-    fileprivate var testControlDirectory: URL { URL(fileURLWithPath: "/tmp/\(Edition.identifier)-control", isDirectory: true) }
-
     fileprivate func startTestControl() {
-        guard TestInstance.enabled, testControlTimer == nil else { return }
-        try? FileManager.default.createDirectory(at: testControlDirectory, withIntermediateDirectories: true)
+        guard TestInstance.controlDirectory != nil, testControlTimer == nil else { return }
         // Five times a second, so a timed step (drop-lan) starts within 200 ms of the file appearing; its
         // events.jsonl line has the exact moment.
         testControlTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.testControlTick() }
         }
-    }
-
-    private func takeTestCommand(_ name: String) -> String? {
-        let url = testControlDirectory.appendingPathComponent(name)
-        guard let text = try? String(contentsOfFile: url.path, encoding: .utf8) else { return nil }
-        try? FileManager.default.removeItem(at: url)
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// The instance's own pasteboard (AppPasteboard) for status.json: its text, change count and the last clipboard status.
@@ -9124,6 +9114,8 @@ extension PairingCoordinator {
     }
 
     private func testControlTick() {
+        guard let testControlDirectory = TestInstance.controlDirectory else { return }
+        func takeTestCommand(_ name: String) -> String? { TestInstance.command(name, in: testControlDirectory) }
         if let target = takeTestCommand("pair") {
             let parts = target.split(separator: ":")
             if parts.count == 2, let port = Int(parts[1]) {
@@ -9175,7 +9167,7 @@ extension PairingCoordinator {
         if let value = takeTestCommand("share-links-now") { settings.setOpenLinksRightAway(value == "on") }
         if let path = takeTestCommand("share-browser"), path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) {
             // Let live tests open an owned agent-browser tab instead of the person's everyday browser.
-            quickActions.openURL = { [weak self] url in
+            quickActions.openURL = { url in
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: path)
                 process.arguments = [url.absoluteString]
@@ -9183,8 +9175,8 @@ extension PairingCoordinator {
                 process.standardError = FileHandle.nullDevice
                 do { try process.run(); process.waitUntilExit() } catch { return false }
                 let opened = process.terminationStatus == 0
-                if opened, let self {
-                    try? url.absoluteString.write(to: self.testControlDirectory.appendingPathComponent("share-opened-url"), atomically: true, encoding: .utf8)
+                if opened, let directory = TestInstance.controlDirectory {
+                    try? url.absoluteString.write(to: directory.appendingPathComponent("share-opened-url"), atomically: true, encoding: .utf8)
                 }
                 return opened
             }
@@ -9220,7 +9212,7 @@ extension PairingCoordinator {
             if !urls.isEmpty { _ = sendDroppedFiles(urls, to: nil) }
         }
         if takeTestCommand("cancel-files") != nil { cancelAllFileTransfers() }
-        if FileManager.default.fileExists(atPath: testControlDirectory.appendingPathComponent("autoconfirm").path),
+        if TestInstance.command("autoconfirm", in: testControlDirectory, consume: false) != nil,
            let current = pairingSession, let token = current.token, current.code != nil, !current.localConfirmed {
             confirm(token: token)
         }
@@ -9409,8 +9401,9 @@ extension PairingCoordinator {
         if let text = take("phone-type"), !text.isEmpty { phoneScreen.controlInput(id, .text(text)) }
         if let name = take("phone-key"), let key = ScreenControl.Key.allCases.first(where: { $0.wire == name }) { phoneScreen.pressKey(id, key) }
         if let name = take("phone-nav"), let action = ScreenControl.Navigation(rawValue: name) { phoneScreen.controlInput(id, .navigate(action)) }
-        if let path = take("phone-snapshot"), path.hasPrefix("/tmp/") {
-            phoneScreenWindows.controller(for: id)?.snapshot(to: URL(fileURLWithPath: path), frame: phoneScreen.streams[id]?.receiver.snapshotImage())
+        if let name = take("phone-snapshot"), let directory = TestInstance.controlDirectory,
+           let url = TestInstance.snapshot(name, in: directory) {
+            phoneScreenWindows.controller(for: id)?.snapshot(to: url, frame: phoneScreen.streams[id]?.receiver.snapshotImage())
         }
     }
 

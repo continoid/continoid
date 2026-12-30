@@ -71,6 +71,11 @@ its own checks, so a soak fails exactly as a stress run would.
 
 ## Running them
 
+This suite needs the external scripted peer from `rust/client`, an Android emulator and
+isolated Mac test builds. The public checkout includes the [shared and native checks](../CONTRIBUTING.md#running-the-checks).
+The isolated Mac runners use the [private control directory](testing-stress.md#the-pieces)
+and create a temporary bridge for older Mac builds that still look in `/tmp`.
+
 Builds first: the stress APK (`cd android && ./gradlew :app:assembleStress`) and the debug Mac app
 (`cd macos && ./build-app.sh`), for both the older and the newer revision. The older build needs this revision's test
 hooks: copy `android/app/src/stress` over the older tree, and on the Mac apply

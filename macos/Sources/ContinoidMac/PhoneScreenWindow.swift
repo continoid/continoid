@@ -314,7 +314,7 @@ final class PhoneScreenWindowController: NSWindowController, NSWindowDelegate {
         let renderer = ImageRenderer(content: content)
         renderer.scale = window?.backingScaleFactor ?? 2
         guard let image = renderer.cgImage, let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
-        try? data.write(to: url)
+        try? data.write(to: url, options: .atomic)
     }
 
     /// Phone control's state: the bar, and the view takes the keys while control is on.

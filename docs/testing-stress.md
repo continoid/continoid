@@ -19,9 +19,17 @@ so the app cannot dial around the proxy; the driver redials through it.
 
 The app is driven through a control program with a small set of verbs (`pair-prepare`, `pair-confirm`, `send`,
 `cancel`, `kill`, `start`, `status`, `received`, `partials`, `clean`), listed at the top of `stress.rs`. Each runner
-script provides them: files in `/tmp/<bundle id>-control/` on the Mac, `adb shell am broadcast` to the stress build on
+script provides them: files in `$TMPDIR/<bundle id>-control/` on the Mac, `adb shell am broadcast` to the stress build on
 Android. Files are deterministic bytes from a seed (SplitMix64, the same in Rust and Kotlin), so either end knows a
 file's SHA-256 without reading it from the other.
+
+On macOS use `getconf DARWIN_USER_TEMP_DIR` to find the per-user temporary directory.
+The test instance requires mode `0700` and current-user ownership on both that directory and the
+control folder. For `settings-snapshot` and `phone-snapshot`, supply a PNG filename such as
+`settings.png`. Both commands write inside the control folder.
+
+For upgrade tests only, older Mac builds look in `/tmp`. The runners create a temporary
+link there to the private control folder and refuse to start if that name already exists.
 
 ## Scenarios
 

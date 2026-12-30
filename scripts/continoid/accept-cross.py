@@ -20,6 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,6 +49,11 @@ class Run:
         self.failures = []
         self.cases = []
         self.home = os.path.expanduser("~")
+        temp = subprocess.check_output(["getconf", "DARWIN_USER_TEMP_DIR"], text=True).strip()
+        if not os.path.isabs(temp):
+            raise RuntimeError("Missing per-user temporary directory")
+        self.control_dir = os.path.join(temp, BID + "-control")
+        self.legacy_link = False
 
     # Control programs -------------------------------------------------------------------------------------------
 
@@ -79,6 +85,8 @@ class Run:
 
     def clean_mac(self):
         subprocess.run(["pkill", "-9", "-f", self.mac_app + "/Contents/MacOS/ContinoidMac"], capture_output=True)
+        if self.legacy_link:
+            self.legacy_control("unlink")
         for service in (BID + ".trust", BID + ".identity"):
             while subprocess.run(["security", "delete-generic-password", "-s", service], capture_output=True).returncode == 0:
                 pass
@@ -86,7 +94,7 @@ class Run:
         lib = os.path.join(self.home, "Library")
         for path in (os.path.join(lib, "Application Support", BID), os.path.join(lib, "Caches", BID), os.path.join(lib, "Preferences", BID + ".plist"),
                      os.path.join(lib, "HTTPStorages", BID), os.path.join(lib, "Saved Application State", BID + ".savedState"),
-                     "/tmp/%s-control" % BID, self.work):
+                     self.control_dir, self.work):
             shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else (os.path.exists(path) and os.remove(path))
 
     def clean_android(self):
@@ -94,12 +102,18 @@ class Run:
         self.adb_run("uninstall", self.app_id)
         self.adb_run("emu", "redir", "del", "tcp:%d" % FORWARD)
 
+    def legacy_control(self, action):
+        subprocess.run([sys.executable, "-I", os.path.join(HERE, "legacy-mac-control.py"), action, BID], check=True)
+        self.legacy_link = action == "link"
+
     def setup(self, apk, mac_src):
         self.clean_mac()
         self.clean_android()
         for d in ("app-src", "app-received", "app"):
             os.makedirs(os.path.join(self.work, d), exist_ok=True)
-        os.makedirs("/tmp/%s-control" % BID, exist_ok=True)
+        os.mkdir(self.control_dir, mode=0o700)
+        if mac_src == self.args.mac_old:
+            self.legacy_control("link")
         self.adb_run("install", "-r", "-g", apk, check=True)
         real = props("EDITION_APP_ID")
         listed = self.adb_run("shell", "pm", "list", "packages", real).stdout
@@ -136,7 +150,8 @@ class Run:
     def connected(self):
         android = self.control("android", "status")
         try:
-            mac = json.load(open("/tmp/%s-control/status.json" % BID))
+            with open(os.path.join(self.control_dir, "status.json")) as status:
+                mac = json.load(status)
         except (OSError, ValueError):
             mac = {}
         return android.get("ok") and android.get("sessions", 0) >= 1 and len(mac.get("sessions", [])) >= 1
@@ -213,6 +228,8 @@ class Run:
                     up = self.control("android", "upgrade", new_apk=a.apk_new)
                 else:
                     up = self.control("mac", "upgrade", new_app=a.mac_new)
+                    if up.get("ok") and self.legacy_link:
+                        self.legacy_control("unlink")
                 case["metrics"]["upgrade"] = up
                 if not up.get("ok"):
                     case["fail"]("the upgrade failed: %s" % up)
@@ -244,7 +261,7 @@ def main():
         p.add_argument(k, required=True)
     p.add_argument("--serial", default=os.environ.get("ANDROID_SERIAL", "emulator-5554"))
     p.add_argument("--cases", default="old-android,old-mac")
-    p.add_argument("--work", default=os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "continoid-accept-cross"))
+    p.add_argument("--work", default=os.path.join(os.environ.get("RUNNER_TEMP", tempfile.gettempdir()), "continoid-accept-cross"))
     p.add_argument("--keep", action="store_true")
     args = p.parse_args()
     if not args.serial.startswith("emulator-"):

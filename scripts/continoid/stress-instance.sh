@@ -40,6 +40,7 @@ make_instance() {
 }
 
 if [ "$(basename -- "$0")" = stress-instance.sh ] && [ $# -eq 2 ]; then
+  case $BID in *[!A-Za-z0-9.-]*) echo "Invalid test bundle ID" >&2; exit 2 ;; esac
   case $BID in com.continoid.app.test.?*) ;; *) echo "STRESS_MAC_BID must be com.continoid.app.test.<label>" >&2; exit 2 ;; esac
   set -eu
   make_instance "$1" "$2"

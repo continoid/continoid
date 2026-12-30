@@ -4,7 +4,7 @@
 # (rust/client/examples/peer.rs) over loopback.
 #
 # The instance has its own bundle ID (com.continoid.app.test.browser), support folder, Keychain items,
-# preferences, port and Bonjour type; its host manifests go to /tmp/<bundle ID>-browsers, never to the browsers on the
+# preferences, port and Bonjour type; its host manifests go to $TMPDIR/<bundle ID>-browsers, never to the browsers on the
 # Mac, and no browser is started. An installed Continoid, its data and its pairings are never touched. Everything it
 # made is deleted at the end.
 #
@@ -17,10 +17,11 @@ BID=com.continoid.app.test.browser
 PORT=42499
 PEER_PORT=42501
 SERVICE=_continoidsb._tcp
-WORK=/tmp/continoid-browser-live
+MAC_TEMP=$(getconf DARWIN_USER_TEMP_DIR)
+WORK="${MAC_TEMP:?}/continoid-browser-live"
 APP="$WORK/app/Continoid Browser.app"
-CTL="/tmp/$BID-control"
-BROWSERS="/tmp/$BID-browsers"
+CTL="$MAC_TEMP/$BID-control"
+BROWSERS="$MAC_TEMP/$BID-browsers"
 CHROME=chrome-extension://feimnmipohhneanokbacoibbcgnedhml/
 APP_IN=""
 [ "${1:-}" = --app ] && APP_IN=$2
@@ -47,7 +48,8 @@ check() {
 }
 
 rm -rf "$WORK" "$CTL" "$BROWSERS"
-mkdir -p "$WORK/app" "$WORK/peer" "$CTL"
+mkdir -p "$WORK/app" "$WORK/peer"
+mkdir -m 700 "$CTL" "$BROWSERS"
 if [ -z "$APP_IN" ]; then
   until mkdir /tmp/app-build-mac.lock 2>/dev/null; do echo "waiting for /tmp/app-build-mac.lock"; sleep 20; done
   LOCKED=1

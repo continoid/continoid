@@ -474,15 +474,19 @@ final class BrowserSupport: ObservableObject {
     }
 
     /// This app's helper and manifest list; nil when the build has no helper. A test instance writes its manifests
-    /// into /tmp/<bundle ID>-browsers instead of the real browsers' folders.
+    /// into $TMPDIR/<bundle ID>-browsers instead of the real browsers' folders.
     nonisolated static func liveInstaller() -> BrowserHostInstaller? {
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/continoid-browser-host").path
         guard FileManager.default.isExecutableFile(atPath: helper),
               let config = BrowserHostConfig.load(Bundle.main.url(forResource: "native-host", withExtension: "json")) else { return nil }
-        let root = TestInstance.enabled
-            ? URL(fileURLWithPath: "/tmp/\(Edition.identifier)-browsers", isDirectory: true)
-            : (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true))
+        let root: URL
+        if TestInstance.enabled {
+            guard let testRoot = TestInstance.privateDirectory(named: "\(Edition.identifier)-browsers") else { return nil }
+            root = testRoot
+        } else {
+            root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        }
         return BrowserHostInstaller(root: root, helperPath: helper, config: config)
     }
 

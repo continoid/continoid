@@ -3,7 +3,7 @@ import SwiftUI
 
 #if DEBUG
 /// Live checks of the Settings window in a debug test instance (TestInstance, make-test-instance.sh). Control files in
-/// `/tmp/<bundle id>-control/`, as for PairingCoordinator's TestControl:
+/// `$TMPDIR/<bundle id>-control/`, as for PairingCoordinator's TestControl:
 ///
 /// - `settings-open`: shows Settings, at the pane named in the file (a SettingsPane raw value) when there is one.
 /// - `settings-close`: closes the window, as its close button does.
@@ -12,7 +12,7 @@ import SwiftUI
 ///   `text:<characters>`, and `blur`, which takes the keyboard away from every field as a click elsewhere would), posted one at a time to this app's own event queue for the Settings window, so they pass
 ///   the window's key monitor and its first responder as typed keys do. Nothing reaches any other app, and no
 ///   Accessibility or input monitoring is involved.
-/// - `settings-snapshot`: once the keys have gone, draws the window into the PNG named in the file (under /tmp) and
+/// - `settings-snapshot`: once the keys have gone, draws the window into the named PNG in the control folder and
 ///   writes `settings-state.json` beside the control files: focus, the search state, and where the highlighted row
 ///   sits in the pane's visible area.
 ///
@@ -38,30 +38,22 @@ final class SettingsTestHooks {
     private var open: (SettingsPane?) -> Void = { _ in }
     private var timer: Timer?
     private var keys: [String] = []
-    private var pendingSnapshot: String?
-
-    private var directory: URL { URL(fileURLWithPath: "/tmp/\(Edition.identifier)-control", isDirectory: true) }
+    private var pendingSnapshot: URL?
 
     func start(open: @escaping (SettingsPane?) -> Void) {
-        guard TestInstance.enabled, timer == nil else { return }
+        guard TestInstance.controlDirectory != nil, timer == nil else { return }
         self.open = open
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // One key per 150 ms, so SwiftUI has settled before the next one, as with a person typing quickly.
         timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
     }
 
-    private func take(_ name: String) -> String? {
-        let url = directory.appendingPathComponent(name)
-        guard let text = try? String(contentsOfFile: url.path, encoding: .utf8) else { return nil }
-        try? FileManager.default.removeItem(at: url)
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     private var window: NSWindow? { NSApp.windows.first { $0.identifier == SettingsSearchKeys.windowID } }
 
     private func tick() {
+        guard let directory = TestInstance.controlDirectory else { return }
+        func take(_ name: String) -> String? { TestInstance.command(name, in: directory) }
         if let pane = take("settings-open") { open(SettingsPane(rawValue: pane)) }
         if take("settings-close") != nil { window?.performClose(nil) }
         if let appearance = take("settings-appearance") {
@@ -80,14 +72,14 @@ final class SettingsTestHooks {
                 }
             }
         }
-        if let path = take("settings-snapshot"), path.hasPrefix("/tmp/") || path.hasPrefix("/private/tmp/") { pendingSnapshot = path }
+        if let name = take("settings-snapshot") { pendingSnapshot = TestInstance.snapshot(name, in: directory) }
         if !keys.isEmpty {
             post(keys.removeFirst())
             return
         }
         if let path = pendingSnapshot {
             pendingSnapshot = nil
-            snapshot(to: path)
+            snapshot(to: path, in: directory)
         }
     }
 
@@ -118,13 +110,13 @@ final class SettingsTestHooks {
         }
     }
 
-    private func snapshot(to path: String) {
+    private func snapshot(to url: URL, in directory: URL) {
         var state: [String: Any] = ["at": Date().timeIntervalSince1970, "windowShown": window?.isVisible == true,
                                     "appActive": NSApp.isActive, "keyWindow": window?.isKeyWindow == true,
                                     "occluded": window.map { !$0.occlusionState.contains(.visible) } ?? NSNull()]
         if let window, let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
             view.cacheDisplay(in: view.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+            try? rep.representation(using: .png, properties: [:])?.write(to: url, options: .atomic)
             let responder = window.firstResponder
             state["firstResponder"] = responder.map { String(describing: type(of: $0)) } ?? NSNull()
             if let editor = responder as? NSTextView, editor.isFieldEditor {
