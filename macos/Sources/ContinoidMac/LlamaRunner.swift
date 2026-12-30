@@ -47,13 +47,21 @@ final class LlamaRunner: LocalModelRunner {
 
     deinit { unload() }
 
-    func load(path: String) throws {
+    func load(file: FileHandle) throws {
         unload()
         guard let api = Self.backend else { throw LocalModelError.loadFailed }
         self.api = api
         var modelParams = api.model_default_params()
         modelParams.n_gpu_layers = 99
-        guard let loaded = api.model_load_from_file(path, modelParams) else { throw LocalModelError.loadFailed }
+        // Keep using the verified file even if the directory entry is replaced during loading.
+        let descriptor = dup(file.fileDescriptor)
+        guard descriptor >= 0 else { throw LocalModelError.loadFailed }
+        guard let stream = fdopen(descriptor, "rb") else {
+            Darwin.close(descriptor)
+            throw LocalModelError.loadFailed
+        }
+        defer { fclose(stream) }
+        guard let loaded = api.model_load_from_file_ptr(stream, modelParams) else { throw LocalModelError.loadFailed }
         var contextParams = api.context_default_params()
         contextParams.n_ctx = Self.contextTokens
         contextParams.n_batch = Self.contextTokens

@@ -37,6 +37,20 @@ final class CodeModelTests: XCTestCase {
         XCTAssertGreaterThan(api.context_default_params().n_batch, 0)
     }
 
+    func testNativeRunnerAcceptsAnOpenFileAndRejectsNonModelData() throws {
+        guard localCodeModelSupported() else { throw XCTSkip("Requires the llama runtime") }
+        let url = directory.appendingPathComponent("test.gguf")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("synthetic test fixture".utf8).write(to: url)
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        try FileManager.default.removeItem(at: url)
+        XCTAssertThrowsError(try LlamaRunner().load(file: file)) { error in
+            XCTAssertEqual(error as? LocalModelError, .loadFailed)
+        }
+        XCTAssertNoThrow(try file.seek(toOffset: 0))
+    }
+
     @MainActor
     func testUnsupportedSystemDoesNotOfferOrRestoreAModel() async throws {
         let spec = manifest()
@@ -167,7 +181,7 @@ final class CodeModelTests: XCTestCase {
 
     func testReaderUsesTheLocalModel() async {
         let runner = FakeRunner(output: #"{"kind":"otp","code":"482913"}"#)
-        let engine = LocalCodeEngine(modelPath: { "/tmp/model.gguf" }, makeRunner: { runner })
+        let engine = LocalCodeEngine(modelPath: { "/dev/null" }, makeRunner: { runner })
         let text = "OTP is 482913 for txn of INR 2,499.00. Do not share."
         let local = CodeReader(source: LocalCodeSource(engine: engine))
         let outcome = await local.read(text: text, sender: "HDFCBK")
@@ -183,7 +197,7 @@ final class CodeModelTests: XCTestCase {
 
     func testPreferredLocalModelUsesTheGuardAndFallsBackOnlyWhenUnavailable() async {
         let runner = FakeRunner(output: #"{"kind":"otp","code":"482913"}"#)
-        let engine = LocalCodeEngine(modelPath: { "/tmp/model.gguf" }, makeRunner: { runner })
+        let engine = LocalCodeEngine(modelPath: { "/dev/null" }, makeRunner: { runner })
         let text = "Your sign-in code is 482913."
         let cases: [(CodeModelAnswer, CodeReadOutcome)] = [
             (.candidate("482913"), .code("482913")),
@@ -271,23 +285,27 @@ final class CodeModelTests: XCTestCase {
     func testAppleIntelligenceReadsASyntheticSignInCodeWhenAvailable() async throws {
         try XCTSkipUnless(AppleCodeSource.isAvailable, "Requires Apple Intelligence and a ready system model")
         let reader = CodeReader(source: AppleCodeSource(), budget: 15)
-        let outcome = await reader.read(text: "Your Example sign-in code is 482913. It expires in 10 minutes. Ref: 3391.", sender: "Example")
+        let text = "To finish signing in to Example, enter 482913 on the screen. It expires in 10 minutes. Ref: 3391."
+        XCTAssertNil(AppleCodeRules(text).decision, "Exercise the model for implicit wording")
+        let outcome = await reader.read(text: text, sender: "Example")
         XCTAssertEqual(outcome, .code("482913"))
     }
 
     func testAppleIntelligenceAllowsOverlappingReadsWhenAvailable() async throws {
         try XCTSkipUnless(AppleCodeSource.isAvailable, "Requires Apple Intelligence and a ready system model")
-        let reader = CodeReader(source: AppleCodeSource(), budget: 15)
+        let reader = CodeReader(source: AppleCodeSource(modelOnly: true), budget: 15)
         async let first = reader.read(text: CodeModelSample.text, sender: CodeModelSample.sender)
         async let second = reader.read(text: "Use code SAVE50 for 50% off your next order! Valid till 31 Dec.", sender: "SWIGGY")
-        let (sample, promo) = await (first, second)
+        async let third = reader.read(text: "Your Example sign-in code is 872014. It expires in 10 minutes. Ref: 3391.", sender: "Example")
+        let (sample, promo, login) = await (first, second, third)
         XCTAssertEqual(sample, .code(CodeModelSample.expectedCode))
         XCTAssertEqual(promo, .noCode)
+        XCTAssertEqual(login, .code("872014"))
     }
 
     func testAppleIntelligenceReadsSettingsSampleAndIgnoresPromoWhenAvailable() async throws {
         try XCTSkipUnless(AppleCodeSource.isAvailable, "Requires Apple Intelligence and a ready system model")
-        let reader = CodeReader(source: AppleCodeSource())
+        let reader = CodeReader(source: AppleCodeSource(modelOnly: true))
         let sample = await reader.read(text: CodeModelSample.text, sender: CodeModelSample.sender)
         XCTAssertEqual(sample, .code(CodeModelSample.expectedCode))
         let promo = await reader.read(text: "Use code SAVE50 for 50% off your next order! Valid till 31 Dec.", sender: "SWIGGY")
@@ -312,7 +330,7 @@ final class CodeModelTests: XCTestCase {
     func testLocalEngineLoadsOnceAndAnswersThroughTheGuard() async {
         let runner = FakeRunner(output: #"{"kind":"otp","code":"5minMe"}"#)
         var made = 0
-        let engine = LocalCodeEngine(modelPath: { "/tmp/model.gguf" }, makeRunner: { made += 1; return runner })
+        let engine = LocalCodeEngine(modelPath: { "/dev/null" }, makeRunner: { made += 1; return runner })
         let reader = CodeReader(source: LocalCodeSource(engine: engine))
         let first = await reader.read(text: "Delivery in 5 min me aa jayega", sender: nil)
         XCTAssertEqual(first, .noCode, "the guard refuses words joined into a code")
@@ -323,12 +341,12 @@ final class CodeModelTests: XCTestCase {
         XCTAssertTrue(status.loaded)
         XCTAssertEqual(status.loads, 1)
         XCTAssertEqual(made, 1)
-        XCTAssertEqual(runner.loadedPaths, ["/tmp/model.gguf"])
+        XCTAssertEqual(runner.loads, 1)
     }
 
     func testLocalEngineUnloadsAfterIdleAndLoadsAgain() async throws {
         let runner = FakeRunner(output: #"{"kind":"none","code":null}"#)
-        let engine = LocalCodeEngine(idleTimeout: 0.1, modelPath: { "/tmp/model.gguf" }, makeRunner: { runner })
+        let engine = LocalCodeEngine(idleTimeout: 0.1, modelPath: { "/dev/null" }, makeRunner: { runner })
         let first = await engine.timedAnswer(text: "Hello 1234", sender: nil)
         XCTAssertTrue(first.loaded)
         XCTAssertEqual(first.answer, .noCode)
@@ -352,11 +370,11 @@ final class CodeModelTests: XCTestCase {
 
         let broken = FakeRunner(output: "")
         broken.loadError = LocalModelError.loadFailed
-        let failing = LocalCodeEngine(modelPath: { "/tmp/model.gguf" }, makeRunner: { broken })
+        let failing = LocalCodeEngine(modelPath: { "/dev/null" }, makeRunner: { broken })
         let failed = await CodeReader(source: LocalCodeSource(engine: failing)).read(text: "OTP 1234", sender: nil)
         XCTAssertEqual(failed, .fallback(.unavailable))
 
-        let rambling = LocalCodeEngine(modelPath: { "/tmp/model.gguf" }, makeRunner: { FakeRunner(output: "The code is 1234") })
+        let rambling = LocalCodeEngine(modelPath: { "/dev/null" }, makeRunner: { FakeRunner(output: "The code is 1234") })
         let invalid = await CodeReader(source: LocalCodeSource(engine: rambling)).read(text: "OTP 1234", sender: nil)
         XCTAssertEqual(invalid, .fallback(.invalidResponse))
     }
@@ -364,7 +382,7 @@ final class CodeModelTests: XCTestCase {
     func testSlowModelStillFallsBackAtTheBudget() async {
         let runner = FakeRunner(output: #"{"kind":"otp","code":"1234"}"#)
         runner.delay = 1.0
-        let engine = LocalCodeEngine(modelPath: { "/tmp/model.gguf" }, makeRunner: { runner })
+        let engine = LocalCodeEngine(modelPath: { "/dev/null" }, makeRunner: { runner })
         let started = Date()
         let outcome = await CodeReader(source: LocalCodeSource(engine: engine), budget: 0.2).read(text: "OTP 1234", sender: nil)
         XCTAssertEqual(outcome, .fallback(.timeout))
@@ -375,7 +393,7 @@ final class CodeModelTests: XCTestCase {
         let runner = FakeRunner(output: #"{"kind":"otp","code":"1234"}"#)
         let gate = DispatchSemaphore(value: 0)
         runner.firstCompletionGate = gate
-        let engine = LocalCodeEngine(modelPath: { "/tmp/model.gguf" }, makeRunner: { runner })
+        let engine = LocalCodeEngine(modelPath: { "/dev/null" }, makeRunner: { runner })
         let first = Task { await engine.answer(text: "First OTP 1234", sender: nil) }
         let startDeadline = Date().addingTimeInterval(2)
         while runner.prompts.isEmpty, Date() < startDeadline { try await Task.sleep(nanoseconds: 5_000_000) }
@@ -446,6 +464,95 @@ final class CodeModelTests: XCTestCase {
     }
 
     // MARK: Checksum
+
+    @MainActor
+    func testAReplacedModelNeverReachesTheRunnerOnRestoreOrReload() async throws {
+        let (data, sha) = payload()
+        let model = manifest(size: Int64(data.count), sha256: sha)
+        let files = CodeModelFiles(directory: directory)
+        let target = files.model(model.fileName)
+        let installing = store(FakeModelTransport(data: data), manifest: model)
+        installing.start()
+        await waitUntil { installing.installed != nil }
+        let runner = FakeRunner(output: #"{"kind":"none","code":null}"#)
+        let cold = store(FakeModelTransport(data: Data()), manifest: model, runner: runner)
+        let first = await cold.engine.answer(text: "test", sender: nil)
+        XCTAssertEqual(first, .noCode)
+        cold.engine.unload()
+        var wrong = data
+        wrong[wrong.count - 1] ^= 1
+        try wrong.write(to: target, options: .atomic)
+        let second = store(FakeModelTransport(data: Data()), manifest: model)
+        for source in [cold, second] {
+            let refused = await source.engine.answer(text: "test", sender: nil)
+            XCTAssertEqual(refused, .failed(.unavailable))
+            await waitUntil { !source.isReady }
+            XCTAssertNil(source.modelPath)
+            XCTAssertNil(source.installed)
+        }
+        XCTAssertEqual(runner.loads, 1)
+        let status = await second.engine.status()
+        XCTAssertEqual(status.loads, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files.installedRecord.path))
+    }
+
+    @MainActor
+    func testModelDownloadDoesNotWriteThroughLinks() async throws {
+        let (data, sha) = payload()
+        let model = manifest(size: Int64(data.count), sha256: sha)
+        let files = CodeModelFiles(directory: directory)
+        try files.prepare()
+        let victim = directory.appendingPathComponent("keep")
+        let original = Data("unrelated".utf8)
+        try original.write(to: victim)
+        for hardLink in [false, true] {
+            let part = files.partial(model)
+            if hardLink {
+                try FileManager.default.linkItem(at: victim, to: part)
+            } else {
+                try FileManager.default.createSymbolicLink(at: part, withDestinationURL: victim)
+            }
+            XCTAssertThrowsError(try sha256Hex(of: part))
+            do {
+                _ = try await transferCodeModel(manifest: model, offset: Int64(original.count), partial: part,
+                                                transport: FakeModelTransport(data: data), lock: NSLock()) { _ in }
+                XCTFail("Refuse an unsafe resume")
+            } catch {
+                XCTAssertEqual(error as? CodeModelTransferFailure, .disk)
+            }
+            XCTAssertEqual(try Data(contentsOf: victim), original)
+            try FileManager.default.removeItem(at: part)
+        }
+    }
+
+    @MainActor
+    func testModelCleanupRefusesLinkedFoldersAndPreservesDirectoriesAtPartialNames() throws {
+        let files = CodeModelFiles(directory: directory)
+        let manager = FileManager.default
+        let model = manifest()
+        let other = directory.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: other, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: other) }
+        let original = Data("keep".utf8)
+        let part = files.partial(model)
+        let external = other.appendingPathComponent(part.lastPathComponent)
+        try original.write(to: external)
+        try manager.createSymbolicLink(at: directory, withDestinationURL: other)
+        let live = store(FakeModelTransport(data: Data()), manifest: model, space: 0)
+        live.start()
+        XCTAssertEqual(live.download?.state, .failed(.disk))
+        live.cancel()
+        XCTAssertEqual(try Data(contentsOf: external), original)
+
+        try manager.removeItem(at: directory)
+        try files.prepare()
+        try manager.createDirectory(at: part, withIntermediateDirectories: false)
+        let inside = part.appendingPathComponent("keep")
+        try original.write(to: inside)
+        live.start()
+        live.cancel()
+        XCTAssertEqual(try Data(contentsOf: inside), original)
+    }
 
     func testSha256OfAFile() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("continoid-sha-\(UUID().uuidString)")
@@ -846,13 +953,23 @@ final class CodeModelTests: XCTestCase {
 
 // MARK: - Fakes
 
+extension LocalCodeEngine {
+    /// Standalone runner tests use a dummy file. The opt-in benchmark supplies its own GGUF.
+    convenience init(idleTimeout: TimeInterval = LocalCodeEngine.defaultIdleTimeout,
+                     modelPath: @escaping @Sendable () -> String?, makeRunner: @escaping () -> LocalModelRunner) {
+        self.init(idleTimeout: idleTimeout, modelPath: modelPath, openModel: { path in
+            try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+        }, makeRunner: makeRunner)
+    }
+}
+
 final class FakeRunner: LocalModelRunner, @unchecked Sendable {
     var output: String
     var loadError: Error?
     var delay: TimeInterval = 0
     var firstCompletionGate: DispatchSemaphore?
     private let lock = NSLock()
-    private(set) var loadedPaths: [String] = []
+    private(set) var loads = 0
     private var promptLog: [String] = []
     var prompts: [String] { lock.withLock { promptLog } }
     private(set) var unloads = 0
@@ -860,9 +977,9 @@ final class FakeRunner: LocalModelRunner, @unchecked Sendable {
 
     init(output: String) { self.output = output }
 
-    func load(path: String) throws {
+    func load(file: FileHandle) throws {
         if let loadError { throw loadError }
-        loadedPaths.append(path)
+        loads += 1
         loaded = true
     }
 

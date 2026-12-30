@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import Network
 import os
@@ -63,9 +64,19 @@ struct CodeModelFiles: Sendable {
 
     /// Creates the folder (owner only) and keeps it out of Time Machine and other backups.
     func prepare() throws {
-        let manager = FileManager.default
-        try manager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try PairingFile.prepareDirectory(directory)
         try Self.excludeFromBackup(directory)
+    }
+
+    /// Only unlink the leaf, relative to our open directory. A replacement folder
+    /// (either Models itself or a directory at a partial's name) is never traversed.
+    func remove(_ url: URL) {
+        let fd = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return }
+        defer { Darwin.close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == geteuid() else { return }
+        unlinkat(fd, url.lastPathComponent, 0)
     }
 
     static func excludeFromBackup(_ url: URL) throws {
@@ -76,7 +87,10 @@ struct CodeModelFiles: Sendable {
     }
 
     func size(of url: URL) -> Int64? {
-        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_nlink == 1, info.st_uid == geteuid() else { return nil }
+        return info.st_size
     }
 }
 
@@ -246,14 +260,15 @@ func isConnectionLoss(_ error: URLError) -> Bool {
 
 /// Opens the partial file for writing after its first `keeping` bytes (0 starts it again).
 private func openPartial(_ url: URL, keeping: Int64) throws -> FileHandle {
-    let manager = FileManager.default
     do {
-        if keeping == 0 || !manager.fileExists(atPath: url.path) {
-            guard manager.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw CodeModelTransferFailure.disk }
+        // Use the same no-follow, single-link checks as incoming files, before truncating.
+        if keeping == 0, unlink(url.path) != 0 && errno != ENOENT {
+            throw CodeModelTransferFailure.disk
         }
-        let handle = try FileHandle(forWritingTo: url)
+        let handle = try ReceivedPartial.open(url, create: keeping == 0)
+        guard try handle.seekToEnd() >= UInt64(keeping) else { throw CodeModelTransferFailure.disk }
         try handle.truncate(atOffset: UInt64(keeping))
-        try handle.seekToEnd()
+        try handle.seek(toOffset: UInt64(keeping))
         return handle
     } catch {
         throw CodeModelTransferFailure.disk
@@ -262,37 +277,47 @@ private func openPartial(_ url: URL, keeping: Int64) throws -> FileHandle {
 
 /// SHA-256 of a file, read in 1 MB pieces.
 func sha256Hex(of url: URL) throws -> String {
-    let handle = try FileHandle(forReadingFrom: url)
+    let handle = try OwnedFile.open(url, limit: CodeModelManifest.maximumBytes)
     defer { try? handle.close() }
+    return try sha256Hex(of: handle)
+}
+
+private func sha256Hex(of handle: FileHandle) throws -> String {
     var hasher = SHA256()
+    var bytes: Int64 = 0
     while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+        bytes += Int64(chunk.count)
+        guard bytes <= CodeModelManifest.maximumBytes else { throw LocalModelError.loadFailed }
         hasher.update(data: chunk)
     }
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
 }
 
-/// Thread-safe holder for the installed model's path, read by the engine on its own queue.
-final class CodeModelPathBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: String?
+/// A record already matched to a build pin. Hash off the main thread at each cold load,
+/// including restores and reloads after idle. The native reader gets this same open file.
+private final class CodeModelFile: Sendable {
+    let url: URL
+    let record: InstalledCodeModel
 
-    func get() -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return value
+    init(url: URL, record: InstalledCodeModel) {
+        self.url = url
+        self.record = record
     }
 
-    func set(_ path: String?) {
-        lock.lock()
-        value = path
-        lock.unlock()
+    func verified() throws -> FileHandle {
+        let handle = try OwnedFile.open(url, limit: record.size)
+        guard try handle.seekToEnd() == UInt64(record.size) else { throw LocalModelError.loadFailed }
+        try handle.seek(toOffset: 0)
+        guard try sha256Hex(of: handle) == record.sha256 else { throw LocalModelError.loadFailed }
+        try handle.seek(toOffset: 0)
+        return handle
     }
 }
 
 /// Lets the network monitor reach the store without keeping it alive.
 private final class WeakCodeModelStore: @unchecked Sendable {
     weak var store: CodeModelStore?
-    init(_ store: CodeModelStore) { self.store = store }
+    init(_ store: CodeModelStore? = nil) { self.store = store }
 }
 
 @MainActor
@@ -324,7 +349,7 @@ final class CodeModelStore: ObservableObject {
     private let manifestURL: URL?
     private let assetURLPrefix: String
     private let spaceQuery: @Sendable (URL) -> Int64?
-    private let path = CodeModelPathBox()
+    private let modelFile = OSAllocatedUnfairLock<CodeModelFile?>(initialState: nil)
     private var task: Task<Void, Never>?
     private var attempt = UUID()
     private let transferLock = NSLock()
@@ -374,11 +399,23 @@ final class CodeModelStore: ObservableObject {
         self.assetURLPrefix = assetURLPrefix
         self.spaceQuery = spaceQuery
         self.clock = clock
-        let box = path
-        engine = LocalCodeEngine(idleTimeout: idleTimeout, modelPath: { box.get() }, makeRunner: makeRunner)
+        let box = modelFile
+        let owner = WeakCodeModelStore()
+        engine = LocalCodeEngine(idleTimeout: idleTimeout, modelPath: { box.withLock { $0?.url.path } }, openModel: { path in
+            guard let file = box.withLock({ $0 }), file.url.path == path else { throw LocalModelError.loadFailed }
+            do {
+                let handle = try file.verified()
+                guard box.withLock({ $0 === file }) else { throw LocalModelError.loadFailed }
+                return handle
+            } catch {
+                Task { @MainActor in owner.store?.rejectModel(file) }
+                throw error
+            }
+        }, makeRunner: makeRunner)
         let initial = supportsLocalModel && bundledManifest?.isValid(assetURLPrefix: assetURLPrefix) == true ? bundledManifest : nil
         bundled = initial
         manifest = initial
+        owner.store = self
         refreshSystemAvailability()
         // An older system must not resume a download or mark a restored model as runnable.
         // Leave the files intact for a future system upgrade.
@@ -452,7 +489,16 @@ final class CodeModelStore: ObservableObject {
         monitor?.cancel()
     }
 
-    var modelPath: String? { path.get() }
+    var modelPath: String? { modelFile.withLock { $0?.url.path } }
+
+    /// Offer a fresh download on failure. A late result cannot invalidate a replacement.
+    private func rejectModel(_ file: CodeModelFile) {
+        guard modelFile.withLock({ $0 === file }) else { return }
+        modelFile.withLock { $0 = nil }
+        installed = nil
+        justFinished = false
+        files.remove(files.installedRecord)
+    }
 
     /// A newer model than the one on this Mac.
     var update: CodeModelManifest? {
@@ -463,21 +509,24 @@ final class CodeModelStore: ObservableObject {
     // MARK: Restore
 
     private func restore() {
-        if let data = try? Data(contentsOf: files.installedRecord),
+        var info = stat()
+        guard lstat(files.directory.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+              info.st_uid == geteuid() else { return }
+        if let data = OwnedFile.read(files.installedRecord, limit: 16_384),
            let record = try? Self.decoder.decode(InstalledCodeModel.self, from: data),
            record.fileName == CodeModelManifest.fileName(for: record.version),
            files.size(of: files.model(record.fileName)) == record.size {
             if allowsInstalled(record) {
                 installed = record
-                path.set(files.model(record.fileName).path)
+                modelFile.withLock { $0 = CodeModelFile(url: files.model(record.fileName), record: record) }
             } else {
                 // A model this build does not pin (another version, hash or file): never loaded. It is removed, and the
                 // pinned model is offered for download as on a first run.
-                try? FileManager.default.removeItem(at: files.model(record.fileName))
-                try? FileManager.default.removeItem(at: files.installedRecord)
+                files.remove(files.model(record.fileName))
+                files.remove(files.installedRecord)
             }
         }
-        if let data = try? Data(contentsOf: files.downloadRecord),
+        if let data = OwnedFile.read(files.downloadRecord, limit: 32_768),
            let record = try? Self.decoder.decode(CodeModelDownloadRecord.self, from: data),
            record.manifest.isValid(assetURLPrefix: assetURLPrefix), allows(record.manifest) {
             manifest = CodeModelManifest.newest(manifest, record.manifest)
@@ -498,7 +547,8 @@ final class CodeModelStore: ObservableObject {
             return
         }
         cancelTask()
-        removePartials(except: nil)
+        // Only discard partials belonging to a known model.
+        for model in pinned + [manifest] { files.remove(files.partial(model)) }
         checksumFailures = 0
         restarts = 0
         download = CodeModelDownload(manifest: manifest, received: 0, state: .paused)
@@ -578,8 +628,8 @@ final class CodeModelStore: ObservableObject {
     /// Stops and deletes what was downloaded so far.
     func cancel() {
         cancelTask()
-        if let manifest = download?.manifest { try? FileManager.default.removeItem(at: files.partial(manifest)) }
-        try? FileManager.default.removeItem(at: files.downloadRecord)
+        if let manifest = download?.manifest { files.remove(files.partial(manifest)) }
+        files.remove(files.downloadRecord)
         download = nil
         stopMonitor()
     }
@@ -625,7 +675,7 @@ final class CodeModelStore: ObservableObject {
         task = nil
         switch failure {
         case .restart, .tooLarge:
-            try? FileManager.default.removeItem(at: files.partial(manifest))
+            files.remove(files.partial(manifest))
             current.received = 0
             restarts += 1
             guard restarts <= 2 else {
@@ -678,7 +728,7 @@ final class CodeModelStore: ObservableObject {
         task = nil
         let partial = files.partial(manifest)
         guard digest == manifest.sha256, files.size(of: partial) == manifest.size else {
-            try? FileManager.default.removeItem(at: partial)
+            files.remove(partial)
             checksumFailures += 1
             current.received = 0
             if checksumFailures < 2 {
@@ -689,13 +739,13 @@ final class CodeModelStore: ObservableObject {
             } else {
                 current.state = .failed(.checksum)
                 download = current
-                try? FileManager.default.removeItem(at: files.downloadRecord)
+                files.remove(files.downloadRecord)
             }
             return
         }
         do {
             try installVerifiedModel(manifest, from: partial)
-            try? FileManager.default.removeItem(at: files.downloadRecord)
+            files.remove(files.downloadRecord)
             download = nil
             checksumFailures = 0
             testResult = nil
@@ -712,24 +762,17 @@ final class CodeModelStore: ObservableObject {
 
     private func installVerifiedModel(_ manifest: CodeModelManifest, from source: URL) throws {
         let target = files.model(manifest.fileName)
-        let manager = FileManager.default
-        if source != target {
-            if manager.fileExists(atPath: target.path) {
-                _ = try manager.replaceItemAt(target, withItemAt: source)
-            } else {
-                try manager.moveItem(at: source, to: target)
-            }
-        }
+        guard rename(source.path, target.path) == 0 else { throw CodeModelTransferFailure.disk }
         try? CodeModelFiles.excludeFromBackup(target)
         let record = InstalledCodeModel(version: manifest.version, name: manifest.name, size: manifest.size, sha256: manifest.sha256,
                                         fileName: manifest.fileName, installedAt: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)))
         try Self.encoder.encode(record).write(to: files.installedRecord, options: .atomic)
         let previous = installed
         installed = record
-        path.set(target.path)
+        modelFile.withLock { $0 = CodeModelFile(url: target, record: record) }
         engine.unload()
         if let previous, previous.fileName != record.fileName {
-            try? manager.removeItem(at: files.model(previous.fileName))
+            files.remove(files.model(previous.fileName))
         }
     }
 
@@ -737,10 +780,10 @@ final class CodeModelStore: ObservableObject {
     func remove() {
         cancel()
         engine.unload()
-        if let installed { try? FileManager.default.removeItem(at: files.model(installed.fileName)) }
-        try? FileManager.default.removeItem(at: files.installedRecord)
+        if let installed { files.remove(files.model(installed.fileName)) }
+        files.remove(files.installedRecord)
         installed = nil
-        path.set(nil)
+        modelFile.withLock { $0 = nil }
         testResult = nil
         justFinished = false
     }
@@ -761,6 +804,7 @@ final class CodeModelStore: ObservableObject {
         testResult = nil
         let loaded = OSAllocatedUnfairLock(initialState: false)
         var source = localSource
+        if useAppleIntelligence { source.preferred = AppleCodeSource(modelOnly: true) }
         source.onLocalAnswer = { timed in loaded.withLock { $0 = timed.loaded } }
         let reader = CodeReader(source: source)
         let availability = systemAvailability
@@ -827,14 +871,6 @@ final class CodeModelStore: ObservableObject {
         // Wait only for an in-progress file write, so the cancelled attempt cannot recreate or alter a partial.
         transferLock.withLock {}
         task = nil
-    }
-
-    private func removePartials(except keep: URL?) {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: files.directory.path)) ?? []
-        for name in names where name.hasSuffix(".part") {
-            let url = files.directory.appendingPathComponent(name)
-            if url != keep { try? FileManager.default.removeItem(at: url) }
-        }
     }
 
     private func writeRecord(_ manifest: CodeModelManifest, userPaused: Bool) {

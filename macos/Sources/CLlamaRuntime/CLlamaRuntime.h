@@ -8,7 +8,7 @@
     X(log_set) \
     X(backend_init) \
     X(model_default_params) \
-    X(model_load_from_file) \
+    X(model_load_from_file_ptr) \
     X(model_free) \
     X(context_default_params) \
     X(init_from_model) \

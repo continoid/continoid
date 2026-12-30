@@ -235,7 +235,7 @@ enum CodeModelPrompt {
 /// Runs one model in-process. LlamaRunner is the real one; tests use a fake. Only ever used on the
 /// engine's own queue.
 protocol LocalModelRunner: AnyObject {
-    func load(path: String) throws
+    func load(file: FileHandle) throws
     /// One greedy completion for one user message.
     func complete(user: String, maxTokens: Int) throws -> String
     func unload()
@@ -256,6 +256,7 @@ final class LocalCodeEngine: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.continoid.app.code-model", qos: .userInitiated)
     private let makeRunner: () -> LocalModelRunner
     private let modelPath: @Sendable () -> String?
+    private let openModel: (String) throws -> FileHandle
     private let idleTimeout: TimeInterval
     // Queue-confined state.
     private var runner: LocalModelRunner?
@@ -265,9 +266,11 @@ final class LocalCodeEngine: @unchecked Sendable {
 
     init(idleTimeout: TimeInterval = LocalCodeEngine.defaultIdleTimeout,
          modelPath: @escaping @Sendable () -> String?,
+         openModel: @escaping (String) throws -> FileHandle,
          makeRunner: @escaping () -> LocalModelRunner) {
         self.idleTimeout = idleTimeout
         self.modelPath = modelPath
+        self.openModel = openModel
         self.makeRunner = makeRunner
     }
 
@@ -325,8 +328,10 @@ final class LocalCodeEngine: @unchecked Sendable {
         do {
             if runner == nil || loadedPath != path {
                 unloadNow()
+                let file = try openModel(path)
+                defer { try? file.close() }
                 let fresh = makeRunner()
-                try fresh.load(path: path)
+                try fresh.load(file: file)
                 runner = fresh
                 loadedPath = path
                 loadCount += 1
