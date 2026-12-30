@@ -170,6 +170,12 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="continoid" android:host="lan-pair" />
             </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="continoid.github.io" android:path="/pair/" />
+            </intent-filter>
         </activity>
         <!-- Agent devices: Send on "<agent> wants your clipboard" reads the clipboard in the front for a moment. -->
         <activity

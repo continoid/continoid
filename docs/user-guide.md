@@ -94,6 +94,11 @@ approving. If the Mac’s pairing timer expires while you install, press **Allow
 more minutes** on the Mac. You can also use the installer link to update an already paired phone.
 Android checks the installed app’s signing identity and asks before installing.
 
+If Continoid is already installed on Android, turn on **Open Continoid directly on Android** in
+the Mac’s QR window before scanning. Android can open the confirmation screen directly using
+the verified link. If a browser opens instead, tap **Open local pairing page**. For setup without
+internet access, leave the switch off. Both methods still require the six-digit code check.
+
 
 ## Settings on both devices
 
@@ -117,6 +122,8 @@ The list includes paired devices even when they are offline.
 **Find device and Ping** now control incoming sounds. To ring your phone from the Mac,
 allow **Find device** for that Mac on the phone. You can leave it off on the Mac.
 Turning it off on the phone stops a ring in progress. **Ping** plays one short sound.
+On the Mac, set **Keyboard shortcut** under **Settings > Device > Ping**.
+It pings the device selected in the menu bar panel.
 
 ## Send the clipboard and files
 

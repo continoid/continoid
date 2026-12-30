@@ -4,6 +4,11 @@ Continoid publishes a signed Android APK, macOS DMG and ZIP packages for Apple s
 
 ## Android signing
 
+The verified Android pairing link uses the website repository's `.well-known/assetlinks.json`.
+Publish it with `/pair/` before shipping the app link, and keep the package name and public signing
+certificate fingerprint in sync with `continoid-edition.properties`. Android verifies the release
+certificate, so use a release-signed APK to test automatic opening on a phone.
+
 Create one long-lived release keystore (`keytool`) and keep offline backups. Every APK update must be signed with the same key:
 
 ```sh

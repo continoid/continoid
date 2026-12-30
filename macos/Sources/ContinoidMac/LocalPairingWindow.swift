@@ -26,6 +26,18 @@ final class LocalPairingPage: ObservableObject {
         self.installer = installer
     }
 
+    var appLink: URL? {
+        guard let deviceID, let localPort = url?.port, let expiresAt else { return nil }
+        let expires = Int(expiresAt.timeIntervalSince1970)
+        // The fragment stays on the phone. The browser can use the last two fields to open the LAN installer page.
+        var link = URLComponents()
+        link.scheme = "https"
+        link.host = "continoid.github.io"
+        link.path = "/pair/"
+        link.fragment = "\(host):\(TestInstance.listeningPort):\(deviceID):\(expires):\(localPort):\(token)"
+        return link.url
+    }
+
     static func preferredHost() -> String? {
         let names = localInterfaceNames()
         let addresses = localIPv4Networks().compactMap { network -> String? in
@@ -305,6 +317,7 @@ final class LocalPairingWindow: NSObject, NSWindowDelegate {
 private struct LocalPairingView: View {
     @ObservedObject var page: LocalPairingPage
     @ObservedObject var pairing: PairingCoordinator
+    @State private var openDirectly = false
 
     var body: some View {
         BrandRoot(reduceMotion: false) {
@@ -324,14 +337,20 @@ private struct LocalPairingView: View {
     @ViewBuilder private var qrContent: some View {
         VStack(spacing: 14) {
             if let url = page.url {
-                if let image = QRCodeImage.make(for: url) {
+                let appLink = openDirectly ? page.appLink : nil
+                if let image = QRCodeImage.make(for: appLink ?? url) {
                     Image(nsImage: image).interpolation(.none).resizable().frame(width: 200, height: 200)
                         .accessibilityLabel(L10n.text("localPair.title", fallback: "Pair with a QR code"))
                 }
-                Text(L10n.text("localPair.instructions", fallback: "Scan with your device’s camera. Open Continoid and check that the six-digit code matches."))
+                Text(appLink == nil
+                     ? L10n.text("localPair.instructions", fallback: "Scan with your device’s camera. Open Continoid and check that the six-digit code matches.")
+                     : L10n.text("localPair.directInstructions", fallback: "If Continoid is installed, scan with your device’s camera to open it. Check that the six-digit code matches."))
                     .fixedSize(horizontal: false, vertical: true)
-                Text(url.absoluteString).font(.caption.monospaced()).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                if appLink == nil {
+                    Text(url.absoluteString).font(.caption.monospaced()).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Toggle(L10n.text("localPair.openDirectly", fallback: "Open Continoid directly on Android"), isOn: $openDirectly)
                 if let deadline = page.expiresAt {
                     QRCountdown(deadline: deadline)
                 }

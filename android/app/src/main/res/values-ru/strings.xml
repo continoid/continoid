@@ -1362,6 +1362,7 @@
     <string name="local_pair_title">Подключить Mac</string>
     <string name="local_pair_detail">Подключение к Mac по адресу %1$s. Подтвердите сопряжение, только если шестизначный код совпадает на обоих устройствах.</string>
     <string name="local_pair_start">Подключить</string>
+    <string name="local_pair_expired">Срок действия ссылки истёк. Создайте новый QR-код на Mac.</string>
     <string name="route_usb">USB</string>
     <string name="pair_usb_mac">Mac через USB</string>
 </resources>

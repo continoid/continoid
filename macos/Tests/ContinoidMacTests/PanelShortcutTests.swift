@@ -119,6 +119,24 @@ final class PanelShortcutTests: XCTestCase {
         XCTAssertTrue(instructed)
     }
 
+    @MainActor func testPingUsesTheConfiguredShortcutAndExistingAction() {
+        XCTAssertEqual(ShortcutAction.ping.defaultKey, "Off")
+        var model = phone
+        model.shortcutKeys[.ping] = "G"
+        model.shortcutShift = true
+        var actions = PanelActions()
+        var sent = false
+        actions.ping = { sent = true }
+
+        let item = PanelCommands(model: model, actions: actions, trayCount: 0, glance: nil,
+                                 toggleGlance: { _ in }).item(.ping)
+        XCTAssertTrue(item.enabled)
+        XCTAssertEqual(item.key, "g")
+        XCTAssertEqual(item.modifiers, [.control, .option, .shift])
+        item.action()
+        XCTAssertTrue(sent)
+    }
+
     @MainActor func testSilenceControlsDistinguishDndFromIndependentRingerModes() throws {
         var model = phone
         model.phoneQuietAvailability = ["phone": .ready]

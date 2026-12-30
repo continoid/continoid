@@ -3,6 +3,7 @@ package dev.continoid.android
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.AlertDialog
@@ -10,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.res.stringResource
 import dev.continoid.android.ui.theme.ContinoidTheme
+import java.time.Instant
 import java.util.UUID
 
 /** A browser QR link starts the ordinary LAN pairing only after the person approves. */
@@ -30,9 +32,13 @@ class LocalPairingActivity : ComponentActivity() {
                     text = { Text(stringResource(R.string.local_pair_detail, target.address)) },
                     confirmButton = {
                         TextButton(onClick = {
-                            app.enableContinoid()
-                            app.pairing.pairFromQr(target)
-                            startActivity(Intent(this, MainActivity::class.java))
+                            if (target.hasExpired()) {
+                                Toast.makeText(this, R.string.local_pair_expired, Toast.LENGTH_LONG).show()
+                            } else {
+                                app.enableContinoid()
+                                app.pairing.pairFromQr(target)
+                                startActivity(Intent(this, MainActivity::class.java))
+                            }
                             finish()
                         }) { Text(stringResource(R.string.local_pair_start)) }
                     },
@@ -43,19 +49,33 @@ class LocalPairingActivity : ComponentActivity() {
     }
 }
 
-internal data class LocalPairingTarget(val address: String, val port: Int, val device: String) {
+internal data class LocalPairingTarget(val address: String, val port: Int, val device: String, private val expiresAt: Long? = null) {
+    fun hasExpired(now: Long = Instant.now().epochSecond): Boolean = expiresAt?.let { it <= now } ?: false
+
     companion object {
-        fun decode(uri: Uri?): LocalPairingTarget? {
+        private val appLinkPayload = Regex("""([0-9.]{7,15}):([0-9]{4,5}):([0-9a-fA-F-]{36}):([0-9]{1,12}):[0-9]{4,5}:[0-9a-f]{32}""")
+
+        fun decode(uri: Uri?, now: Long = Instant.now().epochSecond): LocalPairingTarget? {
+            if (uri?.scheme == "https") {
+                if (uri.encodedAuthority != "continoid.github.io" || uri.encodedPath != "/pair/" || uri.encodedQuery != null) return null
+                val payload = appLinkPayload.matchEntire(uri.encodedFragment.orEmpty()) ?: return null
+                val (host, port, device, expires) = payload.destructured
+                return validated(host, port, device, expires.toLong())?.takeUnless { it.hasExpired(now) }
+            }
             if (uri?.scheme != "continoid" || uri.authority != "lan-pair") return null
-            val host = uri.getQueryParameter("host") ?: return null
+            return validated(uri.getQueryParameter("host"), uri.getQueryParameter("port"), uri.getQueryParameter("device"))
+        }
+
+        private fun validated(host: String?, portText: String?, device: String?, expiresAt: Long? = null): LocalPairingTarget? {
+            if (host == null || device == null) return null
             val ip = host.split('.').map { it.toIntOrNull() ?: return null }
             if (ip.size != 4 || ip.any { it !in 0..255 } || host != ip.joinToString(".")) return null
             val local = ip[0] == 10 || (ip[0] == 172 && ip[1] in 16..31) || (ip[0] == 192 && ip[1] == 168)
             if (!local) return null
-            val port = uri.getQueryParameter("port")?.toIntOrNull()?.takeIf { it in 1024..65535 } ?: return null
-            val device = uri.getQueryParameter("device") ?: return null
-            if (runCatching { UUID.fromString(device).toString() }.getOrNull() != device.lowercase()) return null
-            return LocalPairingTarget(host, port, device.lowercase())
+            val port = portText?.toIntOrNull()?.takeIf { it in 1024..65535 } ?: return null
+            val normalizedDevice = device.lowercase()
+            if (runCatching { UUID.fromString(device).toString() }.getOrNull() != normalizedDevice) return null
+            return LocalPairingTarget(host, port, normalizedDevice, expiresAt)
         }
     }
 }

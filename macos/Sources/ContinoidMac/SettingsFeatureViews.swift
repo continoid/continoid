@@ -65,26 +65,34 @@ struct ShortcutsCard: View {
     let only: [ShortcutAction]
 
     var body: some View {
-        let prefix = ShortcutSettings.prefix(shift: model.shortcutShift)
         SettingsCard(title: L10n.text("settings.shortcut", fallback: "Keyboard shortcut"),
                      footnote: model.shortcutError) {
             ForEach(Array(only.enumerated()), id: \.element) { index, action in
-                SettingsRow(title: action.displayTitle, divider: index > 0) {
-                    ChoiceButton(value: shortcutLabel(action)) {
-                        [PopUpMenuItem(title: L10n.text("shortcut.off", fallback: "Off"), checked: key(action) == "Off") { actions.setShortcut(action, "Off") }]
-                            + ShortcutSettings.keys.map { entry in
-                                PopUpMenuItem(title: prefix + entry.0, checked: key(action) == entry.0) { actions.setShortcut(action, entry.0) }
-                            }
-                    }
-                }
+                ShortcutSettingRow(action: action, model: model, actions: actions, divider: index > 0)
             }
         }
     }
+}
 
-    private func key(_ action: ShortcutAction) -> String { model.shortcutKeys[action] ?? "Off" }
+struct ShortcutSettingRow: View {
+    let action: ShortcutAction
+    let model: SettingsModel
+    let actions: SettingsActions
+    var divider = true
 
-    private func shortcutLabel(_ action: ShortcutAction) -> String {
-        ShortcutSettings.label(for: key(action), shift: model.shortcutShift) ?? L10n.text("shortcut.off", fallback: "Off")
+    var body: some View {
+        let key = model.shortcutKeys[action] ?? "Off"
+        let off = L10n.text("shortcut.off", fallback: "Off")
+        let label = ShortcutSettings.label(for: key, shift: model.shortcutShift) ?? off
+        let prefix = ShortcutSettings.prefix(shift: model.shortcutShift)
+        SettingsRow(title: action.displayTitle, divider: divider) {
+            ChoiceButton(value: label) {
+                [PopUpMenuItem(title: off, checked: key == "Off") { actions.setShortcut(action, "Off") }]
+                    + ShortcutSettings.keys.map { letter, _ in
+                        PopUpMenuItem(title: prefix + letter, checked: key == letter) { actions.setShortcut(action, letter) }
+                    }
+            }
+        }
     }
 }
 
@@ -94,6 +102,7 @@ extension ShortcutAction {
         case .clipboard: L10n.text("shortcut.clipboard", fallback: "Send clipboard")
         case .call: L10n.text("shortcut.call", fallback: "Call the copied number")
         case .link: L10n.text("shortcut.link", fallback: "Send the copied link")
+        case .ping: L10n.text("settings.shortcut", fallback: "Keyboard shortcut")
         }
     }
 }

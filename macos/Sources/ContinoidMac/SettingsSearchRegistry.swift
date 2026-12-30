@@ -317,6 +317,7 @@ enum SettingsSearchRegistry {
                 L10n.text("settings.links.openRightAway.detail", fallback: "Links shared from other devices open in the browser. Turn this off to keep them in Continoid's menu bar."),
                 ["url", "browser", "ссылки"]),
             feature(.ping, .media, .ping, section: quickActions, ping),
+            row("media.shortcutPing", .ping, section: quickActions, ShortcutAction.ping.displayTitle, nil, shortcut + ping),
             feature(.findDevice, .media, .find, section: quickActions, find),
             feature(.battery, .media, .battery, section: quickActions, battery),
             row("media.browsers", .links, BrowserSupportText.title, BrowserSupportText.detail, browsers),

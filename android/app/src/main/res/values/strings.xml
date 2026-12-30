@@ -1289,6 +1289,7 @@
     <string name="local_pair_title">Pair with a Mac</string>
     <string name="local_pair_detail">Connect to the Mac at %1$s. Approve only if both devices show the same six-digit code.</string>
     <string name="local_pair_start">Pair</string>
+    <string name="local_pair_expired">This pairing link expired. Generate a new QR code on your Mac.</string>
     <string name="route_usb">USB</string>
     <string name="pair_usb_mac">Mac via USB</string>
 </resources>

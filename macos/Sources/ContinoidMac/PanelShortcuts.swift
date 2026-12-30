@@ -234,7 +234,8 @@ struct PanelCommands {
                            help: L10n.text("quick.find.help", fallback: "Ring the device until you stop it"), action: actions.find)
         case .ping:
             return command(enabled: model.available.contains(.ping),
-                           help: L10n.text("quick.ping.help", fallback: "Play a short alert on another device"), action: actions.ping)
+                           help: L10n.text("quick.ping.help", fallback: "Play a short alert on another device"),
+                           shortcutAction: .ping, action: actions.ping)
         case .dnd, .silence:
             if let name = model.connectedName, let instructions = model.targetQuietAvailability?.instructions(for: name) {
                 return command(help: instructions) { actions.showPhoneQuietInstructions(instructions) }

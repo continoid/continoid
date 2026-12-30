@@ -982,6 +982,7 @@ final class PairingCoordinator: ObservableObject {
             case .clipboard: self?.sendClipboard()
             case .call: self?.sendCallFromClipboard()
             case .link: self?.quickActions.sendClipboardLink()
+            case .ping: self?.sendPing()
             }
         }
         shortcuts.register()

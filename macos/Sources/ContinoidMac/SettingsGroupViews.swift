@@ -52,7 +52,7 @@ struct SettingsCardView: View {
         case .tailscale: TailscaleSetupCard(display: model.tailscaleSetup, actions: actions, pairingFlow: model.pairingFlow)
         case .battery: BatteryCard(model: model, actions: actions)
         case .find: SimpleFeatureCard(card: .find, feature: .findDevice, model: model, actions: actions)
-        case .ping: SimpleFeatureCard(card: .ping, feature: .ping, model: model, actions: actions)
+        case .ping: SimpleFeatureCard(card: .ping, feature: .ping, model: model, actions: actions, shortcut: .ping)
         case .clipboard: ClipboardCard(model: model, actions: actions)
         case .files: FilesCard(model: model, actions: actions)
         case .media: MediaCard(model: model, actions: actions)
@@ -112,18 +112,23 @@ struct FeatureSyncLine: View {
     }
 }
 
-/// A feature with nothing but its switch and its devices (Find device and Ping).
+/// The Find device and Ping settings, including their per-device permissions.
 struct SimpleFeatureCard: View {
     let card: SettingsCardID
     let feature: ContinoidFeature
     let model: SettingsModel
     let actions: SettingsActions
+    var shortcut: ShortcutAction?
 
     var body: some View {
-        FeatureCard(card: card, toggle: featureToggle(feature, model, actions), info: feature.subtitle) {
+        FeatureCard(card: card, toggle: featureToggle(feature, model, actions), info: feature.subtitle,
+                    footnote: shortcut == nil ? nil : model.shortcutError) {
             FeatureSyncLine(feature: feature, model: model, actions: actions)
             if model.showsDeviceChoices {
                 DeviceChoicesRow(feature: card.title, chips: DeviceChoices.feature(feature, model, actions))
+            }
+            if let shortcut {
+                ShortcutSettingRow(action: shortcut, model: model, actions: actions)
             }
         }
     }

@@ -3,7 +3,7 @@ import Carbon
 import SwiftUI
 
 enum ShortcutAction: String, CaseIterable, Identifiable {
-    case clipboard, call, link
+    case clipboard, call, link, ping
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
     var defaultKey: String { switch self { case .clipboard: "C"; case .call: "P"; default: "Off" } }

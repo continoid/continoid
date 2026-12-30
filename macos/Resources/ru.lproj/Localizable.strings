@@ -2267,6 +2267,8 @@
 "localPair.title" = "Подключить по QR-коду";
 "localPair.noNetwork" = "Подключите Mac к локальной сети IPv4 для сопряжения по QR-коду.";
 "localPair.instructions" = "Отсканируйте код камерой устройства. Откройте Continoid и проверьте шестизначный код.";
+"localPair.openDirectly" = "Открывать Continoid сразу на Android";
+"localPair.directInstructions" = "Если Continoid уже установлен, отсканируйте QR-код камерой устройства, чтобы открыть приложение. Проверьте, что шестизначные коды совпадают.";
 "localPair.allow" = "Разрешить сопряжение ещё на две минуты";
 "localPair.noInstaller" = "Сначала установите Continoid на устройство.";
 "localPair.closed" = "Локальная страница закрыта. Откройте это окно ещё раз, чтобы получить новый код.";

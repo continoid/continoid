@@ -2267,6 +2267,8 @@
 "localPair.title" = "Pair with a QR code";
 "localPair.noNetwork" = "Connect this Mac to a local IPv4 network to pair by QR code.";
 "localPair.instructions" = "Scan with your device’s camera. Open Continoid and check that the six-digit code matches.";
+"localPair.openDirectly" = "Open Continoid directly on Android";
+"localPair.directInstructions" = "If Continoid is installed, scan with your device’s camera to open it. Check that the six-digit code matches.";
 "localPair.allow" = "Allow pairing for two more minutes";
 "localPair.noInstaller" = "Install Continoid on the device first to use this QR code.";
 "localPair.closed" = "The local pairing page closed. Open this window again to get a new code.";
