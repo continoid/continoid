@@ -10,7 +10,9 @@ final class NativeAppearanceTests: XCTestCase {
     private func mount<V: View>(_ content: V, size: CGSize, dark: Bool, name: String,
                                 type: NSWindow.Type = SettingsWindow.self,
                                 style: NSWindow.StyleMask? = nil,
-                                unifiedToolbar: Bool = false, inspect: (NSView) throws -> Void) throws {
+                                unifiedToolbar: Bool = false,
+                                configure: (NSWindow) -> Void = { _ in },
+                                inspect: (NSView) throws -> Void) throws {
         _ = NSApplication.shared
         let host = NSHostingController(rootView: BrandRoot(reduceMotion: true) { content })
         host.sizingOptions = []
@@ -19,6 +21,7 @@ final class NativeAppearanceTests: XCTestCase {
                                                  unifiedToolbar: unifiedToolbar)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        configure(window)
         // Capture from the view hierarchy, even when PNG export is enabled.
         // Never activate the test app or bring a visible window over the user's work.
         prepareInvisibleTestWindow(window)
@@ -275,11 +278,43 @@ final class NativeAppearanceTests: XCTestCase {
             if multiple {
                 tray.items = [TrayItem(id: "1", kind: .folder, name: "Receipts", size: 64000, addedAt: Date())]
             }
-            try mount(TrayView(state: tray, actions: TrayActions()), size: CGSize(width: TrayView.width, height: 300),
+            var actions = TrayActions()
+            var addCount = 0
+            var clearCount = 0
+            actions.addFiles = { addCount += 1 }
+            actions.clear = { clearCount += 1 }
+            var trayToolbar: TrayToolbar?
+            try mount(TrayView(state: tray, actions: actions), size: CGSize(width: TrayView.width, height: 300),
                       dark: !multiple, name: "tray", type: StatusPanel.self, style: TrayView.windowStyle,
-                      unifiedToolbar: true) { view in
+                      unifiedToolbar: true, configure: { window in
+                let toolbar = TrayToolbar(window: window, actions: actions)
+                toolbar.update(tray)
+                trayToolbar = toolbar
+            }) { view in
                 try check(view, title: TrayView.windowTitle)
                 XCTAssertTrue(view.window?.styleMask.contains(.nonactivatingPanel) == true)
+                let toolbar = try XCTUnwrap(view.window?.toolbar)
+                XCTAssertEqual(toolbar.items.map(\.label), multiple ? [TrayView.clearTitle, TrayView.addFilesTitle] : [TrayView.addFilesTitle])
+                let addFiles = try XCTUnwrap(toolbar.items.last)
+                XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(addFiles.action), to: addFiles.target, from: addFiles))
+                XCTAssertEqual(addCount, 1)
+                if multiple {
+                    let clear = try XCTUnwrap(toolbar.items.first)
+                    let clearAction = try XCTUnwrap(clear.action)
+                    XCTAssertTrue(NSApp.sendAction(clearAction, to: clear.target, from: clear))
+                    XCTAssertEqual(clearCount, 1)
+
+                    var pending = tray
+                    pending.preparing = true
+                    trayToolbar?.update(pending)
+                    XCTAssertFalse(clear.isEnabled)
+                    XCTAssertTrue(NSApp.sendAction(clearAction, to: clear.target, from: clear))
+                    XCTAssertEqual(clearCount, 1)
+                    trayToolbar?.update(TrayViewState())
+                    XCTAssertEqual(toolbar.items.map(\.label), [TrayView.addFilesTitle])
+                    trayToolbar?.update(tray)
+                    XCTAssertEqual(toolbar.items.map(\.label), [TrayView.clearTitle, TrayView.addFilesTitle])
+                }
             }
         }
     }
