@@ -4,6 +4,9 @@
 > examples. Connect away from home now defaults to off, and Tailscale works independently of that switch.
 > For Continoid's current service configuration, see [the deployment guide](connect-anywhere-deploy.md).
 
+The 1.0.7 draft bounds transport queues, signalling payloads and rendezvous work per connection.
+The later development core also checks saved direct addresses before dialling. See
+[learned addresses](#45-learned-addresses) and the [changelog](../CHANGELOG.md#unreleased).
 
 Status: architecture spec for Continoid, 2026-10-25. **Phase 1 is built (2026-10-27,
 branch `continoid/connect-anywhere`) and not deployed**: see [Phase 1 as built](#phase-1-as-built-2026-10-27)
@@ -111,7 +114,7 @@ pairing, settings sync, calmer reconnects) and fitted to it:
 - **Keep-alives.** Tunnel heartbeats every 25 s (75 s timeout), ICE checks every 15 s once
   connected, the presence socket's adaptive keep-alive (60 s up to 270 s).
 - **Test hooks.** Debug Mac builds with `ContinoidTestInstance` in Info.plist run as a separate
-  instance (own bundle ID, support folder and port) driven by files in `/tmp/<bundle id>-control/`.
+  instance (own bundle ID, support folder and port) driven by files in `$TMPDIR/<bundle id>-control/`.
   Release builds compile none of it.
 
 Live test through the public servers (connect.example.invalid and relay-sg; Mac test instance on the
@@ -351,6 +354,12 @@ After authentication, and whenever its interfaces change, each side sends an enc
 The network fingerprint is built from the default gateway, the DNS servers, the IPv6 /64 prefix
 and the transport type, all from Android `LinkProperties` or macOS `NWPath`. It never uses the
 Wi-Fi name: on Android the SSID needs location permission, which Continoid does not request.
+
+Before a direct dial, the shared core checks the IP literal and its declared kind again, including
+records restored from disk. `lan` accepts private IPv4 and unique local IPv6 outside Tailscale.
+`vpn` accepts private subnets used by tunnel interfaces, CGNAT and Tailscale. The existing `public6`
+kind covers global IPv6 and public IPv4 on servers. The check normalizes IPv4-mapped IPv6 first.
+It cannot establish which network an address was learned on.
 
 How entries change:
 

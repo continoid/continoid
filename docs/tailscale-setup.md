@@ -45,6 +45,10 @@ the device, choose **Trust as my device** in its Continoid settings, then choose
 what to share. A Tailscale sign-in never bypasses Continoid's code comparison or
 per-device permissions. Servers retain their separate grant controls.
 
+Since 1.0.6, Android reconnects to saved tailnet addresses through the active tailnet VPN,
+including over mobile data. When network access returns, Continoid retries. Keep Tailscale
+connected on both devices for this route.
+
 ## If the device does not appear
 
 - Check Tailscale is connected on both devices and both belong to the same

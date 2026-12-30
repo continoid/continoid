@@ -129,6 +129,7 @@ pub struct Learned {
 
 struct Peer {
     cfg: PeerConfig,
+    targets: Vec<(SocketAddr, Route, Option<String>)>,
     secret: [u8; 32],
     sig_key: [u8; 32],
     next_attempt: Instant,
@@ -649,16 +650,28 @@ impl Node {
         {
             let mut peers = self.peers.lock().unwrap();
             let mut next = HashMap::new();
-            for cfg in list {
+            for mut cfg in list {
                 let secret: [u8; 32] = b64::std_decode(&cfg.pair_secret).and_then(|s| s.try_into().ok()).ok_or("pairSecret must be 32 bytes")?;
                 if cfg.side > 1 {
                     return Err("side must be 0 or 1".into());
                 }
                 let previous = peers.remove(&cfg.id);
+                // Both apps can restore older peer-supplied records. Validate once at the
+                // shared boundary, before even deciding whether the peer is reachable.
+                let targets: Vec<_> = std::mem::take(&mut cfg.addresses)
+                    .into_iter()
+                    .filter_map(|a| {
+                        let (addr, route) = addrs::learned_target(&a.a, a.p, &a.kind)?;
+                        let vpn = a.vpn.filter(|v| route == Route::Vpn && (v == "other"
+                            || (v == "tailscale" && (addrs::is_tailscale(addr.ip()) || addrs::is_cgnat(addr.ip())))));
+                        Some((addr, route, vpn))
+                    })
+                    .take(16)
+                    .collect();
                 // A peer that just dropped, or is new to this process, is raced at once. Only when one of its LAN
                 // addresses is on this network does the app's own LAN connection get a short head start, so a
                 // working LAN is not raced onto the relay (happy eyeballs, docs/connect-anywhere-latency.md).
-                let head_start = if relay_only || !cfg.addresses.iter().any(|a| a.kind == "lan" && a.a.parse().map(addrs::on_link).unwrap_or(false)) {
+                let head_start = if relay_only || !targets.iter().any(|(a, route, _)| *route == Route::Lan && addrs::on_link(a.ip())) {
                     Duration::ZERO
                 } else {
                     LAN_HEAD_START
@@ -672,7 +685,7 @@ impl Node {
                     now_connected.push(cfg.id.clone());
                 }
                 let sig_key = if cfg.invite { derive::invite_sig_key(&secret) } else { derive::sig_key(&secret) };
-                next.insert(cfg.id.clone(), Peer { sig_key, secret, cfg, next_attempt, failures });
+                next.insert(cfg.id.clone(), Peer { sig_key, secret, cfg, targets, next_attempt, failures });
             }
             *peers = next;
         }
@@ -704,7 +717,7 @@ impl Node {
             peers
                 .values()
                 .filter(|p| !p.cfg.connected && p.next_attempt <= now)
-                .filter(|p| !p.cfg.addresses.is_empty() || self.peer_online(&p.cfg.id))
+                .filter(|p| !p.targets.is_empty() || self.peer_online(&p.cfg.id))
                 .map(|p| p.cfg.id.clone())
                 .collect()
         };
@@ -749,13 +762,9 @@ impl Node {
             let relay_only = self.mux.relay_only.load(Ordering::Relaxed);
             let addresses: Vec<(SocketAddr, Route, Option<String>)> = {
                 let peers = self.peers.lock().unwrap();
-                peers.get(&peer).map(|p| p.cfg.addresses.clone()).unwrap_or_default()
+                peers.get(&peer).map(|p| p.targets.clone()).unwrap_or_default()
             }
             .into_iter()
-            .filter_map(|l| {
-                let vpn = l.vpn.clone();
-                addrs::parse_learned(&l.a, l.p).map(|a| (a, addrs::route_of(a.ip()), vpn))
-            })
             .filter(|(_, route, _)| better_than.map(|b| *route < b).unwrap_or(true))
             .take(8)
             .collect();
@@ -2306,6 +2315,31 @@ fn close_reason(error: &quinn::ConnectionError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn peer_updates_keep_only_valid_dial_targets() {
+        let mut key = [0u8; 65];
+        key[0] = 4;
+        let config = StartConfig { port: 0, control_url: None, app: "test".into(), node_key: b64::url_encode(&key), relay_only: false, state: None, relay_keepalive_s: 0 };
+        let node = Node::start(config, Arc::new(|_| {})).await.unwrap();
+        // Already connected, so no packets are sent to the test addresses.
+        let peer: PeerConfig = serde_json::from_value(json!({
+            "id": "test", "side": 0, "connected": true, "pairSecret": b64::std_encode(&[1; 32]),
+            "addresses": [
+                {"a": "169.254.1.1", "p": 42458, "kind": "lan"},
+                {"a": "100.64.1.1", "p": 42458, "kind": "lan"},
+                {"a": "10.1.1.1", "p": 42458, "kind": "public6"},
+                {"a": "::ffff:10.1.1.2", "p": 42458, "kind": "lan", "vpn": "other"},
+                {"a": "100.64.1.3", "p": 42458, "kind": "vpn", "vpn": "tailscale"}
+            ]
+        })).unwrap();
+        node.set_peers(vec![peer]).unwrap();
+        assert_eq!(node.peers.lock().unwrap()["test"].targets, vec![
+            ("10.1.1.2:42458".parse().unwrap(), Route::Lan, None),
+            ("100.64.1.3:42458".parse().unwrap(), Route::Vpn, Some("tailscale".into())),
+        ]);
+        node.stop();
+    }
 
     #[tokio::test]
     async fn obsolete_relay_cache_is_not_probed_on_startup() {

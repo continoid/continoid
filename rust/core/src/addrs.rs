@@ -1,7 +1,7 @@
 //! Local addresses and how Continoid labels them (spec 4.1, 4.2).
 
 use serde::Serialize;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
 /// Route kinds in their order of preference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -177,15 +177,46 @@ pub fn parse_learned(a: &str, port: u16) -> Option<SocketAddr> {
         IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(v6)),
         v4 => v4,
     };
-    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || port == 0 {
+    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || is_link_local(ip) || port == 0 {
         return None;
     }
-    if let IpAddr::V4(v4) = ip {
-        if v4 == Ipv4Addr::BROADCAST {
-            return None;
+    // Exclude this-network, reserved, benchmarking and documentation ranges, also
+    // when supplied as IPv4-mapped IPv6. Discovery on this link is a separate path.
+    match ip {
+        IpAddr::V4(v4) => {
+            let [first, second, third, _] = v4.octets();
+            if first == 0 || first >= 240 || v4.is_documentation()
+                || (first == 198 && (second == 18 || second == 19))
+                || (first == 192 && second == 0 && third == 0)
+            {
+                return None;
+            }
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            if !(is_ula(&v6) || is_global_v6(&v6)) || (s[0] == 0x2001 && s[1] == 0xdb8)
+                || (s[0] == 0x3fff && s[1] < 0x1000)
+            {
+                return None;
+            }
         }
     }
     Some(SocketAddr::new(ip, port))
+}
+
+/// Validate the declared network against the literal before using it for scheduling
+/// or dialing. Private subnets can also be carried by tun/wg interfaces. The existing
+/// public6 wire kind includes public IPv4 on servers (see classify).
+pub fn learned_target(a: &str, port: u16, kind: &str) -> Option<(SocketAddr, Route)> {
+    let addr = parse_learned(a, port)?;
+    let (scope, _) = classify("", addr.ip())?;
+    let route = match (kind, scope) {
+        ("lan", Kind::Lan) => Route::Lan,
+        ("vpn", Kind::Vpn | Kind::Lan) => Route::Vpn,
+        ("public6", Kind::Public6) => Route::Direct,
+        _ => return None,
+    };
+    Some((addr, route))
 }
 
 /// The address group per-source limits count by: an IPv4 address, or the /64 an IPv6 address is in (one host
@@ -241,6 +272,33 @@ mod tests {
         // Handshakes under way count too.
         assert!(!admit_incoming(ip("192.168.1.2"), false, &[], MAX_HANDSHAKES));
         assert_eq!(source_group(ip("::ffff:10.0.0.1")), ip("10.0.0.1"));
+    }
+
+    #[test]
+    fn learned_targets_match_their_network_after_normalization() {
+        for (literal, kind, route) in [
+            ("::ffff:192.168.1.2", "lan", Route::Lan),
+            ("fd00::1", "lan", Route::Lan),
+            ("10.1.2.3", "vpn", Route::Vpn),
+            ("100.100.1.2", "vpn", Route::Vpn),
+            ("fd7a:115c:a1e0::2", "vpn", Route::Vpn),
+            ("2409:4040::1", "public6", Route::Direct),
+            ("8.8.8.8", "public6", Route::Direct),
+        ] {
+            assert_eq!(learned_target(literal, 42458, kind).unwrap().1, route);
+        }
+        for (literal, kind) in [
+            ("8.8.8.8", "lan"), ("2409:4040::1", "vpn"), ("10.1.2.3", "public6"),
+            ("::ffff:10.1.2.3", "public6"), ("100.101.1.2", "lan"), ("fd7a:115c:a1e0::1", "lan"),
+            ("fd00::1", "public6"), ("10.1.2.3", ""), ("10.1.2.3", "other"),
+        ] {
+            assert_eq!(learned_target(literal, 42458, kind), None, "{literal} as {kind}");
+        }
+        for literal in ["0.0.0.1", "169.254.1.2", "::ffff:169.254.1.2", "fe80::1", "::2", "240.0.0.1",
+                        "192.0.2.1", "198.19.0.1", "2001:db8::1", "3fff:1::1", "host.invalid"] {
+            assert!(parse_learned(literal, 42458).is_none(), "{literal}");
+        }
+        assert!(learned_target("10.1.2.3", 0, "lan").is_none());
     }
 
     #[test]

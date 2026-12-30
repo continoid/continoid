@@ -61,7 +61,11 @@ fn main() {
         .filter(|w| w[0] == "--address")
         .map(|w| {
             let (a, p) = w[1].rsplit_once(':').unwrap();
-            json!({"a": a.trim_matches(|c| c == '[' || c == ']'), "p": p.parse::<u16>().unwrap(), "kind": "lan"})
+            let a = a.trim_matches(|c| c == '[' || c == ']');
+            let p = p.parse::<u16>().unwrap();
+            let addr = continoid_connect::addrs::parse_learned(a, p).expect("usable peer address");
+            let (kind, _) = continoid_connect::addrs::classify("", addr.ip()).expect("peer address kind");
+            json!({"a": a, "p": p, "kind": kind})
         })
         .collect();
     let peer = json!({"id": arg("--peer").unwrap(), "side": arg("--side").unwrap().parse::<u8>().unwrap(), "pairSecret": arg("--secret").unwrap(), "addresses": addresses, "connected": false});

@@ -13,6 +13,11 @@ so roughly 0.005 to 0.01 mAh per wake-up. The OnePlus 11 battery is 5,000 mAh, s
 
 ## 1. Retrying known addresses, with backoff
 
+Since 1.0.6, Android retries known tailnet addresses through its active tailnet VPN and
+responds to network recovery. See [Tailscale setup](tailscale-setup.md). The development
+Connect anywhere core also [validates stored address kinds](connect-anywhere.md#45-learned-addresses)
+before scheduling direct dials.
+
 Each side remembers where every trusted device was last reachable (from discovery, from its own
 dials and from the far end of connections the other device made) and keeps dialling those
 addresses while the device is away, whichever side dialled before.
