@@ -127,7 +127,13 @@ class VersionTests(unittest.TestCase):
         notes = "# Continoid 1.0.7\n\n## What's new in 1.0.7\n\nUpgrading from 1.0.6 is supported."
         release_tools.check_release_notes(notes, "1.0.7")
         release_tools.check_release_notes(notes, "1.0.7-beta.1")
-        for stale in (notes.replace("1.0.7", "1.0.6", 1), notes.replace("in 1.0.7", "in 1.0.6")):
+        for stale in (
+            notes.replace("1.0.7", "1.0.6", 1),
+            notes.replace("in 1.0.7", "in 1.0.6"),
+            "# Continoid v1.0.6\n",
+            "## What's new in 1.0.6:\n",
+            "No version heading here.\n",
+        ):
             with self.assertRaises(release_tools.ReleaseError):
                 release_tools.check_release_notes(stale, "1.0.7")
 
@@ -294,8 +300,24 @@ class AssembleTests(unittest.TestCase):
                 release_tools.verify(dist, self.props, self.fixture.public)
         finally:
             (release_dir / link_name).unlink()
-        # Extra unreferenced file is rejected even when existing entries match.
+        # Symlink inside release/ pointing to another file inside release/ must also be rejected.
+        intra_link = release_dir / "alias.bin"
+        intra_link.symlink_to(release_dir / first_name)
+        try:
+            sums_path.write_text(original + f"{first_digest}  alias.bin\n", encoding="utf-8")
+            with self.assertRaisesRegex(release_tools.ReleaseError, "missing or outside release directory"):
+                release_tools.verify(dist, self.props, self.fixture.public)
+        finally:
+            intra_link.unlink()
+        # Extra unreferenced file (or broken symlink) is rejected even when existing entries match.
         sums_path.write_text(original, encoding="utf-8")
+        broken = release_dir / "broken.bin"
+        broken.symlink_to(release_dir / "does-not-exist")
+        try:
+            with self.assertRaisesRegex(release_tools.ReleaseError, "missing entries"):
+                release_tools.verify(dist, self.props, self.fixture.public)
+        finally:
+            broken.unlink()
         extra = release_dir / "unlisted.bin"
         extra.write_bytes(b"sneaky")
         try:

@@ -71,6 +71,11 @@ class ScreenShareService : Service() {
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java) else intent.getParcelableExtra(EXTRA_RESULT_DATA)
         if (data == null) {
             requestId?.let { app.pairing.sendScreenStatus(deviceId, it, ScreenStatus.FAILED) }
+            val minimal = ScreenNotifier.sharing(this, macName, sharing = false)
+            runCatching {
+                AppNotifications.startForeground(this, ScreenNotifier.SHARING_NOTIFICATION_ID, minimal)
+                AppNotifications.stopForeground(this, ScreenNotifier.SHARING_NOTIFICATION_ID)
+            }
             stopSelf()
             app.screenShare.projectionFailed()
             return START_NOT_STICKY

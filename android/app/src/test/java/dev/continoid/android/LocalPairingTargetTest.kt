@@ -27,6 +27,7 @@ class LocalPairingTargetTest {
         assertFalse(target.hasExpired(expires - 1))
         assertTrue(target.hasExpired(expires))
         assertNull(LocalPairingTarget.decode(Uri.parse(link), now = expires))
+        assertEquals(target, LocalPairingTarget.decode(Uri.parse("HTTPS://CONTINOID.GITHUB.IO/pair/#$payload"), now = expires - 1))
     }
 
     @Test fun directPairingRequiresOfficialUrlAndPrivateLanTarget() {

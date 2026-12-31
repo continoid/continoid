@@ -253,7 +253,7 @@ pub struct Node {
     /// One Allocate at a time: a second on the same 5-tuple is refused (437).
     allocating: tokio::sync::Mutex<()>,
     /// Releases in flight per relay; a new Allocate there waits for them (else 437).
-    releasing: Mutex<HashMap<SocketAddr, tokio::task::JoinHandle<()>>>,
+    releasing: Mutex<HashMap<SocketAddr, Vec<tokio::task::JoinHandle<()>>>>,
     next_id: AtomicU64,
     bridge_port: u16,
     stopped: AtomicBool,
@@ -533,15 +533,15 @@ impl Node {
     fn on_rdv(self: &Arc<Self>, event: RdvEvent) {
         match event {
             RdvEvent::Timing(step) => self.mark(&format!("rdv.{step}"), None, None),
-            RdvEvent::Connected { generation, inline_ids, warm_inline, relays } => {
+            RdvEvent::Connected { generation, inline_ids, registered, warm_inline, relays } => {
                 self.mark("rdv.welcome", None, Some(if inline_ids.is_some() || warm_inline.is_some() { "fast" } else { "challenge" }));
                 self.rdv_generation.store(generation, Ordering::Release);
                 self.rdv_connected.store(true, Ordering::Relaxed);
                 self.rdv_failures.store(0, Ordering::Relaxed);
                 *self.rdv_since.lock().unwrap() = Some(Instant::now());
-                // Registered in the same flight unless the set changed meanwhile (the service answers `registered`).
+                // Registered in the same flight unless the client marked it unregistered or the set changed meanwhile.
                 let current = self.rdv_shared.ids.lock().unwrap().clone();
-                if inline_ids.as_ref() != Some(&current) {
+                if !registered || inline_ids.as_ref() != Some(&current) {
                     self.register();
                 }
                 let warm_to_send = {
@@ -1240,9 +1240,14 @@ impl Node {
     /// with 437). Carries credentials in the first request when the relay's realm and nonce are known.
     async fn allocate_on(&self, server: SocketAddr, grant: &RelayGrant) -> Result<Arc<Allocation>, String> {
         let _one = self.allocating.lock().await;
-        let pending = self.releasing.lock().unwrap().remove(&server);
-        if let Some(release) = pending {
-            let _ = tokio::time::timeout(Duration::from_secs(3), release).await;
+        let pending = self.releasing.lock().unwrap().remove(&server).unwrap_or_default();
+        if !pending.is_empty() {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            for release in pending {
+                if tokio::time::timeout_at(deadline, release).await.is_err() {
+                    break;
+                }
+            }
         }
         // A dead allocation (its refresh failed) lapses on the relay: never handed out again.
         if let Some(existing) = self.allocations.lock().unwrap().get(&server).cloned().filter(|a| !a.is_dead()) {
@@ -1376,13 +1381,20 @@ impl Node {
             let still_used = self.ice.lock().unwrap().values().any(|s| s.allocation.lock().unwrap().as_ref().is_some_and(|a| Arc::ptr_eq(a, &allocation)));
             // The warm allocation outlives sessions; if another allocation replaced this one on the same server,
             // leave the server entry and mux mapping alone so we do not tear down the replacement.
-            let warm = self.warm.lock().unwrap().allocation.as_ref().is_some_and(|w| w.server == allocation.server);
+            let warm = self.warm.lock().unwrap().allocation.as_ref().is_some_and(|w| Arc::ptr_eq(w, &allocation));
             if !still_used && !warm && self.take_allocation_for_release(&allocation, true) {
                 let server = allocation.server;
                 let release = tokio::spawn(async move { allocation.release().await });
-                self.releasing.lock().unwrap().insert(server, release);
+                self.track_releasing(server, release);
             }
         }
+    }
+
+    fn track_releasing(&self, server: SocketAddr, handle: tokio::task::JoinHandle<()>) {
+        let mut releasing = self.releasing.lock().unwrap();
+        let list = releasing.entry(server).or_default();
+        list.retain(|existing| !existing.is_finished());
+        list.push(handle);
     }
 
     /// Removes `allocation` from `self.allocations` only if it is still the active entry for its server.
@@ -1576,7 +1588,7 @@ impl Node {
             }
         });
         // The next Allocate on that relay waits for this release.
-        self.releasing.lock().unwrap().insert(left.server, release);
+        self.track_releasing(left.server, release);
     }
 
     /// Makes sure the warm allocation exists when it should (keep-alive on, credentials known, not relay-only off).
@@ -1699,9 +1711,9 @@ impl Node {
                 let server = old.server;
                 if release {
                     let task = tokio::spawn(async move { old.release().await });
-                    self.releasing.lock().unwrap().insert(server, task);
+                    self.track_releasing(server, task);
                 } else {
-                    self.mux.remove_turn(server);
+                    self.mux.remove_turn_if(server, old.id);
                 }
             }
         }
@@ -2267,7 +2279,7 @@ impl Node {
     pub async fn shutdown(&self) {
         self.stop();
         let allocations: Vec<Arc<Allocation>> = self.allocations.lock().unwrap().drain().map(|(_, a)| a).collect();
-        let releasing: Vec<tokio::task::JoinHandle<()>> = self.releasing.lock().unwrap().drain().map(|(_, h)| h).collect();
+        let releasing: Vec<tokio::task::JoinHandle<()>> = self.releasing.lock().unwrap().drain().flat_map(|(_, hs)| hs).collect();
         let mut tasks = tokio::task::JoinSet::new();
         for allocation in allocations {
             tasks.spawn(async move { allocation.release().await });
@@ -2402,7 +2414,7 @@ mod tests {
             reclaim: None,
         };
         *node.rdv_shared.warm.lock().unwrap() = Some(new_req.clone());
-        node.on_rdv(RdvEvent::Connected { generation: 2, inline_ids: Some(vec![]), warm_inline: Some(old_req), relays: vec![] });
+        node.on_rdv(RdvEvent::Connected { generation: 2, inline_ids: Some(vec![]), registered: true, warm_inline: Some(old_req), relays: vec![] });
         let sent = rx.try_recv().expect("re-sent warm request");
         assert_eq!(sent, Msg::RelayWarm { request: new_req.clone() });
         assert_eq!(node.rdv_generation.load(Ordering::Acquire), 2);
@@ -2410,9 +2422,17 @@ mod tests {
         // Matching inline warm request is not re-sent, and its one-shot reclaim is cleared.
         let with_reclaim = WarmRequest { reclaim: Some(Reclaim { relay: "b".into(), username: "2:w.y".into() }), ..new_req };
         *node.rdv_shared.warm.lock().unwrap() = Some(with_reclaim.clone());
-        node.on_rdv(RdvEvent::Connected { generation: 3, inline_ids: Some(vec![]), warm_inline: Some(with_reclaim), relays: vec![] });
+        node.on_rdv(RdvEvent::Connected { generation: 3, inline_ids: Some(vec![]), registered: true, warm_inline: Some(with_reclaim), relays: vec![] });
         assert!(rx.try_recv().is_none());
         assert!(node.rdv_shared.warm.lock().unwrap().as_ref().unwrap().reclaim.is_none());
+
+        // When rdv_client marked the connection unregistered (IDs changed transiently), register() is re-sent
+        // even if inline_ids matches shared.ids again by the time on_rdv runs.
+        let ids: Vec<String> = vec![];
+        *node.rdv_shared.ids.lock().unwrap() = ids.clone();
+        let current_warm = node.rdv_shared.warm.lock().unwrap().clone();
+        node.on_rdv(RdvEvent::Connected { generation: 4, inline_ids: Some(ids.clone()), registered: false, warm_inline: current_warm, relays: vec![] });
+        assert_eq!(rx.try_recv(), Some(Msg::Register { ids }));
         node.stop();
     }
 
@@ -2425,8 +2445,10 @@ mod tests {
         let server: SocketAddr = "127.0.0.1:3478".parse().unwrap();
         let old = Allocation::new_for_test(node.mux.clone(), server, "old");
         let replacement = Allocation::new_for_test(node.mux.clone(), server, "new");
-        node.mux.add_turn(server);
+        node.mux.add_turn_owned(server, replacement.id);
         node.allocations.lock().unwrap().insert(server, replacement.clone());
+        // Even if warm holds a replacement allocation on the same server, end_ice must still kill `old`.
+        node.warm.lock().unwrap().allocation = Some(replacement.clone());
 
         let (agent, _events) = IceAgent::new(node.mux.clone(), "sid1".into(), true);
         let session = Arc::new(IceSession {
@@ -2452,6 +2474,8 @@ mod tests {
         assert!(!node.releasing.lock().unwrap().contains_key(&server));
         assert!(old.is_dead());
         assert!(!replacement.is_dead());
+        assert!(!node.mux.remove_turn_if(server, old.id));
+        node.warm.lock().unwrap().allocation = None;
 
         // drop_warm_allocation also leaves a replacement allocation and mux turn untouched.
         let old2 = Allocation::new_for_test(node.mux.clone(), server, "old2");
@@ -2496,8 +2520,10 @@ mod tests {
         assert!(!node.allocations.lock().unwrap().contains_key(&server2));
         assert!(node.releasing.lock().unwrap().contains_key(&server2));
         assert!(alloc2.is_dead());
-        if let Some(handle) = node.releasing.lock().unwrap().remove(&server2) {
-            handle.abort();
+        if let Some(handles) = node.releasing.lock().unwrap().remove(&server2) {
+            for handle in handles {
+                handle.abort();
+            }
         }
         node.stop();
     }

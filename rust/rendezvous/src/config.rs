@@ -163,32 +163,47 @@ fn yes() -> bool {
 
 /// Normalizes `server.public_host` to match client `normalized_authority`: lowercase host, default `:443`/`:80` stripped.
 pub fn normalize_public_host(raw: &str) -> String {
+    try_normalize_public_host(raw).unwrap_or_else(|_| raw.trim().to_ascii_lowercase())
+}
+
+fn try_normalize_public_host(raw: &str) -> Result<String, String> {
     let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return Err("server.public_host must not be empty".into());
+    }
     if let Some(after_open) = lower.strip_prefix('[') {
-        if let Some((addr, tail)) = after_open.split_once(']') {
-            if tail.is_empty() {
-                return format!("[{addr}]");
-            }
-            if let Some(port) = tail.strip_prefix(':').and_then(parse_port) {
-                return if matches!(port, 80 | 443) { format!("[{addr}]") } else { format!("[{addr}]:{port}") };
-            }
+        let Some((addr, tail)) = after_open.split_once(']') else {
+            return Err(format!("server.public_host {raw:?} has an unclosed IPv6 literal"));
+        };
+        if addr.parse::<std::net::Ipv6Addr>().is_err() {
+            return Err(format!("server.public_host {raw:?} has an invalid IPv6 literal"));
         }
-        return lower;
+        if tail.is_empty() {
+            return Ok(format!("[{addr}]"));
+        }
+        let Some(port) = tail.strip_prefix(':').and_then(parse_port) else {
+            return Err(format!("server.public_host {raw:?} has an invalid port"));
+        };
+        return Ok(if matches!(port, 80 | 443) { format!("[{addr}]") } else { format!("[{addr}]:{port}") });
     }
     match lower.rsplit_once(':') {
         Some((host, tail)) if !host.is_empty() && !host.contains(':') => match parse_port(tail) {
-            Some(80 | 443) => host.to_string(),
-            Some(port) => format!("{host}:{port}"),
-            None => lower,
+            Some(80 | 443) => Ok(host.to_string()),
+            Some(port) => Ok(format!("{host}:{port}")),
+            None => Err(format!("server.public_host {raw:?} has an invalid port")),
         },
-        _ => lower,
+        Some(_) => Err(format!("server.public_host {raw:?} is invalid")),
+        None => Ok(lower),
     }
 }
 
 impl Config {
     pub fn parse(text: &str) -> Result<Config, String> {
         let mut config: Config = toml::from_str(text).map_err(|e| e.to_string())?;
-        config.server.public_host = config.server.public_host.map(|h| normalize_public_host(&h));
+        config.server.public_host = match config.server.public_host {
+            Some(h) => Some(try_normalize_public_host(&h)?),
+            None => None,
+        };
         for relay in &config.relays {
             if relay.kind != "coturn" {
                 return Err(format!("relay {}: kind {} is not supported", relay.id, relay.kind));
@@ -267,6 +282,9 @@ mod tests {
         assert_eq!(normalize_public_host("  connect.example  "), "connect.example");
         let config = Config::parse("[server]\nlisten='127.0.0.1:0'\npublic_host='CONNECT.Example:443'\n").unwrap();
         assert_eq!(config.server.public_host.as_deref(), Some("connect.example"));
+        assert!(Config::parse("[server]\nlisten='127.0.0.1:0'\npublic_host='connect.example:0'\n").is_err());
+        assert!(Config::parse("[server]\nlisten='127.0.0.1:0'\npublic_host='connect.example:99999'\n").is_err());
+        assert!(Config::parse("[server]\nlisten='127.0.0.1:0'\npublic_host='[::1]:0'\n").is_err());
     }
 
     #[test]

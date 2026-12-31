@@ -4,7 +4,7 @@
 # (rust/client/examples/peer.rs) over loopback.
 #
 # The instance has its own bundle ID (com.continoid.app.test.browser), support folder, Keychain items,
-# preferences, port and Bonjour type; its host manifests go to $TMPDIR/<bundle ID>-browsers, never to the browsers on the
+# preferences, port and Bonjour type; its host manifests go to ${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR)}/<bundle ID>-browsers, never to the browsers on the
 # Mac, and no browser is started. An installed Continoid, its data and its pairings are never touched. Everything it
 # made is deleted at the end.
 #
@@ -17,7 +17,8 @@ BID=com.continoid.app.test.browser
 PORT=42499
 PEER_PORT=42501
 SERVICE=_continoidsb._tcp
-MAC_TEMP=$(getconf DARWIN_USER_TEMP_DIR)
+MAC_TEMP=${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR)}
+MAC_TEMP=${MAC_TEMP%/}
 WORK="${MAC_TEMP:?}/continoid-browser-live"
 APP="$WORK/app/Continoid Browser.app"
 CTL="$MAC_TEMP/$BID-control"

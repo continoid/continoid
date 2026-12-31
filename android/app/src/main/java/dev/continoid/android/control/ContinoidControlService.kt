@@ -215,17 +215,18 @@ class ContinoidControlService : AccessibilityService(), ControlService, dev.cont
         val latch = java.util.concurrent.CountDownLatch(1)
         val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
         var result = Typed.FAILED
-        if (!main.post {
-                if (!cancelled.get()) {
-                    result = runCatching(block).getOrDefault(Typed.FAILED)
-                }
-                latch.countDown()
+        val task = Runnable {
+            if (!cancelled.get()) {
+                result = runCatching(block).getOrDefault(Typed.FAILED)
             }
-        ) return Typed.FAILED
+            latch.countDown()
+        }
+        if (!main.post(task)) return Typed.FAILED
         return if (runCatching { latch.await(500L, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrDefault(false)) {
             result
         } else {
             cancelled.set(true)
+            main.removeCallbacks(task)
             Typed.FAILED
         }
     }

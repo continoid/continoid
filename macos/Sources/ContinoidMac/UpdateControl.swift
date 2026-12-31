@@ -249,23 +249,37 @@ final class UpdateControlServer: @unchecked Sendable {
         self.handler = handler
     }
 
+    /// Opens `directory` without following symlinks, checks ownership/non-sticky/type, and tightens mode to `0700`.
+    static func openPrivateDirectory(_ directory: String, owner: uid_t, error: (String, Int32) -> Error = { UpdateControlError.system($0, $1) }) throws -> Int32 {
+        let fd = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw error("chmod", errno == ELOOP ? EPERM : errno) }
+        var dirInfo = stat()
+        guard fstat(fd, &dirInfo) == 0,
+              (dirInfo.st_mode & S_IFMT) == S_IFDIR,
+              dirInfo.st_uid == owner,
+              (dirInfo.st_mode & 0o1000) == 0 else {
+            Darwin.close(fd)
+            throw error("chmod", EPERM)
+        }
+        if (dirInfo.st_mode & 0o077) != 0, fchmod(fd, 0o700) != 0 {
+            let code = errno
+            Darwin.close(fd)
+            throw error("chmod", code)
+        }
+        return fd
+    }
+
     func start() throws {
         let directory = (path as NSString).deletingLastPathComponent
+        let socketName = (path as NSString).lastPathComponent
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let directoryFD = try Self.openPrivateDirectory(directory, owner: ownUID)
+        defer { Darwin.close(directoryFD) }
         var dirInfo = stat()
-        guard lstat(directory, &dirInfo) == 0,
-              (dirInfo.st_mode & S_IFMT) == S_IFDIR,
-              dirInfo.st_uid == ownUID,
-              (dirInfo.st_mode & 0o1000) == 0 else {
-            throw UpdateControlError.system("chmod", EPERM)
-        }
-        if (dirInfo.st_mode & 0o077) != 0 {
-            guard chmod(directory, 0o700) == 0 else {
-                throw UpdateControlError.system("chmod", errno)
-            }
-        }
+        guard fstat(directoryFD, &dirInfo) == 0 else { throw UpdateControlError.system("fstat", errno) }
+        let dirDev = dirInfo.st_dev, dirIno = dirInfo.st_ino
         var info = stat()
-        if lstat(path, &info) == 0 {
+        if fstatat(directoryFD, socketName, &info, AT_SYMLINK_NOFOLLOW) == 0 {
             guard (info.st_mode & S_IFMT) == S_IFSOCK, info.st_uid == ownUID else {
                 throw UpdateControlError.system("exists", EEXIST)
             }
@@ -273,7 +287,7 @@ final class UpdateControlServer: @unchecked Sendable {
                 Darwin.close(fd)
                 throw UpdateControlError.alreadyServed
             }
-            guard unlink(path) == 0 || errno == ENOENT else {
+            guard unlinkat(directoryFD, socketName, 0) == 0 || errno == ENOENT else {
                 throw UpdateControlError.system("unlink", errno)
             }
         }
@@ -309,7 +323,7 @@ final class UpdateControlServer: @unchecked Sendable {
             guard listen(fd, 4) == 0 else {
                 throw UpdateControlError.system("listen", errno)
             }
-            guard link(tempSocket, path) == 0 else {
+            guard linkat(AT_FDCWD, tempSocket, directoryFD, socketName, 0) == 0 else {
                 throw UpdateControlError.system("link", errno)
             }
         } else {
@@ -320,22 +334,28 @@ final class UpdateControlServer: @unchecked Sendable {
             guard bound == 0 else { throw UpdateControlError.system("bind", errno) }
             guard chmod(path, 0o600) == 0 else {
                 let code = errno
-                unlink(path)
+                unlinkat(directoryFD, socketName, 0)
                 throw UpdateControlError.system("chmod", code)
             }
             guard listen(fd, 4) == 0 else {
                 let code = errno
-                unlink(path)
+                unlinkat(directoryFD, socketName, 0)
                 throw UpdateControlError.system("listen", code)
             }
         }
         started = true
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in self?.acceptOne(fd) }
-        let socketPath = path
         source.setCancelHandler {
             Darwin.close(fd)
-            unlink(socketPath)
+            let checkFD = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            if checkFD >= 0 {
+                var current = stat()
+                if fstat(checkFD, &current) == 0, current.st_dev == dirDev, current.st_ino == dirIno {
+                    unlinkat(checkFD, socketName, 0)
+                }
+                Darwin.close(checkFD)
+            }
         }
         source.resume()
         self.source = source

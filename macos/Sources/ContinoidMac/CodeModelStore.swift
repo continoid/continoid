@@ -70,12 +70,24 @@ struct CodeModelFiles: Sendable {
 
     /// Only unlink the leaf, relative to our open directory. A replacement folder
     /// (either Models itself or a directory at a partial's name) is never traversed.
-    func remove(_ url: URL) {
+    func openDirectory() -> Int32? {
         let fd = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { return }
-        defer { Darwin.close(fd) }
+        guard fd >= 0 else { return nil }
         var info = stat()
-        guard fstat(fd, &info) == 0, info.st_uid == geteuid() else { return }
+        guard fstat(fd, &info) == 0, info.st_uid == geteuid(), (info.st_mode & 0o1000) == 0 else {
+            Darwin.close(fd)
+            return nil
+        }
+        if (info.st_mode & 0o077) != 0, fchmod(fd, 0o700) != 0 {
+            Darwin.close(fd)
+            return nil
+        }
+        return fd
+    }
+
+    func remove(_ url: URL) {
+        guard let fd = openDirectory() else { return }
+        defer { Darwin.close(fd) }
         unlinkat(fd, url.lastPathComponent, 0)
     }
 
@@ -262,8 +274,20 @@ func isConnectionLoss(_ error: URLError) -> Bool {
 private func openPartial(_ url: URL, keeping: Int64) throws -> FileHandle {
     do {
         // Use the same no-follow, single-link checks as incoming files, before truncating.
-        if keeping == 0, unlink(url.path) != 0 && errno != ENOENT {
-            throw CodeModelTransferFailure.disk
+        if keeping == 0 {
+            let dirFD = Darwin.open(url.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard dirFD >= 0 else { throw CodeModelTransferFailure.disk }
+            defer { Darwin.close(dirFD) }
+            var info = stat()
+            guard fstat(dirFD, &info) == 0, info.st_uid == geteuid(), (info.st_mode & 0o1000) == 0 else {
+                throw CodeModelTransferFailure.disk
+            }
+            if (info.st_mode & 0o077) != 0, fchmod(dirFD, 0o700) != 0 {
+                throw CodeModelTransferFailure.disk
+            }
+            if unlinkat(dirFD, url.lastPathComponent, 0) != 0 && errno != ENOENT {
+                throw CodeModelTransferFailure.disk
+            }
         }
         let handle = try ReceivedPartial.open(url, create: keeping == 0)
         guard try handle.seekToEnd() >= UInt64(keeping) else { throw CodeModelTransferFailure.disk }
@@ -762,7 +786,11 @@ final class CodeModelStore: ObservableObject {
 
     private func installVerifiedModel(_ manifest: CodeModelManifest, from source: URL) throws {
         let target = files.model(manifest.fileName)
-        guard rename(source.path, target.path) == 0 else { throw CodeModelTransferFailure.disk }
+        guard let dirFD = files.openDirectory() else { throw CodeModelTransferFailure.disk }
+        defer { Darwin.close(dirFD) }
+        guard renameat(dirFD, source.lastPathComponent, dirFD, target.lastPathComponent) == 0 else {
+            throw CodeModelTransferFailure.disk
+        }
         try? CodeModelFiles.excludeFromBackup(target)
         let record = InstalledCodeModel(version: manifest.version, name: manifest.name, size: manifest.size, sha256: manifest.sha256,
                                         fileName: manifest.fileName, installedAt: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)))

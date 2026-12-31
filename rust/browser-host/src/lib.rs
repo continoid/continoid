@@ -324,11 +324,19 @@ fn web(scheme: &str, rest: &str) -> Option<String> {
 }
 
 fn mailto(rest: &str) -> Option<String> {
-    let addresses = rest.split('?').next().unwrap_or("");
+    let (addresses, tail) = match rest.find('?') {
+        Some(idx) => (&rest[..idx], Some(&rest[idx..])),
+        None => (rest, None),
+    };
     if addresses.is_empty() {
         return None;
     }
     let decoded = percent_decode(addresses)?;
+    if let Some(tail) = tail {
+        if !valid_mailto_tail(tail) {
+            return None;
+        }
+    }
     let all_ok = decoded.split(',').all(|address| {
         let address = address.trim();
         match address.split_once('@') {
@@ -342,6 +350,26 @@ fn mailto(rest: &str) -> Option<String> {
         }
     });
     all_ok.then(|| format!("mailto:{rest}"))
+}
+
+/// Rejects malformed percent-escapes and percent-encoded ASCII control characters in mailto query/fragment.
+/// Allows UTF-8 percent-encoded sequences (bytes >= 0x80) such as `subject=Caf%C3%A9`.
+fn valid_mailto_tail(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let Some(hex) = value.get(i + 1..i + 3) else { return false };
+            let Ok(byte) = u8::from_str_radix(hex, 16) else { return false };
+            if byte < 0x20 || byte == 0x7f {
+                return false;
+            }
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    true
 }
 
 fn tel(rest: &str) -> Option<String> {
@@ -714,6 +742,7 @@ mod tests {
     fn mailto_and_tel_addresses() {
         assert_eq!(validate_url("mailto:hello@example.invalid").as_deref(), Some("mailto:hello@example.invalid"));
         assert_eq!(validate_url("mailto:a@b.c,d@e.f?subject=Hi").as_deref(), Some("mailto:a@b.c,d@e.f?subject=Hi"));
+        assert_eq!(validate_url("mailto:a@b.c?subject=Caf%C3%A9").as_deref(), Some("mailto:a@b.c?subject=Caf%C3%A9"));
         assert_eq!(validate_url("MAILTO:a%40b.c").as_deref(), Some("mailto:a%40b.c"));
         for bad in [
             "mailto:",
@@ -722,6 +751,9 @@ mod tests {
             "mailto:a@@b",
             "mailto:a@b%0Ac",
             "mailto:a@b.c#%0A",
+            "mailto:a@b.c?subject=hi%0ABcc:evil@example.com",
+            "mailto:a@b.c?x=1#%0A",
+            "mailto:a@b.c?x=%zz",
             "mailto:a@b%07c",
             "mailto:a@b%7fc",
             "mailto:%C3%BC@example.com",

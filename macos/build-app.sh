@@ -160,8 +160,12 @@ if ! otool -l "$APP_PATH/Contents/MacOS/ContinoidMac" | grep -Fq 'path @executab
 fi
 # llama.cpp (MIT) for the on-device code model, also a SwiftPM binary framework. The release
 # framework is universal; keep only the architectures the app itself was built for.
-LLAMA_FRAMEWORK=".build/artifacts/macos/llama/llama.xcframework/macos-arm64_x86_64/llama.framework"
-[ -d "$LLAMA_FRAMEWORK" ] || { echo "llama.framework not found; run swift build first" >&2; exit 1; }
+LLAMA_SLICE="llama.xcframework/macos-arm64_x86_64/llama.framework"
+LLAMA_FRAMEWORK=".build/artifacts/macos/llama/$LLAMA_SLICE"
+if [ ! -d "$LLAMA_FRAMEWORK" ]; then
+  LLAMA_FRAMEWORK=$(find .build/artifacts -path "*/$LLAMA_SLICE" -type d -print -quit)
+fi
+[ -n "$LLAMA_FRAMEWORK" ] && [ -d "$LLAMA_FRAMEWORK" ] || { echo "llama.framework not found; run swift build first" >&2; exit 1; }
 ditto "$LLAMA_FRAMEWORK" "$APP_PATH/Contents/Frameworks/llama.framework"
 LLAMA_BINARY="$APP_PATH/Contents/Frameworks/llama.framework/Versions/A/llama"
 thin_binary "$LLAMA_BINARY"

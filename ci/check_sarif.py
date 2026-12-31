@@ -30,20 +30,30 @@ def blocking_findings(report):
             rule = {}
             index = finding.get("ruleIndex")
             indexed_rules = tool["driver"].get("rules", [])
-            component = (reference.get("toolComponent") or {}).get("index")
-            if isinstance(component, int) and not isinstance(component, bool) and 0 <= component < len(extensions):
-                indexed_rules = extensions[component].get("rules", [])
+            tool_component = reference.get("toolComponent")
+            if tool_component is not None:
+                component = tool_component.get("index") if isinstance(tool_component, dict) else None
+                if isinstance(component, int) and not isinstance(component, bool) and 0 <= component < len(extensions):
+                    indexed_rules = extensions[component].get("rules", [])
+                    index = reference.get("index")
+                else:
+                    indexed_rules = []
+                    index = None
+            elif "index" in reference:
                 index = reference.get("index")
             if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(indexed_rules):
                 rule = indexed_rules[index]
             if not rule and rule_id:
                 rule = by_id.get(rule_id, {})
-            score = rule.get("properties", {}).get("security-severity")
+            properties = rule.get("properties") or {}
+            score = properties.get("security-severity") if isinstance(properties, dict) else None
             if score is not None:
                 score = float(score)
                 if not math.isfinite(score) or not 0 <= score <= 10:
                     raise ValueError("Invalid security severity")
-            level = finding.get("level") or rule.get("defaultConfiguration", {}).get("level", "warning")
+            default_config = rule.get("defaultConfiguration") or {}
+            default_level = default_config.get("level", "warning") if isinstance(default_config, dict) else "warning"
+            level = finding.get("level") or default_level or "warning"
             if (score is not None and score >= 7) or level == "error":
                 blocked.append(rule_id or rule.get("id", "unknown-rule"))
     return blocked

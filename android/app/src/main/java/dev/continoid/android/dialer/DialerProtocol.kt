@@ -197,6 +197,10 @@ fun dialerContactsPayload(
         val json = contact.toJson()
         val add = json.toString().toByteArray().size + if (kept.length() > 0) 1 else 0
         if (size + add > DialerLimits.CONTACTS_RESULT_MAX_BYTES) {
+            if (kept.length() == 0) {
+                // Single contact exceeds the page byte limit; skip it instead of stalling pagination.
+                continue
+            }
             next = page?.offsets?.get(contact.id)
             break
         }

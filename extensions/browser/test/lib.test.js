@@ -40,6 +40,7 @@ test('web pages are normalised and checked', () => {
 test('mailto and tel addresses', () => {
   assert.equal(Lib.normaliseUrl('mailto:hello@example.invalid'), 'mailto:hello@example.invalid');
   assert.equal(Lib.normaliseUrl('mailto:a@b.c,d@e.f?subject=Hi there'), 'mailto:a@b.c,d@e.f?subject=Hi%20there');
+  assert.equal(Lib.normaliseUrl('mailto:a@b.c?subject=Caf%C3%A9'), 'mailto:a@b.c?subject=Caf%C3%A9');
   assert.equal(Lib.normaliseUrl('tel:+44 20 7946 0958'), 'tel:+44%2020%207946%200958');
   assert.equal(Lib.normaliseUrl('tel://+442079460958'), 'tel://+442079460958');
   assert.equal(Lib.normaliseUrl('tel:+1-555-123-4567;ext=12'), 'tel:+1-555-123-4567;ext=12');
@@ -52,6 +53,9 @@ test('mailto and tel addresses', () => {
     'mailto:a@b.c%07',
     'mailto:a@b.c%0A',
     'mailto:a@b.c#%0A',
+    'mailto:a@b.c?subject=hi%0ABcc:evil@example.com',
+    'mailto:a@b.c?x=1#%0A',
+    'mailto:a@b.c?x=%zz',
     'mailto:a@b.c%7f',
     'mailto:%C3%BC@example.com',
     'mailto:a\\b@example.com',
@@ -122,6 +126,7 @@ test('who can take what', () => {
   assert.equal(Lib.stateKey(phone), 'stateConnected');
   assert.equal(Lib.stateKey(off), 'stateOffline');
   assert.equal(Lib.stateKey(linksOff), 'stateLinksOff');
+  assert.equal(Lib.stateKey(linksOff, null), 'stateLinksOff');
   assert.equal(Lib.stateKey(linksOff, 'mailto'), 'stateConnected');
   assert.equal(Lib.stateKey(mac, 'tel'), 'stateCallsOff');
   assert.equal(Lib.stateKey({ ...phone, links: false }, 'tel'), 'stateConnected');

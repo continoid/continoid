@@ -112,7 +112,8 @@ smoke() {
 check() {
   crashes=$(adb logcat -b crash -d 2>/dev/null | tr -d '\r' | grep -v '^--------- beginning of' || true)
   pid=$(adb shell pidof "$APP_ID" 2>/dev/null | tr -d '\r')
-  if [ -n "$crashes" ] && printf '%s\n' "$crashes" | grep -Fq "$APP_ID"; then
+  escaped_app_id=$(printf '%s' "$APP_ID" | sed 's/[.[\*^$()+?{|}\\]/\\&/g')
+  if [ -n "$crashes" ] && printf '%s\n' "$crashes" | grep -Eq "(^|[^A-Za-z0-9_.])${escaped_app_id}([^A-Za-z0-9_.]|\$)"; then
     echo "FAIL: $1: the crash buffer has a crash for $APP_ID:"
     printf '%s\n' "$crashes" | head -n 60
     return 1

@@ -125,17 +125,20 @@ struct WaitingFileSend: Codable, Identifiable {
 
 @MainActor
 final class WaitingFileSends {
+    nonisolated static let fileName = "waiting-file-sends.json"
+    // A full queue can hold 5,000 base64-encoded bookmarks with long paths.
+    private static let maximumFileBytes = 64 * 1024 * 1024
     private let url: URL?
     private(set) var entries: [WaitingFileSend]
 
     convenience init() {
         self.init(fileURL: TestInstance.enabled ? nil : TransferHistoryStore.defaultFileURL()
-            .deletingLastPathComponent().appendingPathComponent("waiting-file-sends.json"))
+            .deletingLastPathComponent().appendingPathComponent(Self.fileName))
     }
 
     init(fileURL: URL?) {
         url = fileURL
-        entries = fileURL.flatMap { try? Data(contentsOf: $0) }
+        entries = fileURL.flatMap { OwnedFile.read($0, limit: Self.maximumFileBytes) }
             .flatMap { try? JSONDecoder().decode([WaitingFileSend].self, from: $0) } ?? []
     }
 
@@ -160,10 +163,12 @@ final class WaitingFileSends {
     func replace(_ entries: [WaitingFileSend]) -> Bool {
         do {
             if let url {
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                let data = try JSONEncoder().encode(entries)
+                guard data.count <= Self.maximumFileBytes else { return false }
+                let directory = url.deletingLastPathComponent()
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
-                try JSONEncoder().encode(entries).write(to: url, options: .atomic)
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                try Self.writePrivateAtomically(data, to: url)
                 var privateURL = url
                 var values = URLResourceValues()
                 values.isExcludedFromBackup = true
@@ -174,5 +179,44 @@ final class WaitingFileSends {
         } catch {
             return false
         }
+    }
+
+    /// Writes `data` to a `0o600` temp file with `O_EXCL | O_NOFOLLOW` and atomically renames it into place.
+    private static func writePrivateAtomically(_ data: Data, to url: URL) throws {
+        let directory = url.deletingLastPathComponent()
+        let directoryFD = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directoryFD >= 0 else { throw CocoaError(.fileWriteNoPermission) }
+        defer { Darwin.close(directoryFD) }
+        var dirInfo = stat()
+        guard fstat(directoryFD, &dirInfo) == 0, dirInfo.st_uid == geteuid() else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        let tempName = ".\(url.lastPathComponent).tmp-\(UUID().uuidString)"
+        let fd = openat(directoryFD, tempName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
+        var renamed = false
+        defer { if !renamed { unlinkat(directoryFD, tempName, 0) } }
+        do {
+            defer { Darwin.close(fd) }
+            guard fchmod(fd, 0o600) == 0 else { throw CocoaError(.fileWriteNoPermission) }
+            try data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var offset = 0
+                while offset < raw.count {
+                    let written = Darwin.write(fd, base + offset, raw.count - offset)
+                    if written < 0 {
+                        if errno == EINTR { continue }
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    offset += written
+                }
+            }
+            _ = fsync(fd)
+        }
+        guard renameat(directoryFD, tempName, directoryFD, url.lastPathComponent) == 0 else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        renamed = true
+        _ = fsync(directoryFD)
     }
 }

@@ -886,6 +886,7 @@ class PairingCoordinator(
         lanUpgrade.onEvent = ::recordLanUpgrade
         clipboardInbox.listener = ::onClipboardInboxEvent
         scope.launch(Dispatchers.Main) {
+            withContext(Dispatchers.IO) { waitingFiles }
             refreshWaitingFiles()
             mutableFileTransfers.collect { transfers ->
                 val ended = waitingTransfers.filterValues { transfers[it]?.active != true }
@@ -1687,6 +1688,7 @@ class PairingCoordinator(
 
     fun forget(deviceId: String) {
         scope.launch(Dispatchers.Main.immediate) {
+            waitingFilesGeneration++
             waitingFileSessions.remove(deviceId)
             removeWaitingFiles(waitingFiles.entries.filter { it.deviceId == deviceId }.mapTo(mutableSetOf()) { it.id })
         }
@@ -3622,15 +3624,16 @@ class PairingCoordinator(
             !isAgent(deviceId) && settings.isEnabled(ContinoidFeature.FILES, deviceId)
 
     suspend fun queueOfflineFiles(uris: List<Uri>, deviceId: String): Boolean = withContext(Dispatchers.Main.immediate) {
-        if (!eligibleWaitingFileTarget(deviceId) || stagingWaitingFiles || uris.isEmpty() ||
-            waitingFiles.entries.size + uris.size > WaitingFileSends.MAX_FILES) return@withContext false
+        val uniqueUris = uris.distinct()
+        if (!eligibleWaitingFileTarget(deviceId) || stagingWaitingFiles || uniqueUris.isEmpty() ||
+            waitingFiles.entries.size + uniqueUris.size > WaitingFileSends.MAX_FILES) return@withContext false
         stagingWaitingFiles = true
         val generation = waitingFilesGeneration
         try {
             // Complete or clean up admission even if the sheet closes after the user confirms.
             withContext(kotlinx.coroutines.NonCancellable) admission@{
                 val staged = withContext(Dispatchers.IO) {
-                    waitingFiles.stage(uris.distinct().map { it to (runCatching { displayName(it) }.getOrNull() ?: "File") }, deviceId)
+                    waitingFiles.stage(uniqueUris.map { it to (runCatching { displayName(it) }.getOrNull() ?: "File") }, deviceId)
                 }
                 if (staged.isEmpty()) return@admission false
                 if (generation != waitingFilesGeneration || !eligibleWaitingFileTarget(deviceId) ||
@@ -3707,8 +3710,12 @@ class PairingCoordinator(
                 !waitingTransfers.containsKey(it.id) && (if (retry == null) !it.attempted else it.id == retry)
         }
         for (item in pending) {
+            val uri = waitingFiles.uri(item)
+            if (uri == null) {
+                removeWaitingFiles(setOf(item.id), refresh = false)
+                continue
+            }
             if (!waitingFiles.replace(waitingFiles.entries.map { if (it.id == item.id) it.copy(attempted = true) else it })) break
-            val uri = waitingFiles.uri(item) ?: continue
             val transfer = queueFiles(listOf(uri), deviceId, beforeBatch = { waitingTransfers[item.id] = it.single() })
             if (transfer != null) mutableFileTransfers.update { it - item.id }
         }
@@ -4331,7 +4338,10 @@ class PairingCoordinator(
 
     /** One device's session ended: only its state, transfers and clipboard fetches go, and its reconnect starts. */
     private fun deviceDisconnected(deviceId: String, reason: String, agentSessionToken: String, handoff: Boolean = false, forgetting: Boolean = false) {
-        scope.launch(Dispatchers.Main.immediate) { callQuietHub.disconnected(deviceId) }
+        scope.launch(Dispatchers.Main.immediate) {
+            if (registry.session(deviceId) == null) waitingFileSessions.remove(deviceId)
+            callQuietHub.disconnected(deviceId)
+        }
         dev.continoid.android.connect.ConnectTiming.mark("app.disconnected", deviceId, reason)
         cancelTransfers(deviceId)
         clipboardSessionEnded(deviceId)

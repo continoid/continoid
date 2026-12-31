@@ -95,7 +95,7 @@ class Run:
         for path in (os.path.join(lib, "Application Support", BID), os.path.join(lib, "Caches", BID), os.path.join(lib, "Preferences", BID + ".plist"),
                      os.path.join(lib, "HTTPStorages", BID), os.path.join(lib, "Saved Application State", BID + ".savedState"),
                      self.control_dir, self.work):
-            shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else (os.path.exists(path) and os.remove(path))
+            shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) and not os.path.islink(path) else (os.path.lexists(path) and os.remove(path))
 
     def clean_android(self):
         self.control("android", "clean")

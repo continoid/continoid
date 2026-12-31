@@ -191,7 +191,7 @@ jobs:
           python3 scripts/continoid/release_tools.py verify-macos-archive --arch x86_64 --zip "$RUNNER_TEMP/macos/Continoid-macOS-x86_64.zip"
           python3 extensions/browser/build.py --version "$VERSION" --out dist/browser
           if [ -n "$SPARKLE_KEY" ]; then
-            python3 -c "import cryptography" 2>/dev/null || python3 -m pip install --quiet cryptography
+            python3 -c "import cryptography" 2>/dev/null || python3 -m pip install --quiet -r ci/requirements.txt
             umask 077
             printf '%s' "$SPARKLE_KEY" > "$RUNNER_TEMP/sparkle.key"
             python3 scripts/continoid/release_tools.py assemble \

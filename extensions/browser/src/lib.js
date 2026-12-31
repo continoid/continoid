@@ -52,7 +52,11 @@
         return href;
       case 'mailto:': {
         const rawRest = href.slice('mailto:'.length);
-        const addresses = decode(rawRest.split('?')[0]);
+        const queryAt = rawRest.indexOf('?');
+        const rawAddresses = queryAt >= 0 ? rawRest.slice(0, queryAt) : rawRest;
+        const tail = queryAt >= 0 ? rawRest.slice(queryAt) : '';
+        if (tail && !validMailtoTail(tail)) return null;
+        const addresses = decode(rawAddresses);
         if (
           !addresses ||
           /[^\x20-\x7e]/.test(addresses) ||
@@ -76,6 +80,18 @@
       default:
         return null;
     }
+  }
+
+  function validMailtoTail(value) {
+    for (let i = 0; i < value.length; i++) {
+      if (value[i] !== '%') continue;
+      const hex = value.slice(i + 1, i + 3);
+      if (!/^[0-9a-fA-F]{2}$/.test(hex)) return false;
+      const byte = parseInt(hex, 16);
+      if (byte < 0x20 || byte === 0x7f) return false;
+      i += 2;
+    }
+    return true;
   }
 
   /** web, mailto or tel, for a normalised address. */
@@ -125,7 +141,7 @@
   function stateKey(device, kind = 'web') {
     if (!device.connected) return 'stateOffline';
     if (kind === 'tel' && !device.calls) return 'stateCallsOff';
-    if (kind === 'web' && !device.links) return 'stateLinksOff';
+    if ((kind === 'web' || kind === null) && !device.links) return 'stateLinksOff';
     return 'stateConnected';
   }
 

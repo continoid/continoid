@@ -148,8 +148,9 @@ struct LocalDataLocations {
                                     support.appendingPathComponent(ClipboardHistory.fileName)]
         case .diagnostics: [support.appendingPathComponent("diagnostics.json")]
         case .remoteAudit: [support.appendingPathComponent(RemoteControlAuditStore.fileName)]
-        // The History window's file (Files 2.0); the live reset also clears the rows in memory.
-        case .transferHistory: [support.appendingPathComponent(TransferHistoryStore.fileName)]
+        // The History window's file (Files 2.0) and queued offline sends; the live reset also clears the rows in memory.
+        case .transferHistory: [support.appendingPathComponent(TransferHistoryStore.fileName),
+                                support.appendingPathComponent(WaitingFileSends.fileName)]
         case .macActionsAudit: [support.appendingPathComponent(MacActionsAuditStore.fileName)]
         case .textMessages: [support.appendingPathComponent(SmsStore.folderName, isDirectory: true)]
         case .codeModel: [support.appendingPathComponent("Models", isDirectory: true)]

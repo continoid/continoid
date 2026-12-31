@@ -4,14 +4,15 @@ Continoid connects an Android device and a Mac over Wi-Fi, USB, Tailscale or an 
 
 ## What's new in 1.0.7
 
-- **File transfers.** Choose **Send when back online** to wait up to 24 hours for a specific paired device. Cancel waiting sends in Transfers. The Mac checks the selection for changes before sending.
-- **Messages and calls.** Keep editing a draft while your phone is offline. Check the phone before retrying a message marked **Send unconfirmed** to avoid sending it twice. Browse phone contacts and choose the default Calls tab.
+- **File transfers.** Choose **Send when back online** to wait up to 24 hours for a specific paired device. Cancel waiting sends in Transfers. The Mac checks the selection for changes before sending and keeps folder sends waiting when the peer does not support folders.
+- **Pairing and shortcuts.** Turn on **Open Continoid directly on Android** in the Mac QR window to open Continoid directly on Android when installed (or fall back to the local pairing page in the browser). Set a **Keyboard shortcut** for Ping under **Settings > Device > Ping** on the Mac.
+- **Messages and calls.** Keep editing a draft while your phone is offline. Check the phone before retrying a message marked **Send unconfirmed** to avoid sending it twice. Browse phone contacts without splitting multi-number contacts or stalling on oversized entries, and choose the default Calls tab.
 - **Screen captures.** Use **Send last capture to** in the Android connection notification to send the latest accessible screenshot or recording to the named Mac. **Send copied item** sends the clipboard.
 - **Device controls.** Decide which devices can ring or ping this one. Follow the setup steps for Focus and Do Not Disturb in either direction and choose which media player to control.
-- **Mac privacy and accessibility.** Unlock to reveal also covers clipboard history. Settings and transfer windows adapt to the Mac's contrast and transparency preferences.
-- **Verification codes.** The Mac can recognise clearly labelled codes locally. If you previously allowed local apps to read codes using sender filters, access starts off again. Enabling it now lets any process running under your Mac account read new codes from all senders for up to ten minutes.
-- **Browser sharing.** Connector setup opens the installation guide. The updated extension keeps a pending link in memory for up to 30 seconds while you choose a device.
-- **Reliability.** Improved reconnects, transfer cancellation, notification cleanup and relay limits.
+- **Mac privacy and accessibility.** Unlock to reveal also covers clipboard history. Settings and transfer windows adapt to the Mac's contrast and transparency preferences. Resetting Activity and logs removes saved partial files and queued offline sends, and Mac pairing, queue, socket and model file checks are tightened.
+- **Verification codes.** The Mac can recognise clearly labelled codes locally and verifies the downloaded code model again before each cold load. A compatible phone can send the matching expanded text of a shortened, visible SMS to the Mac's code reader, and conflicting labelled codes leave the alert plain. If you previously allowed local apps to read codes using sender filters, access starts off again. Enabling it now lets any process running under your Mac account read new codes from all senders for up to ten minutes.
+- **Browser sharing.** Connector setup opens the installation guide and reports launch problems. The updated extension keeps a pending link in memory for up to 30 seconds while you choose a device, fixes disabled-device labels on unsupported tabs and rejects control escapes in `mailto:` queries/fragments.
+- **Reliability.** Fixed Android 14+ USB accessory permission requests, rendezvous registration stalls, TURN allocation leak and release races, SMS lookup tracking cleanup and direct-dial address validation. Improved rendezvous configuration validation, reconnects, transfer cancellation and notification cleanup.
 
 ## Install
 

@@ -30,13 +30,12 @@ struct LiveSettingsView: View {
     @ObservedObject var agentsMirror: AgentsMirror
     @ObservedObject var localAgentCodes: LocalAgentCodes
     @ObservedObject var browserSupport: BrowserSupport
+    @ObservedObject private var clipboardHistory = ClipboardHistory.shared
     @State private var group: SettingsGroup = .devices
     /// A link to an old pane (a notification, setup, Allow on a sync line): the card to scroll to.
     @State private var cardRequest: SettingsCardRequest?
     @State private var availableShortcuts: [String]?
     @State private var phoneLinkStatus: String?
-    /// While Remote control is open: notices Accessibility being allowed in System Settings.
-    private let accessibilityTicker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     init(discovery: BonjourDiscovery, pairing: PairingCoordinator, settings: ContinoidSettings, updater: AppUpdater, inSetup: Bool = false) {
         self.discovery = discovery
@@ -105,9 +104,13 @@ struct LiveSettingsView: View {
             settings.refreshLoginItemStatus()
             if (group == .phone || inSetup), focusSync.settings.follow { loadShortcuts() }
         }
-        .onReceive(accessibilityTicker) { _ in
-            if group == .control { remoteInput.refreshAccessibility() }
-            if group == .control { macScreen.refreshDisplays() }
+        .task(id: group) {
+            guard group == .control else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                remoteInput.refreshAccessibility()
+                macScreen.refreshDisplays()
+            }
         }
         .onChange(of: group) { shown in
             if shown == .devices { Task { await pairing.refreshTailnet() } }
@@ -147,7 +150,7 @@ struct LiveSettingsView: View {
         model.autoClipboard = settings.autoClipboardEnabled
         model.autoClipboardDevices = settings.autoClipboardDevices
         model.clipboardFiles = settings.clipboardFilesEnabled
-        model.clipboardHistory = ClipboardHistory.shared.enabled
+        model.clipboardHistory = clipboardHistory.enabled
         model.autoScreenshotSync = ScreenshotAutoSync.shared.enabled
         model.phoneMediaKeys = pairing.phoneMedia.mediaKeysEnabled
         model.handoff = HandoffDisplay(takeover: handoff.takeover, state: handoff.state, overridden: handoff.overridden, failed: handoff.failed)

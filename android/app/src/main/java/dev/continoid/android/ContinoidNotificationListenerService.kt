@@ -107,9 +107,11 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
         activeService?.get() === this && smsLookups[notificationId] == generation
     }
 
-    private fun invalidateSmsLookup(notificationId: String) {
+    private fun invalidateSmsLookup(notificationId: String, expectedGeneration: Long? = null) {
         synchronized(notificationStateLock) {
-            smsLookups.remove(notificationId)
+            if (expectedGeneration == null || smsLookups[notificationId] == expectedGeneration) {
+                smsLookups.remove(notificationId)
+            }
         }
     }
 
@@ -306,8 +308,9 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
         val matchSmsAsync = smsDefaultApp && !groupSummary && continoid.settings.smsOn()
         fun forwardWithSms(replyAllowed: Boolean, threadId: Long?, expectedSmsGeneration: Long? = null) {
             if (expectedSmsGeneration != null && !isCurrentSmsLookup(notificationId, expectedSmsGeneration)) return
-            clearPendingCallPost(notificationId)
-            if (forwardedNotifications.systemKey(notificationId) == sbn.key) {
+            try {
+                clearPendingCallPost(notificationId)
+                if (forwardedNotifications.systemKey(notificationId) == sbn.key) {
                 val forwardedTo = continoid.pairing.sendNotification(
                     packageName = sbn.packageName,
                     applicationName = applicationName,
@@ -352,7 +355,10 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
                         caller = if (callType == "incoming") title else null,
                     )
                 }
-                evictForwardedNotifications()
+                    evictForwardedNotifications()
+                }
+            } finally {
+                if (expectedSmsGeneration != null) invalidateSmsLookup(notificationId, expectedSmsGeneration)
             }
         }
         val forward = Runnable { forwardWithSms(smsReply, smsThreadId) }
@@ -363,7 +369,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
             // The app's own Mark as read, for a conversation read on the Mac (sms.mark_read).
             val markReadToken = actions.firstOrNull { it.markRead }?.token ?: storeHiddenMarkRead(notificationId, notification)
             val existingThreadId = dev.continoid.android.sms.SmsNotificationTargets.get(notificationId)?.threadId
-            submitSmsLookup {
+            val future = submitSmsLookup {
                 val resolvedThreadId = (if (provider.canRead) {
                     runCatching {
                         dev.continoid.android.sms.matchNotificationThread(
@@ -386,13 +392,21 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
                         dev.continoid.android.sms.SmsNotificationTargets.record(target)
                         true
                     } else {
+                        if (smsLookups[notificationId] == smsGeneration) {
+                            smsLookups.remove(notificationId)
+                        }
                         false
                     }
                 }
                 if (!recorded) return@submitSmsLookup
                 // With the sender hidden and no conversation found, a reply could only fail: no Reply on the Mac.
                 val resolvedReply = replyToken != null || (provider.canSend && provider.canRead && (resolvedThreadId != null || title.isNotBlank()))
-                mainHandler.post { forwardWithSms(resolvedReply, resolvedThreadId, smsGeneration) }
+                if (!mainHandler.post { forwardWithSms(resolvedReply, resolvedThreadId, smsGeneration) }) {
+                    invalidateSmsLookup(notificationId, smsGeneration)
+                }
+            }
+            if (future == null) {
+                invalidateSmsLookup(notificationId, smsGeneration)
             }
         } else {
             invalidateSmsLookup(notificationId)

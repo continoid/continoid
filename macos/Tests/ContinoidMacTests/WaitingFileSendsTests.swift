@@ -27,6 +27,27 @@ final class WaitingFileSendsTests: XCTestCase {
         XCTAssertTrue(WaitingFileSends(fileURL: journal).entries.isEmpty)
     }
 
+    @MainActor
+    func testFullQueueWithLargeBookmarksSurvivesReload() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let journal = root.appendingPathComponent("waiting.json")
+        let store = WaitingFileSends(fileURL: journal)
+        let bookmarks = Array(repeating: Data(repeating: 0, count: 1_600), count: 100)
+        let created = Date()
+        let entries = (0..<50).map { index in
+            WaitingFileSend(id: String(index), deviceID: "phone-a", name: "100 files", bookmarks: bookmarks,
+                            optimization: nil, created: created)
+        }
+
+        XCTAssertTrue(store.replace(entries))
+        let persisted = try Data(contentsOf: journal)
+        XCTAssertGreaterThan(persisted.count, 4 * 1024 * 1024)
+        let reopened = WaitingFileSends(fileURL: journal)
+        XCTAssertEqual(reopened.entries.map(\.id), entries.map(\.id))
+        XCTAssertEqual(reopened.entries.last?.bookmarks, bookmarks)
+    }
+
     func testPeerTurningOffFilesCannotCancelOtherPhonesOrWaitingRows() {
         var live = FileTransferRow(id: "active", name: "file", status: "Sending", active: true,
                                    startedAt: Date(), deviceID: "phone-a")

@@ -1,7 +1,7 @@
 //! TURN over UDP (RFC 8656), using TURN REST credentials from a relay grant.
 
 use crate::addrs::canonical;
-use crate::mux::{Mux, Path};
+use crate::mux::{next_turn_id, Mux, Path};
 use crate::stun::{self, Message};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +10,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 pub struct Allocation {
+    pub id: u64,
     mux: Arc<Mux>,
     pub server: SocketAddr,
     pub relay_id: String,
@@ -112,6 +113,7 @@ pub async fn release_left_behind(mux: Arc<Mux>, server: SocketAddr, username: &s
     let key = stun::long_term_key(username, &realm.realm, password);
     let (stop, _) = watch::channel(false);
     let probe = Allocation {
+        id: 0,
         mux: mux.clone(),
         server,
         relay_id: String::new(),
@@ -157,7 +159,9 @@ impl Allocation {
         };
         let key = stun::long_term_key(username, &realm, password);
         let (stop, mut stop_rx) = watch::channel(false);
+        let id = next_turn_id();
         let partial = Allocation {
+            id,
             mux: mux.clone(),
             server,
             relay_id: relay_id.to_string(),
@@ -184,7 +188,7 @@ impl Allocation {
         if lifetime.is_zero() {
             return Err("zero lifetime".into());
         }
-        mux.add_turn(server);
+        mux.add_turn_owned(server, id);
         let mut seed = [0u8; 2];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut seed).expect("random");
         mux.seed_channels(server, u16::from_be_bytes(seed));
@@ -323,6 +327,7 @@ impl Allocation {
     pub(crate) fn new_for_test(mux: Arc<Mux>, server: SocketAddr, relay_id: &str) -> Arc<Allocation> {
         let (stop, _) = watch::channel(false);
         Arc::new(Allocation {
+            id: next_turn_id(),
             mux,
             server: canonical(server),
             relay_id: relay_id.to_string(),
@@ -393,7 +398,7 @@ impl Allocation {
     pub async fn release(&self) {
         self.mark_dead();
         let _ = self.refresh(0).await;
-        self.mux.remove_turn(self.server);
+        self.mux.remove_turn_if(self.server, self.id);
     }
 }
 

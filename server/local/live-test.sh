@@ -54,15 +54,16 @@ wait "$A1_PID" "$B1_PID"
 grep -h '"probe":"tunnel"\|first_echo\|echo_rtt\|race' "$WORK/a1.log" | cut -c1-220
 
 echo "== 2. direct (learned tailnet address), then failover to the relay at 8 s"
-if [ "$TEST_IP" = "127.0.0.1" ]; then
-  echo "note: TEST_IP=127.0.0.1 is loopback, so parse_learned drops --address; pass a non-loopback address to test direct learned dialling"
+if [ "$TEST_IP" = "127.0.0.1" ] || [ "$TEST_IP" = "::1" ]; then
+  echo "skipping: TEST_IP=$TEST_IP is loopback and parse_learned rejects loopback addresses; pass a non-loopback TEST_IP to run test 2"
+else
+  "$PROBE" --id aaaa --peer bbbb --side 0 --secret "$SECRET" --control "$CONTROL" --port 42460 --address "$TEST_IP:42461" --relay-only-after 8 --seconds 22 > "$WORK/a2.log" &
+  A2_PID=$!
+  "$PROBE" --id bbbb --peer aaaa --side 1 --secret "$SECRET" --control "$CONTROL" --port 42461 --address "$TEST_IP:42460" --seconds 22 > "$WORK/b2.log" &
+  B2_PID=$!
+  wait "$A2_PID" "$B2_PID"
+  grep -h '"probe":"tunnel"\|relay_only_on\|bridge_closed\|first_echo\|race' "$WORK/a2.log" | cut -c1-220
 fi
-"$PROBE" --id aaaa --peer bbbb --side 0 --secret "$SECRET" --control "$CONTROL" --port 42460 --address "$TEST_IP:42461" --relay-only-after 8 --seconds 22 > "$WORK/a2.log" &
-A2_PID=$!
-"$PROBE" --id bbbb --peer aaaa --side 1 --secret "$SECRET" --control "$CONTROL" --port 42461 --address "$TEST_IP:42460" --seconds 22 > "$WORK/b2.log" &
-B2_PID=$!
-wait "$A2_PID" "$B2_PID"
-grep -h '"probe":"tunnel"\|relay_only_on\|bridge_closed\|first_echo\|race' "$WORK/a2.log" | cut -c1-220
 
 sleep 1
 sudo kill "$CAPTURE" 2>/dev/null || true

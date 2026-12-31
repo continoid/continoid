@@ -56,7 +56,7 @@ const val DEFAULT_REDACTED_TEXT = "Sensitive notification content hidden"
 
 /** Normalizes whitespace, case and trailing sentence punctuation so minor placeholder variants still match. */
 private fun normalizeRedactedText(value: String): String =
-    value.trim().replace(Regex("\\s+"), " ").trimEnd('.', '!', '?', '。', '…').lowercase()
+    value.trim().replace(Regex("\\s+"), " ").trimEnd('.', '!', '?', '。', '…').lowercase(java.util.Locale.ROOT)
 
 /** The notification text is Android's placeholder rather than the message. */
 fun isRedactedNotificationText(text: String, systemPlaceholder: String?): Boolean {

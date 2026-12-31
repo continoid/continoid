@@ -142,9 +142,14 @@ internal class AoaAccessoryTransport(
         if (!usb.hasPermission(accessory)) {
             if (askedPermission != accessory) {
                 askedPermission = accessory
-                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-                val permission = PendingIntent.getBroadcast(context, 0, Intent(permissionAction).setPackage(context.packageName), flags)
-                runCatching { usb.requestPermission(accessory, permission) }
+                var flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    flags = flags or PendingIntent.FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT
+                }
+                runCatching {
+                    val permission = PendingIntent.getBroadcast(context, 0, Intent(permissionAction).setPackage(context.packageName), flags)
+                    usb.requestPermission(accessory, permission)
+                }
             }
             return
         }

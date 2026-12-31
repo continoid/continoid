@@ -56,13 +56,15 @@ internal data class LocalPairingTarget(val address: String, val port: Int, val d
         private val appLinkPayload = Regex("""([0-9.]{7,15}):([0-9]{4,5}):([0-9a-fA-F-]{36}):([0-9]{1,12}):[0-9]{4,5}:[0-9a-f]{32}""")
 
         fun decode(uri: Uri?, now: Long = Instant.now().epochSecond): LocalPairingTarget? {
-            if (uri?.scheme == "https") {
-                if (uri.encodedAuthority != "continoid.github.io" || uri.encodedPath != "/pair/" || uri.encodedQuery != null) return null
+            if (uri?.scheme?.equals("https", ignoreCase = true) == true) {
+                if (uri.encodedAuthority?.equals("continoid.github.io", ignoreCase = true) != true ||
+                    uri.encodedPath != "/pair/" || uri.encodedQuery != null) return null
                 val payload = appLinkPayload.matchEntire(uri.encodedFragment.orEmpty()) ?: return null
                 val (host, port, device, expires) = payload.destructured
                 return validated(host, port, device, expires.toLong())?.takeUnless { it.hasExpired(now) }
             }
-            if (uri?.scheme != "continoid" || uri.authority != "lan-pair") return null
+            if (uri?.scheme?.equals("continoid", ignoreCase = true) != true ||
+                uri.authority?.equals("lan-pair", ignoreCase = true) != true) return null
             return validated(uri.getQueryParameter("host"), uri.getQueryParameter("port"), uri.getQueryParameter("device"))
         }
 

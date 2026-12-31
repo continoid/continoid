@@ -279,7 +279,12 @@ impl IceAgent {
             }
             drop(this);
             ticks = ticks.saturating_add(1);
-            let wait = if ticks < 200 { Duration::from_millis(20) } else { Duration::from_millis(100) };
+            let wait = match ticks {
+                0..=199 => Duration::from_millis(20),
+                200..=219 => Duration::from_millis(100),
+                220..=229 => Duration::from_millis(250),
+                _ => Duration::from_secs(1),
+            };
             tokio::time::sleep(wait).await;
         }
     }

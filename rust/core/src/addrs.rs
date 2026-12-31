@@ -188,13 +188,16 @@ pub fn parse_learned(a: &str, port: u16) -> Option<SocketAddr> {
             if first == 0 || first >= 240 || v4.is_documentation()
                 || (first == 198 && (second == 18 || second == 19))
                 || (first == 192 && second == 0 && third == 0)
+                || (first == 192 && second == 88 && third == 99)
             {
                 return None;
             }
         }
         IpAddr::V6(v6) => {
             let s = v6.segments();
-            if !(is_ula(&v6) || is_global_v6(&v6)) || (s[0] == 0x2001 && s[1] == 0xdb8)
+            if !(is_ula(&v6) || is_global_v6(&v6))
+                || (s[0] == 0x2001 && (s[1] == 0x0 || s[1] == 0x2 || s[1] == 0xdb8 || (s[1] & 0xfff0) == 0x10 || (s[1] & 0xfff0) == 0x20))
+                || s[0] == 0x2002
                 || (s[0] == 0x3fff && s[1] < 0x1000)
             {
                 return None;
@@ -295,7 +298,8 @@ mod tests {
             assert_eq!(learned_target(literal, 42458, kind), None, "{literal} as {kind}");
         }
         for literal in ["0.0.0.1", "169.254.1.2", "::ffff:169.254.1.2", "fe80::1", "::2", "240.0.0.1",
-                        "192.0.2.1", "198.19.0.1", "2001:db8::1", "3fff:1::1", "host.invalid"] {
+                        "192.0.2.1", "192.88.99.1", "198.19.0.1", "2001::1", "2001:2::1", "2001:10::1",
+                        "2001:20::1", "2001:db8::1", "2002:c000:0201::1", "3fff:1::1", "host.invalid"] {
             assert!(parse_learned(literal, 42458).is_none(), "{literal}");
         }
         assert!(learned_target("10.1.2.3", 0, "lan").is_none());

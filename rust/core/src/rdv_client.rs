@@ -28,9 +28,10 @@ pub enum RdvEvent {
     /// A step of the connection finished (dns, tcp, tls, upgrade, challenge, signed), for the waterfall.
     Timing(&'static str),
     /// Signed in. `generation`: monotonic id of this connection. `inline_ids`: the registration that went with the
-    /// sign-in (the service answers `registered` next). `warm_inline`: the exact warm relay request that went too.
-    /// `relays`: the pool, when the service lists it.
-    Connected { generation: u64, inline_ids: Option<Vec<String>>, warm_inline: Option<WarmRequest>, relays: Vec<RelayInfo> },
+    /// sign-in (the service answers `registered` next). `registered`: whether `inline_ids` matched the current ID
+    /// set at welcome time (when false, the node must send a `register` message before persistent frames flush).
+    /// `warm_inline`: the exact warm relay request that went too. `relays`: the pool, when the service lists it.
+    Connected { generation: u64, inline_ids: Option<Vec<String>>, registered: bool, warm_inline: Option<WarmRequest>, relays: Vec<RelayInfo> },
     Disconnected(String),
     Msg(Msg),
 }
@@ -366,7 +367,7 @@ async fn session(
     let current_ids = shared.ids.lock().unwrap().clone();
     let mut registered = fast_ids.as_ref() == Some(&current_ids);
     *shared.last_heard.lock().unwrap() = Some(Instant::now());
-    let _ = events.send(RdvEvent::Connected { generation: conn_gen, inline_ids: fast_ids, warm_inline, relays });
+    let _ = events.send(RdvEvent::Connected { generation: conn_gen, inline_ids: fast_ids, registered, warm_inline, relays });
     if registered && !flush_carry(&mut ws, carry).await {
         return "send_failed".into();
     }

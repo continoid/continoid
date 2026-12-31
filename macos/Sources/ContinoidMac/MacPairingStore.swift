@@ -372,7 +372,7 @@ enum PairingFile {
         guard fstat(fd, &info) == 0 else { throw PairingFileError.system("fstat", errno) }
         guard info.st_mode & S_IFMT == S_IFREG else { throw PairingFileError.notARegularFile }
         guard info.st_nlink == 1 else { throw PairingFileError.multipleLinks }
-        guard info.st_uid == getuid() else { throw PairingFileError.wrongOwner }
+        guard info.st_uid == geteuid() else { throw PairingFileError.wrongOwner }
         guard info.st_size <= maximumSize else { throw PairingFileError.tooLarge }
         if info.st_mode & 0o777 != 0o600 {
             NSLog("PAIRING_STORE file mode %@ is not 600; repairing", String(info.st_mode & 0o777, radix: 8))

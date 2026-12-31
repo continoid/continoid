@@ -172,11 +172,19 @@ def resolve_version(channel: str, next_version: str, requested: str | None, mome
 
 
 def check_release_notes(text: str, version: str) -> None:
-    """Catch stale published-version headings before a tag builds its GitHub release."""
+    """Catch stale or missing version headings before a tag builds its GitHub release."""
     expected = {version, versions.parse(version).core}
-    for heading in re.findall(r"^#{1,2} (?:Continoid |What's new in )(\S+)", text, re.MULTILINE):
-        if versions.parse(heading) and heading not in expected:
-            raise ReleaseError(f"Release notes still refer to {heading}, preparing {version}")
+    matched = False
+    for raw in re.findall(r"^#{1,2} (?:Continoid |What's new in )(\S+)", text, re.MULTILINE):
+        heading = raw.rstrip(":.,;)")
+        if heading.startswith("v") and len(heading) > 1 and heading[1].isdigit():
+            heading = heading[1:]
+        if versions.parse(heading):
+            if heading not in expected:
+                raise ReleaseError(f"Release notes still refer to {heading}, preparing {version}")
+            matched = True
+    if not matched:
+        raise ReleaseError(f"Release notes have no heading for {version}")
 
 
 # ---------------------------------------------------------------- helpers
@@ -721,14 +729,15 @@ def verify(dist: Path, props: dict[str, str], public_key: str) -> list[str]:
             if not name or name in (".", "..") or "/" in name or "\\" in name or name in seen_names:
                 raise ReleaseError(f"invalid or duplicate entry in SHA256SUMS: {name!r}")
             seen_names.add(name)
-            target = (release_dir / name).resolve()
-            if target.parent != release_dir.resolve() or not target.is_file():
+            entry = release_dir / name
+            target = entry.resolve()
+            if entry.is_symlink() or target.parent != release_dir.resolve() or not target.is_file():
                 raise ReleaseError(f"SHA256SUMS entry missing or outside release directory: {name!r}")
             if sha256_file(target) != digest:
                 raise ReleaseError(f"SHA256SUMS mismatch for {name}")
-        actual_files = {p.name for p in release_dir.iterdir() if p.is_file() and p.name != "SHA256SUMS"}
-        if missing_sums := actual_files - seen_names:
-            raise ReleaseError(f"SHA256SUMS missing entries: {', '.join(sorted(missing_sums))}")
+        actual_entries = {p.name for p in release_dir.iterdir() if p.name != "SHA256SUMS"}
+        if unexpected := actual_entries - seen_names:
+            raise ReleaseError(f"SHA256SUMS missing entries: {', '.join(sorted(unexpected))}")
         report.append("SHA256SUMS ok")
     return report
 

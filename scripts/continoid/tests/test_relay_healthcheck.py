@@ -1,4 +1,4 @@
-"""The relay health checks must use the STUN client's supported options and require a reply."""
+"""Test relay configuration and the STUN health checks."""
 
 import json
 import os
@@ -9,6 +9,27 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+class RelayEntrypointTests(unittest.TestCase):
+    def test_zero_quota_and_capacity_are_written_to_the_config(self):
+        relay = ROOT / "server" / "relay"
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            turnserver = work / "turnserver"
+            turnserver.write_text('#!/bin/sh\n[ "$1" = -c ] && cat "$2"\n')
+            turnserver.chmod(0o755)
+            entrypoint = (relay / "entrypoint.sh").read_text().replace(
+                "/etc/continoid-relay/turnserver.conf.template", '"$TEST_TEMPLATE"'
+            ).replace("/run/coturn/turnserver.conf", '"$TEST_CONFIG"')
+            env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"],
+                   "TEST_TEMPLATE": str(relay / "turnserver.conf.template"), "TEST_CONFIG": str(work / "turnserver.conf"),
+                   "TURN_SECRET": "01" * 32, "EXTERNAL_IP": "127.0.0.1", "TOTAL_QUOTA": "0", "BPS_CAPACITY": "0",
+                   "LISTEN_PORT": "3478", "MIN_PORT": "61000", "MAX_PORT": "62999", "LISTENING_IP": "", "ALLOWED_PEER_IP": ""}
+            result = subprocess.run(["/bin/sh", "-c", entrypoint], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("total-quota=0", result.stdout.splitlines())
+            self.assertIn("bps-capacity=0", result.stdout.splitlines())
 
 
 class RelayHealthcheckTests(unittest.TestCase):

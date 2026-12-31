@@ -84,10 +84,25 @@ class DialerProvider(private val context: Context) {
             var read = 0
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(0)
-                if (read++ >= ROWS_READ_MAX || (offset != null && id !in offsets && offsets.size >= DialerLimits.CONTACTS_MAX)) {
+                if (offset != null && id !in offsets && (read >= ROWS_READ_MAX || offsets.size >= DialerLimits.CONTACTS_MAX)) {
                     next = cursor.position
                     break
                 }
+                if (read >= ROWS_READ_MAX) {
+                    if (offset != null && offsets.size > 1) {
+                        val partialOffset = offsets.remove(id)
+                        rows.removeAll { it.contactId == id }
+                        next = partialOffset ?: cursor.position
+                        break
+                    }
+                    if (offset == null) {
+                        next = cursor.position
+                        break
+                    }
+                    // Single contact exceeds ROWS_READ_MAX: skip its remaining rows to avoid splitting or stalling.
+                    continue
+                }
+                read++
                 val number = cursor.getString(2)?.trim().orEmpty()
                 if (number.isEmpty()) continue
                 offsets.putIfAbsent(id, cursor.position)

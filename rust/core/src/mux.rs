@@ -114,9 +114,16 @@ struct Reservation {
     retired_at: Option<std::time::Instant>,
 }
 
+static NEXT_TURN_ID: AtomicU64 = AtomicU64::new(1);
+
+pub fn next_turn_id() -> u64 {
+    NEXT_TURN_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Channel numbers of one TURN allocation, both ways.
 #[derive(Default)]
 pub struct Channels {
+    owner: u64,
     by_peer: HashMap<SocketAddr, u16>,
     by_number: HashMap<u16, SocketAddr>,
     /// Numbers handed out for binds in flight, refcounted so concurrent binds share one reservation.
@@ -510,11 +517,22 @@ impl Mux {
         self.state.lock().unwrap().turns.entry(server).or_default();
     }
 
-    pub fn remove_turn(&self, server: SocketAddr) {
+    pub fn add_turn_owned(&self, server: SocketAddr, owner: u64) {
         let mut state = self.state.lock().unwrap();
+        state.turns.insert(server, Channels { owner, ..Default::default() });
+        state.v_by_path.retain(|p, _| p.via != Via::Turn(server));
+        state.path_by_v.retain(|_, p| p.via != Via::Turn(server));
+    }
+
+    pub fn remove_turn_if(&self, server: SocketAddr, owner: u64) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if !state.turns.get(&server).is_some_and(|c| c.owner == owner) {
+            return false;
+        }
         state.turns.remove(&server);
         state.v_by_path.retain(|p, _| p.via != Via::Turn(server));
         state.path_by_v.retain(|_, p| p.via != Via::Turn(server));
+        true
     }
 
     pub fn has_channel(&self, server: SocketAddr, peer: SocketAddr) -> bool {

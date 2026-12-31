@@ -86,3 +86,16 @@ class SecurityGateTests(unittest.TestCase):
             "extensions": [{"name": "ext", "rules": [{"id": "dup/rule", "properties": {"security-severity": "9.0"}, "defaultConfiguration": {"level": "error"}}]}],
         }, "results": [{"ruleId": "dup/rule"}]}]}
         self.assertEqual(blocking_findings(data), [])
+
+    def test_driver_rule_reference_index_and_null_rule_objects(self):
+        data = report("8.5")
+        data["runs"][0]["results"] = [{"rule": {"index": 0}}]
+        self.assertEqual(blocking_findings(data), ["test/rule"])
+        data = {"runs": [{"tool": {"driver": {"rules": [
+            {"id": "test/nulls", "properties": None, "defaultConfiguration": None}
+        ]}}, "results": [{"ruleId": "test/nulls"}]}]}
+        self.assertEqual(blocking_findings(data), [])
+        # Invalid toolComponent.index does not fall back to driver ruleIndex.
+        data = report("8.5")
+        data["runs"][0]["results"] = [{"ruleIndex": 0, "rule": {"index": 0, "toolComponent": {"index": 9}}}]
+        self.assertEqual(blocking_findings(data), [])

@@ -3147,9 +3147,12 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func queueResolvedFiles(_ urls: [URL], item: WaitingFileSend) {
+        guard registry.state(for: item.deviceID)?.remoteFolders == true ||
+                urls.allSatisfy({ (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == false }) else {
+            refreshWaitingFileSends()
+            return
+        }
         guard markWaitingAttempted(item.id),
-              registry.state(for: item.deviceID)?.remoteFolders == true ||
-                urls.allSatisfy({ (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == false }),
               let handle = SendDispatcher.send(urls: urls, to: item.deviceID, pairing: self, optimization: item.optimization, waiting: item) else {
             refreshWaitingFileSends()
             return

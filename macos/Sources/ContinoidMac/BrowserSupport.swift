@@ -306,28 +306,37 @@ final class BrowserHostServer: @unchecked Sendable {
     func start() throws {
         guard source == nil else { return }
         let directory = (path as NSString).deletingLastPathComponent
+        let socketName = (path as NSString).lastPathComponent
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let directoryFD = try UpdateControlServer.openPrivateDirectory(directory, owner: getuid())
+        defer { close(directoryFD) }
+        var dirInfo = stat()
+        guard fstat(directoryFD, &dirInfo) == 0 else { throw UpdateControlError.system("fstat", errno) }
+        let dirDev = dirInfo.st_dev, dirIno = dirInfo.st_ino
         var info = stat()
-        if lstat(path, &info) == 0 {
+        if fstatat(directoryFD, socketName, &info, AT_SYMLINK_NOFOLLOW) == 0 {
             guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == getuid() else { throw UpdateControlError.system("exists", EEXIST) }
             if case let .success(fd) = UpdateControlSocket.connect(path) { close(fd); throw UpdateControlError.alreadyServed }
-            guard unlink(path) == 0 || errno == ENOENT else { throw UpdateControlError.system("unlink", errno) }
+            guard unlinkat(directoryFD, socketName, 0) == 0 || errno == ENOENT else { throw UpdateControlError.system("unlink", errno) }
         }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw UpdateControlError.system("socket", errno) }
         var started = false
         defer { if !started { close(fd) } }
         // Avoid process-wide umask(): bind inside a private 0700 temp directory when sun_path permits,
-        // chmod to 0600 and listen before publishing via link(2) so no other user can ever connect.
+        // chmod to 0600 and listen before publishing via linkat(2) so no other user can ever connect.
         let templatePath = (directory as NSString).appendingPathComponent(".bXXXXXX")
         let candidateLength = (templatePath as NSString).appendingPathComponent("s").utf8.count
         let sunPathCapacity = MemoryLayout.size(ofValue: sockaddr_un().sun_path)
         if candidateLength < sunPathCapacity {
             var templateBytes = Array(templatePath.utf8CString)
-            guard let created = mkdtemp(&templateBytes) else {
+            let created = templateBytes.withUnsafeMutableBufferPointer { buffer -> String? in
+                guard let base = buffer.baseAddress, mkdtemp(base) != nil else { return nil }
+                return String(cString: base)
+            }
+            guard let tempDir = created else {
                 throw UpdateControlError.system("mkdtemp", errno)
             }
-            let tempDir = String(cString: created)
             let tempSocket = (tempDir as NSString).appendingPathComponent("s")
             defer {
                 unlink(tempSocket)
@@ -341,37 +350,35 @@ final class BrowserHostServer: @unchecked Sendable {
             guard chmod(tempSocket, 0o600) == 0, listen(fd, 8) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
                 throw UpdateControlError.system("listen", errno)
             }
-            guard link(tempSocket, path) == 0 else {
+            guard linkat(AT_FDCWD, tempSocket, directoryFD, socketName, 0) == 0 else {
                 throw UpdateControlError.system("link", errno)
             }
         } else {
-            var dirInfo = stat()
-            guard lstat(directory, &dirInfo) == 0,
-                  (dirInfo.st_mode & S_IFMT) == S_IFDIR,
-                  dirInfo.st_uid == getuid(),
-                  (dirInfo.st_mode & 0o1000) == 0 else {
-                throw UpdateControlError.system("chmod", EPERM)
-            }
-            if (dirInfo.st_mode & 0o077) != 0 {
-                guard chmod(directory, 0o700) == 0 else {
-                    throw UpdateControlError.system("chmod", errno)
-                }
-            }
             var address = try UpdateControlSocket.address(path)
             let bound = withUnsafePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
             }
             guard bound == 0 else { throw UpdateControlError.system("bind", errno) }
             guard chmod(path, 0o600) == 0, listen(fd, 8) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
-                let code = errno; unlink(path); throw UpdateControlError.system("listen", code)
+                let code = errno; unlinkat(directoryFD, socketName, 0); throw UpdateControlError.system("listen", code)
             }
         }
         started = true
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in self?.acceptOne(fd) }
-        let path = self.path
         let stopped = DispatchSemaphore(value: 0)
-        source.setCancelHandler { close(fd); unlink(path); stopped.signal() }
+        source.setCancelHandler {
+            close(fd)
+            let checkFD = Darwin.open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            if checkFD >= 0 {
+                var current = stat()
+                if fstat(checkFD, &current) == 0, current.st_dev == dirDev, current.st_ino == dirIno {
+                    unlinkat(checkFD, socketName, 0)
+                }
+                close(checkFD)
+            }
+            stopped.signal()
+        }
         self.source = source
         self.stopped = stopped
         source.resume()
@@ -497,19 +504,30 @@ final class BrowserSupport: ObservableObject {
     func start() {
         guard enabled, availabilityProblem == nil, let installer, startupRetry == nil else { return }
         installer.install()
-        guard !installer.installed.isEmpty, !startServer() else { return }
+        guard !installer.installed.isEmpty else {
+            problem = .noBrowser
+            return
+        }
+        if startServer() {
+            if problem == .notListening || problem == .noBrowser { problem = nil }
+            return
+        }
 
         // The previous instance can still hold the socket while the new app is starting.
         startupRetry = Task { [weak self] in
+            var started = false
             for delay in [0.25, 0.5, 1.0, 2.0, 4.0] {
                 do { try await Task.sleep(for: .seconds(delay)) } catch { return }
                 guard let self, self.enabled else { return }
                 if self.startServer() {
                     if self.problem == .notListening { self.problem = nil }
+                    started = true
                     break
                 }
             }
-            self?.startupRetry = nil
+            guard let self else { return }
+            if !started && self.enabled { self.problem = .notListening }
+            self.startupRetry = nil
         }
     }
 
