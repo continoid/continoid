@@ -324,6 +324,13 @@
     <string name="devices_direct_calls_detail">Lets your paired device start, answer, decline and end calls</string>
     <string name="notification_apps_intro">Choose which apps may show their notifications on your paired devices. If you already receive notifications from an app installed on your Mac, turn it off here to avoid duplicate notifications.</string>
     <string name="notification_apps_empty">No apps available.</string>
+    <string name="notification_apps_hide_content">Hide content</string>
+    <string name="notification_apps_hide_content_detail">Send only the app name, without message text or actions</string>
+    <string name="notification_content_hidden">New notification</string>
+    <string name="overlay_answering_call">Answering %1$s…</string>
+    <string name="overlay_opening_link">Opening %1$s…</string>
+    <string name="camera_media_auto_title">Send camera photos and videos automatically</string>
+    <string name="camera_media_auto_detail">New items in DCIM/Camera go to the selected Mac through Files. Allow access to all photos and videos.</string>
 
     <string name="pair_title">Pair a device</string>
     <string name="pair_body">Open Continoid on your other device. Use the same Wi-Fi network or connect a Mac by USB. Choose it below, then check that both screens show the same code.</string>

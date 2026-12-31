@@ -137,7 +137,9 @@ are optional booleans described in their own sections; a missing draft key means
 `handoff_takeover_draft1` (always `true`): settings sync sends the Mac-only `handoff.takeover` setting only to peers that
 show it.
 
-**How many keys.** A map carries at most 128 keys, each 1 to 64 bytes (`protocol/messages.json` lists 46, and a sender
+`files_parallel_draft1` allows up to four simultaneous single-file sends per destination. A sender limits itself to one when the receiver omits the flag. Each file retains its own transfer ID, acknowledgements, and resume state.
+
+**How many keys.** A map carries at most 128 keys, each 1 to 64 bytes (`protocol/messages.json` lists the allowed keys, and a sender
 sends only listed keys). A receiver reads every key it knows from any map that fits in a frame, however many other keys
 it holds, and never closes the session because a map is larger: Android and the Mac look up each key they know.
 Keys over 64 bytes may be ignored. The vectors "a map of 128 keys is read in full" and "over 128 keys, every known key
@@ -345,6 +347,17 @@ network. `signalBars` is 0 through 4 and `signalDbm` is -140 through -40; both
 are omitted unless Android allows `READ_PHONE_STATE`, and a malformed or unknown
 value is ignored rather than closing the session. No cell, carrier or subscriber
 identity is sent. Receivers that predate these fields ignore them.
+
+A protocol 2 Mac can also advertise `battery_details_draft1` to receive optional
+pure-Android battery telemetry on `battery.update`: `plugged` (boolean), `source`
+(`ac`, `usb`, `wireless` or `dock`), `currentMa` (-20,000 through 20,000, net
+current into the battery with OEM sign normalization), `voltageMv` (2,500 through
+5,000), `powerMw` (0 through 250,000 while plugged), `chargerMw` (0 through
+250,000 max negotiated when exposed), `tempDeciC` (-200 through 1,000, tenths of
+degrees Celsius), `timeToFullMin` (0 through 2,880) and `timeToEmptyMin` (0
+through 10,080). Phones send these fields only to protocol 2 non-agent Macs with
+Battery enabled that advertise `battery_details_draft1`. No additional permissions
+are needed; malformed or out-of-range optional fields are ignored leniently.
 
 ### Clipboard (`clipboard.v1`)
 
@@ -691,6 +704,13 @@ An offer repeats its transfer ID in the outer session message so a receiver
 whose local file policy is disabled can return `files.rejected` without
 decrypting or accepting the offer. It then resends `features.update` to repair
 stale UI state on the sender.
+
+### Files between machines
+
+The macOS CLI can advertise `machine_files_draft1` to another CLI install. Encrypted `machine.request`
+and `machine.response` messages list folders and negotiate batches. A `files.offer` in a planned batch
+carries the `machine` object with the batch ID and manifest entry index. Each recipient checks its own
+trust record, read or write grant, and allowed folders on each request. See [Mac CLI transfers](cli-machines.md).
 
 ### Notifications (`notifications.send.v1`, `notifications.dismiss.v1`)
 
@@ -3054,3 +3074,45 @@ resume window. The source retains the locally approved capture and sends a new a
 binding. The receiver accepts a resume only for the original view or its pending request, and never reopens a
 view the user ended. Held input is released on the outgoing binding; control must begin under the new one.
 The source still enforces its capture permission, the paired identity, lock state and screen-sharing policy.
+
+## Draft: Decline call with SMS (`call_decline_sms_draft1`)
+
+Protocol 2 non-agent peers can negotiate `call_decline_sms_draft1`. The phone advertises it while
+Calls, Notifications and Text messages are enabled for that Mac; the Mac advertises it when it
+supports the action. On an incoming call card, the Mac may send `calls.decline_sms`:
+
+```json
+{
+  "version": 1,
+  "requestId": "550e8400-e29b-41d4-a716-446655440000",
+  "notificationId": "opaque-call-id",
+  "message": "I'll call you back soon."
+}
+```
+
+`message` is 1 to 320 characters. The phone declines the call (using `TelecomManager.endCall()` on
+Android 9+ or the notification's Decline action), resolves the incoming caller number without
+logging numbers or message bodies, refuses MMI/USSD strings (`*`/`#`), sends the SMS through
+`SmsSender`, and replies with `calls.decline_sms_result`:
+
+```json
+{
+  "version": 1,
+  "requestId": "550e8400-e29b-41d4-a716-446655440000",
+  "notificationId": "opaque-call-id",
+  "declined": true,
+  "smsSent": true
+}
+```
+
+When refused or partially completed, `reason` is one of `disabled`, `not_found`,
+`permission_required`, `no_number` or `failed`.
+
+## Draft: Auto-open links on Android (`phone_links_open_draft1`)
+
+A protocol 2 Android phone may advertise `phone_links_open_draft1` to indicate that it accepts
+`quick.request` with `feature: "links"` and `action: "open"`. Only validated `http://` or `https://`
+links are accepted. When the phone is unlocked and overlay permission is granted, it briefly shows
+a visible overlay pill to satisfy Android 16 background activity launch rules and opens the link in
+the default browser; otherwise it keeps the link as a normal offer and posts a high-priority
+notification.

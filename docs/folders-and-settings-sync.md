@@ -36,8 +36,8 @@ Out:
 - Reading or downloading phone files from the Mac. Browsing returns folder names only. The
   roadmap item "download from granted folders" needs its own capability and consent.
 - Resume inside a file (a file cut off mid-way restarts from byte 0, as today).
-- Broad storage access on Android: no `MANAGE_EXTERNAL_STORAGE`, `READ_EXTERNAL_STORAGE`,
-  `WRITE_EXTERNAL_STORAGE` or `READ_MEDIA_*`, ever.
+- Broad storage access for receiving folders. See [Files browsing](files-browse.md)
+  for the separate optional read-only view of shared storage.
 - Modification times, permissions, tags and extended attributes on Android (the Storage Access
   Framework cannot set them). The manifest carries `modified` for receivers that can.
 - More than one folder transfer at a time in the same direction. Zip packaging.

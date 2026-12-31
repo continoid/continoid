@@ -311,7 +311,11 @@ private struct PhoneFilesContent: View {
     @ViewBuilder private var banners: some View {
         let listing = model.currentListing
         if model.section == .folders, model.placeID != nil, listing.loaded, !listing.writable {
-            PhoneFilesBanner(symbol: "lock", text: String(format: L10n.text("phonefiles.readOnly", fallback: "Turn on Allow other devices to change files here on %@ to add files."), model.phoneName))
+            if model.placeID == sharedStoragePlaceID {
+                PhoneFilesBanner(symbol: "lock", text: L10n.text("phonefiles.internalStorage.readOnly", fallback: "Internal storage is read-only. You can browse and download files."))
+            } else {
+                PhoneFilesBanner(symbol: "lock", text: String(format: L10n.text("phonefiles.readOnly", fallback: "Turn on Allow other devices to change files here on %@ to add files."), model.phoneName))
+            }
         }
         if model.section == .media || model.section == .recent, listing.loaded, listing.access == .partial {
             PhoneFilesBanner(symbol: "photo.badge.checkmark", text: String(format: L10n.text("phonefiles.media.partial", fallback: "Showing the photos you chose on %@. Allow all photos there to see everything."), model.phoneName))

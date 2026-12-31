@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["proto", "core", "rendezvous", "browser-host"]
+exclude = ["cli"]
 
 [workspace.package]
 edition = "2021"

@@ -39,6 +39,9 @@ final class CallCardContent: ObservableObject {
     @Published var call: RemoteCallStatus?
     @Published var showsPhoneScreen = false
     @Published var controlStatus: String?
+    @Published var canDeclineWithSms = false
+    @Published var showingCustomSms = false
+    @Published var customSmsText = ""
 }
 
 let callOverlayWindowIdentifier = NSUserInterfaceItemIdentifier("com.continoid.app.call-card")
@@ -51,6 +54,7 @@ let callOverlayWindowIdentifier = NSUserInterfaceItemIdentifier("com.continoid.a
 final class CallOverlayWindowController {
     var onHide: () -> Void = {}
     var onAction: (RemoteCallAction) -> Void = { _ in }
+    var onDeclineSms: (String) -> Void = { _ in }
     var onPhoneScreen: (String) -> Void = { _ in }
     /// The card repaired itself (reason, the call it last showed): for the calls log.
     var onRepair: (String, RemoteCallStatus?) -> Void = { _, _ in }
@@ -86,11 +90,14 @@ final class CallOverlayWindowController {
 
     /// Shows `call`, or updates the card already on screen. Placed once when it appears; updates
     /// while it is on screen never move it. A show during a fade-out cancels the fade.
-    func show(_ call: RemoteCallStatus, showsPhoneScreen: Bool = false) {
+    func show(_ call: RemoteCallStatus, showsPhoneScreen: Bool = false, canDeclineWithSms: Bool = false) {
         if !isShowing || lastCall?.notificationID != call.notificationID || lastCall?.deviceID != call.deviceID {
             content.controlStatus = nil
+            content.showingCustomSms = false
+            content.customSmsText = ""
         }
         content.call = call
+        content.canDeclineWithSms = canDeclineWithSms && call.type == "incoming"
         // The call card keeps to call controls; Show Phone Screen lives in the panel's menu.
         content.showsPhoneScreen = false
         lastCall = call
@@ -275,6 +282,7 @@ final class CallOverlayWindowController {
             version: version,
             hide: { [weak self] in self?.onHide() },
             perform: { [weak self] in self?.onAction($0) },
+            declineWithSms: { [weak self] message in self?.onDeclineSms(message) },
             showPhoneScreen: { [weak self] in self?.onPhoneScreen($0) }
         )
     }
@@ -389,6 +397,7 @@ struct CallOverlayView: View {
     var version: Int = 0
     let hide: () -> Void
     let perform: (RemoteCallAction) -> Void
+    var declineWithSms: (String) -> Void = { _ in }
     var showPhoneScreen: (String) -> Void = { _ in }
 
     var body: some View {
@@ -457,6 +466,44 @@ struct CallOverlayView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                if content.canDeclineWithSms {
+                    if content.showingCustomSms {
+                        HStack(spacing: 6) {
+                            TextField(
+                                L10n.text("callcard.decline_sms.placeholder", fallback: "Write a reply…"),
+                                text: $content.customSmsText
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit { sendCustomSms() }
+                            Button(L10n.text("callcard.decline_sms.send", fallback: "Send")) {
+                                sendCustomSms()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(content.customSmsText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    } else {
+                        Menu {
+                            ForEach(defaultDeclineSmsReplies(), id: \.self) { reply in
+                                Button(reply) { declineWithSms(reply) }
+                            }
+                            Divider()
+                            Button(L10n.text("callcard.decline_sms.custom", fallback: "Custom message…")) {
+                                content.showingCustomSms = true
+                            }
+                        } label: {
+                            Label(
+                                L10n.text("callcard.decline_sms.button", fallback: "Decline with message"),
+                                systemImage: "message.fill"
+                            )
+                            .font(.caption.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+
                 if let status = content.controlStatus {
                     Text(status).font(.caption).foregroundStyle(.secondary)
                 }
@@ -469,6 +516,13 @@ struct CallOverlayView: View {
         } else {
             Color.clear.frame(width: 372, height: 118)
         }
+    }
+    private func sendCustomSms() {
+        let trimmed = content.customSmsText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        content.showingCustomSms = false
+        content.customSmsText = ""
+        declineWithSms(String(trimmed.prefix(CallDeclineSmsLimits.messageMaxChars)))
     }
 }
 

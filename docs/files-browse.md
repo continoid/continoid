@@ -150,9 +150,16 @@ names). On the phone, Perfetto or `adb logcat` around opening the attach sheet.
 
 ## 4. Privacy and security
 
-- Only granted places, `Download/Continoid` (MediaStore shows only Continoid's own files without a
-  grant) and, with photo access, MediaStore photos and videos are visible. No
-  `MANAGE_EXTERNAL_STORAGE`, ever.
+- By default the Mac sees granted places, Continoid's downloads and authorized media.
+  On Android 11 or later, open Settings › Sharing › Files › All files access and
+  grant Continoid access in Android settings. With browsing and File transfer enabled,
+  refresh Folders on the Mac to see Internal storage. All eligible paired devices can
+  read and download shared files, including media outside the photo picker selection.
+  Android still protects private app data. Revoke the permission in the same settings.
+- The optional `MANAGE_EXTERNAL_STORAGE` grant gives the Android app broad read and
+  write access. Only the browse server exposes `shared_internal_root01`. This root
+  always returns read-only pages and never becomes a transfer destination or a source
+  for the recent documents index. Android permission is checked before cache lookup.
 - Refs are place, path and exact name, or a MediaStore ID; never URIs or paths. Hidden items
   and part files never resolve.
 - Rate limits: browse lane 4 in flight and 40 per 10 s; media lane 4 active and 60 per 10 s.

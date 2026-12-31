@@ -391,6 +391,7 @@
 "ring.new" = "New device";
 "ring.tailnet" = "On your tailnet";
 "ring.offline" = "Offline";
+"ring.disconnected" = "Disconnected";
 "ring.private" = "Private";
 "ring.relay" = "Relay";
 "send.connect" = "Connect a device to send";
@@ -499,6 +500,12 @@
 "shortcut.call" = "Call the copied number";
 "shortcut.clipboard" = "Send clipboard";
 "shortcut.link" = "Send the copied link";
+"shortcut.alreadyAssigned" = "Another Continoid shortcut uses those keys.";
+"shortcut.record" = "Click, then press the keys";
+"shortcut.remove" = "Turn this shortcut off";
+"shortcut.press" = "Press the keys…";
+"shortcut.needsModifiers" = "Hold two modifier keys";
+"shortcut.unsupported" = "Use a letter or number";
 "shortcut.off" = "Off";
 "stream.alert" = "1 alert";
 "stream.alert.app" = "1 %@ alert";
@@ -667,6 +674,7 @@
 "ring.away.help" = "%@ has not been on this network for over an hour. Continoid checks every 10 minutes. Click to retry now.";
 "ring.namesake.help" = "A new device named %@ is nearby. If this device was reset, pair the new one and remove this one.";
 "panel.retryNow" = "Retry now";
+"panel.connectDevice" = "Connect";
 "panel.lookAgain" = "Look for devices again";
 "panel.addDevice" = "Add a new device";
 "panel.addDevice.hide" = "Hide add device options";
@@ -1328,6 +1336,36 @@
 "battery.alerts.full" = "Charged";
 "battery.alerts.low" = "Low";
 "battery.alerts.off" = "Off";
+"battery.alerts.plug" = "Charger alerts";
+"battery.alerts.slow" = "Slow";
+"battery.alert.low.eta" = "About %@ remaining.";
+"battery.alert.plugged" = "%@ charger connected";
+"battery.alert.plugged.body" = "Charging started at %d%%.";
+"battery.alert.plugged.eta" = "At %d%% · about %@ to full.";
+"battery.alert.unplugged" = "%@ charger disconnected";
+"battery.alert.unplugged.body" = "On battery at %d%%.";
+"battery.alert.slow" = "%@ charging slowly";
+"battery.alert.slow.body" = "About %.1f W at %d%%. Check the cable or adapter.";
+"panel.battery.eta.full" = "%@ to full";
+"panel.battery.eta.empty" = "%@ left";
+"callcard.decline_sms.button" = "Decline with message";
+"callcard.decline_sms.custom" = "Custom message…";
+"callcard.decline_sms.placeholder" = "Write a reply…";
+"callcard.decline_sms.send" = "Send";
+"callcard.decline_sms.reply1" = "I’ll call you back soon.";
+"callcard.decline_sms.reply2" = "In a meeting, can’t talk right now.";
+"callcard.decline_sms.reply3" = "On my way.";
+"callcard.decline_sms.sent" = "Call declined and message sent";
+"callcard.decline_sms.no_number" = "Call declined; caller number unavailable";
+"callcard.decline_sms.no_number_only" = "Caller number unavailable";
+"callcard.decline_sms.permission" = "Call declined; allow SMS on %@";
+"callcard.decline_sms.permission_call" = "Allow call and SMS access on %@";
+"callcard.decline_sms.sms_failed" = "Call declined; message could not be sent";
+"callcard.decline_sms.disabled" = "Decline with message is turned off on %@";
+"callcard.decline_sms.not_found" = "That call is no longer ringing";
+"callcard.decline_sms.unavailable" = "Decline with message isn’t available right now";
+"callcard.decline_sms.failed" = "Could not decline call with message";
+"callcard.decline_sms.timeout" = "Android did not confirm declining with message";
 
 /* Focus and Do Not Disturb sync */
 "focus.title" = "Do Not Disturb Sync";

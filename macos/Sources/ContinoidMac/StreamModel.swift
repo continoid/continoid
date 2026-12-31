@@ -36,10 +36,11 @@ struct DeviceRing: Identifiable, Equatable {
     /// A trusted device that is not connected while a new, unpaired device with the same name is
     /// nearby: most likely the same device after a reset or reinstall, which needs pairing again.
     var namesakeNearby = false
+    var manuallyDisconnected = false
 
     var canConnect: Bool { peer?.host != nil && peer?.port != nil && (state == .nearby) }
     /// Offers "Retry now".
-    var canRetry: Bool { trusted && reconnect != nil && state != .connected }
+    var canRetry: Bool { trusted && (manuallyDisconnected || reconnect != nil) && state != .connected }
 }
 
 /// Every trusted device plus every device on the network, in reading order: connected, then
@@ -58,7 +59,8 @@ func deviceRings(
     peers: [DiscoveredPeer],
     connected: [PhoneConnection],
     pairing: PairingState,
-    reconnecting: [String: ReconnectDisplay] = [:]
+    reconnecting: [String: ReconnectDisplay] = [:],
+    disconnected: Set<String> = []
 ) -> [DeviceRing] {
     let connectedNames = Dictionary(connected.map { ($0.id, $0.name) }, uniquingKeysWith: { $1 })
     var connectingName: String?
@@ -77,6 +79,8 @@ func deviceRings(
         var reconnect: ReconnectDisplay?
         if connectedNames[device.id] != nil {
             ringState = .connected
+        } else if disconnected.contains(device.id) {
+            ringState = .offline
         } else if let connectingName, connectingName == device.name || connectingName == peer?.deviceNameHint {
             ringState = .connecting
         } else if let retry = reconnecting[device.id] {
@@ -96,7 +100,7 @@ func deviceRings(
             return otherID != device.id && !trustedIDs.contains(otherID) && connectedNames[otherID] == nil && other.deviceNameHint == device.name
         }
         return DeviceRing(id: device.id, deviceID: device.id, name: name, state: ringState, trusted: true, platform: peer?.platformHint, peer: peer,
-                          reconnect: reconnect, namesakeNearby: namesake)
+                          reconnect: reconnect, namesakeNearby: namesake, manuallyDisconnected: disconnected.contains(device.id))
     }
     for phone in connected where !trustedIDs.contains(phone.id) {
         let peer = peers.first { $0.deviceIDHint == phone.id }
@@ -462,6 +466,7 @@ enum ActivityText {
 
 /// A ring's one-line status under the device name (short form, for narrow chips).
 func ringStatusText(_ ring: DeviceRing) -> String {
+    if ring.manuallyDisconnected { return L10n.text("ring.disconnected", fallback: "Disconnected") }
     if let retry = ring.reconnect, ring.state != .connected {
         if retry.away { return L10n.text("ring.away", fallback: "Not nearby") }
         return retry.struggling
@@ -496,6 +501,7 @@ func ringStatusDetail(_ ring: DeviceRing, now: Date, locale: Locale = .current, 
 
 /// The chip's tooltip: what is happening, with the device's name, and what a click does.
 func ringRetryHelp(_ ring: DeviceRing) -> String {
+    if ring.manuallyDisconnected { return L10n.text("panel.chip.reconnect.help", fallback: "Connect to this device") }
     let struggling = ring.reconnect?.struggling == true
     let help: String
     if ring.reconnect?.away == true {
@@ -509,6 +515,10 @@ func ringRetryHelp(_ ring: DeviceRing) -> String {
     // The usual reason: the device was reset or reinstalled and now has a new identity.
     let namesake = String(format: L10n.text("ring.namesake.help", fallback: "A new device named %@ is nearby. If this device was reset, pair the new one and remove this one."), ring.name)
     return "\(help) \(namesake)"
+}
+
+func ringConnectAction(_ ring: DeviceRing) -> String {
+    ring.manuallyDisconnected ? L10n.text("panel.connectDevice", fallback: "Connect") : L10n.text("panel.retryNow", fallback: "Retry now")
 }
 
 /// "02:56" today, "Mon 02:56" this week, else "26 Oct".

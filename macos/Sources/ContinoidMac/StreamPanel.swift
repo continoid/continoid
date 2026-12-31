@@ -129,6 +129,7 @@ struct PanelModel {
     /// The pairing file could not be loaded; phones wait until Try again succeeds.
     var pairingStoreIssue: PairingStoreIssue?
     var shortcutKeys: [ShortcutAction: String] = [:]
+    var shortcutModifiers: [ShortcutAction: UInt] = [:]
     var shortcutShift = false
 
     func shortcutKey(for action: ShortcutAction) -> String? {
@@ -138,7 +139,11 @@ struct PanelModel {
     }
 
     func shortcutLabel(for action: ShortcutAction) -> String? {
-        shortcutKey(for: action).flatMap { ShortcutSettings.label(for: $0, shift: shortcutShift) }
+        shortcutKey(for: action).flatMap { ShortcutSettings.label(for: $0, shift: shortcutShift, recorded: shortcutModifiers[action]) }
+    }
+
+    func modifiers(for action: ShortcutAction) -> NSEvent.ModifierFlags {
+        shortcutModifiers[action].map(NSEvent.ModifierFlags.init(rawValue:)) ?? ShortcutSettings.menuModifiers(shift: shortcutShift)
     }
 
     func helpWithShortcut(_ help: String?, for action: ShortcutAction, fallbackTitle: String? = nil) -> String? {
@@ -553,7 +558,7 @@ private struct DeviceChips: View {
             PopUpMenuButton(items: {
                 [
                     PopUpMenuItem(
-                        title: L10n.text("panel.retryNow", fallback: "Retry now"),
+                        title: ringConnectAction(ring),
                         symbol: "arrow.clockwise",
                         action: { if let id = ring.deviceID { actions.retryDevice(id) } }
                     ),
@@ -699,10 +704,11 @@ struct DeviceIdentityView: View {
                                 .symbolRenderingMode(.hierarchical)
                                 .foregroundStyle(battery.isCharging ? Color.green : battery.level <= 20 ? .red : .secondary)
                                 .font(.system(size: 13))
-                            Text("\(battery.level)%").monospacedDigit()
+                            Text(batteryBadgeText(battery)).monospacedDigit()
                         }
                         .padding(.leading, 5)
                         .fixedSize()
+                        .help(batteryTooltip(battery))
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(batteryText(battery))
                     }
@@ -713,6 +719,29 @@ struct DeviceIdentityView: View {
             }
             Spacer(minLength: 0)
         }
+    }
+
+    private func batteryBadgeText(_ battery: RemoteBatteryStatus) -> String {
+        if battery.isCharging, let powerMw = battery.powerMw, powerMw >= 1_000 {
+            return String(format: "%d%% · %.0fW", battery.level, Double(powerMw) / 1_000.0)
+        }
+        return "\(battery.level)%"
+    }
+
+    private func batteryTooltip(_ battery: RemoteBatteryStatus) -> String {
+        var parts: [String] = [batteryText(battery)]
+        if battery.isCharging, let powerMw = battery.powerMw, powerMw > 0 {
+            parts.append(String(format: "%.1f W", Double(powerMw) / 1_000.0))
+        }
+        if let eta = battery.timeToFullMin, eta > 0 {
+            parts.append(String(format: L10n.text("panel.battery.eta.full", fallback: "%@ to full"), formatBatteryDuration(minutes: eta)))
+        } else if let eta = battery.timeToEmptyMin, eta > 0 {
+            parts.append(String(format: L10n.text("panel.battery.eta.empty", fallback: "%@ left"), formatBatteryDuration(minutes: eta)))
+        }
+        if let tempDeciC = battery.tempDeciC {
+            parts.append(String(format: "%.1f°C", Double(tempDeciC) / 10.0))
+        }
+        return parts.joined(separator: " · ")
     }
 
     private func batteryText(_ battery: RemoteBatteryStatus) -> String {
@@ -1844,7 +1873,7 @@ struct ContinoidPanel: View {
         model.pairingRequest = pairing.pairingRequest
         model.canQueueOfflineFiles = pairing.trustedDevices.contains { pairing.canQueueOfflineFiles(for: $0.id) }
         model.rings = deviceRings(trusted: pairing.trustedDevices, peers: discovery.peers + pairing.tailnetPeers, connected: pairing.connectedPhones,
-                                  pairing: pairing.pairingFlow, reconnecting: pairing.reconnectStates)
+                                  pairing: pairing.pairingFlow, reconnecting: pairing.reconnectStates, disconnected: pairing.disconnectedDeviceIDs)
         model.rediscovering = pairing.isRediscovering
         model.battery = pairing.isFeatureAvailable(.battery) ? pairing.remoteBattery : nil
         model.batteries = Dictionary(pairing.connectedPhones.compactMap { phone in
@@ -1913,6 +1942,7 @@ struct ContinoidPanel: View {
         model.pairingStoreIssue = pairing.pairingStoreIssue
         model.shortcutKeys = shortcuts.keys
         model.shortcutShift = shortcuts.useShift
+        model.shortcutModifiers = shortcuts.recordedModifiers
         return model
     }
 
@@ -1930,7 +1960,7 @@ struct ContinoidPanel: View {
                          addresses: ring.peer?.addresses ?? [])
         }
         actions.disconnect = { pairing.dismiss() }
-        actions.disconnectDevice = { pairing.disconnect(deviceID: $0) }
+        actions.disconnectDevice = { pairing.disconnectByUser(deviceID: $0) }
         actions.selectDevice = { pairing.selectDevice($0) }
         actions.confirm = { pairing.confirm(token: $0) }
         actions.reject = { pairing.reject(token: $0) }

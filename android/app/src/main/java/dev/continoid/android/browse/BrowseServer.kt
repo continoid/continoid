@@ -52,6 +52,7 @@ class BrowseEnvironment(
     val runMedia: (() -> Unit) -> Unit,
     /** Makes thumbnails and previews, about 3 threads. */
     val mediaPool: ExecutorService,
+    val sharedStorage: () -> dev.continoid.android.folders.PlaceRef? = { null },
     val clock: () -> Long = System::currentTimeMillis,
     /** Codes, counts and short IDs only: never names, paths or listings. */
     val log: (String) -> Unit = {},
@@ -120,7 +121,7 @@ class BrowseServer(
         if (!env.settings().allowed) return error(requestId, FolderCodes.POLICY)
         browseLane(requestId) {
             val folderSettings = env.folderSettings()
-            val list = env.places.places().map { place ->
+            val list = (listOfNotNull(env.sharedStorage()) + env.places.places()).map { place ->
                 val free = if (place.available) runCatching { place.open().freeBytes() }.getOrNull() else null
                 PlaceInfo(place.placeId, place.label, place.available, free)
             }
@@ -129,7 +130,7 @@ class BrowseServer(
                 dev.continoid.android.folders.defaultFreeBytes(env.places, folderSettings)).toJson()
                 .put("writable", env.settings().writable)
                 .put("media", runCatching { env.media().access() }.getOrDefault(MediaAccess.NONE).wire)
-                .put("documents", list.any { it.placeId != DEFAULT_PLACE_ID })
+                .put("documents", list.any { it.placeId != DEFAULT_PLACE_ID && it.placeId != SHARED_STORAGE_ID })
             send(dev.continoid.android.folders.FolderKinds.PLACES_LISTED, answer)
         }
     }
@@ -208,9 +209,10 @@ class BrowseServer(
 
     private fun listing(placeId: String, path: String, fresh: Boolean): Listing? {
         if (FolderPaths.components(path).any { it.startsWith(".") }) return null
+        val shared = if (placeId == SHARED_STORAGE_ID) env.sharedStorage() ?: throw PlaceUnavailableException() else null
         val key = "$placeId\u0000$path"
         if (!fresh) synchronized(listings) { listings[key] }?.takeIf { env.clock() - it.at < LISTING_TTL_MILLIS }?.let { return it }
-        val place = env.places.place(placeId)?.takeIf { it.available } ?: throw PlaceUnavailableException()
+        val place = shared ?: env.places.place(placeId)?.takeIf { it.available } ?: throw PlaceUnavailableException()
         val store = runCatching { place.open() }.getOrElse { throw PlaceUnavailableException(cause = it) }
         val dirId = resolveExistingPath(store, path) ?: return null
         val listing = Listing(store, dirId, store.entries(dirId), env.clock())
@@ -229,7 +231,7 @@ class BrowseServer(
         val descending = json.optBoolean("descending", false)
         val listing = listing(placeId, path, fresh = cursor == null) ?: return error(requestId, FolderCodes.NOT_FOUND)
         val shown = sortEntries(listing.entries.filter(::visible), sort, descending)
-        val payload = filesPage(requestId, placeId, path, shown, offset, env.settings().writable)
+        val payload = filesPage(requestId, placeId, path, shown, offset, placeId != SHARED_STORAGE_ID && env.settings().writable)
         send(BrowseKinds.PLACES_FILES_PAGE, payload)
     }
 

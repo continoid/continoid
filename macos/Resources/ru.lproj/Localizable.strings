@@ -391,6 +391,7 @@
 "ring.new" = "Новое устройство";
 "ring.tailnet" = "В вашей сети Tailscale";
 "ring.offline" = "Не в сети";
+"ring.disconnected" = "Отключено";
 "ring.private" = "Частная сеть";
 "ring.relay" = "Через сервер";
 "send.connect" = "Подключите устройство, чтобы отправить";
@@ -499,6 +500,12 @@
 "shortcut.call" = "Позвонить на скопированный номер";
 "shortcut.clipboard" = "Отправить буфер обмена";
 "shortcut.link" = "Отправить скопированную ссылку";
+"shortcut.alreadyAssigned" = "Это сочетание уже используется в Continoid.";
+"shortcut.record" = "Нажмите, затем введите сочетание клавиш";
+"shortcut.remove" = "Отключить это сочетание";
+"shortcut.press" = "Нажмите клавиши…";
+"shortcut.needsModifiers" = "Удерживайте две клавиши-модификатора";
+"shortcut.unsupported" = "Используйте букву или цифру";
 "shortcut.off" = "Выкл.";
 "stream.alert" = "1 уведомление";
 "stream.alert.app" = "1 уведомление %@";
@@ -667,6 +674,7 @@
 "ring.away.help" = "%@ больше часа не появлялось в этой сети. Continoid проверяет каждые 10 минут. Нажмите, чтобы повторить сейчас.";
 "ring.namesake.help" = "Рядом новое устройство с именем %@. Если это устройство было сброшено, создайте пару с новым и удалите это.";
 "panel.retryNow" = "Повторить сейчас";
+"panel.connectDevice" = "Подключить";
 "panel.lookAgain" = "Искать устройства снова";
 "panel.addDevice" = "Добавить новое устройство";
 "panel.addDevice.hide" = "Скрыть добавление устройств";
@@ -1328,6 +1336,36 @@
 "battery.alerts.full" = "Заряжен";
 "battery.alerts.low" = "Мало";
 "battery.alerts.off" = "Выкл.";
+"battery.alerts.plug" = "Уведомления о зарядке";
+"battery.alerts.slow" = "Медленная";
+"battery.alert.low.eta" = "Осталось примерно %@.";
+"battery.alert.plugged" = "%@: зарядка подключена";
+"battery.alert.plugged.body" = "Зарядка началась на %d%%.";
+"battery.alert.plugged.eta" = "%d%% · около %@ до полной зарядки.";
+"battery.alert.unplugged" = "%@: зарядка отключена";
+"battery.alert.unplugged.body" = "От батареи: %d%%.";
+"battery.alert.slow" = "%@ заряжается медленно";
+"battery.alert.slow.body" = "Около %.1f Вт на %d%%. Проверьте кабель или адаптер.";
+"panel.battery.eta.full" = "%@ до полной";
+"panel.battery.eta.empty" = "осталось %@";
+"callcard.decline_sms.button" = "Отклонить сообщением";
+"callcard.decline_sms.custom" = "Своё сообщение…";
+"callcard.decline_sms.placeholder" = "Введите ответ…";
+"callcard.decline_sms.send" = "Отправить";
+"callcard.decline_sms.reply1" = "Скоро перезвоню.";
+"callcard.decline_sms.reply2" = "На встрече, сейчас не могу говорить.";
+"callcard.decline_sms.reply3" = "Уже в пути.";
+"callcard.decline_sms.sent" = "Звонок отклонён, сообщение отправлено";
+"callcard.decline_sms.no_number" = "Звонок отклонён; номер звонящего недоступен";
+"callcard.decline_sms.no_number_only" = "Номер звонящего недоступен";
+"callcard.decline_sms.permission" = "Звонок отклонён; разрешите SMS на %@";
+"callcard.decline_sms.permission_call" = "Разрешите доступ к звонкам и SMS на %@";
+"callcard.decline_sms.sms_failed" = "Звонок отклонён; не удалось отправить сообщение";
+"callcard.decline_sms.disabled" = "Отклонение сообщением выключено на %@";
+"callcard.decline_sms.not_found" = "Этот звонок уже не поступает";
+"callcard.decline_sms.unavailable" = "Отклонение сообщением сейчас недоступно";
+"callcard.decline_sms.failed" = "Не удалось отклонить звонок сообщением";
+"callcard.decline_sms.timeout" = "Android не подтвердил отклонение сообщением";
 
 /* Focus and Do Not Disturb sync */
 "focus.title" = "Синхронизация режима «Не беспокоить»";

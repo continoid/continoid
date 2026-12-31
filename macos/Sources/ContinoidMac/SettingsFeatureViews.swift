@@ -79,20 +79,32 @@ struct ShortcutSettingRow: View {
     let model: SettingsModel
     let actions: SettingsActions
     var divider = true
+    @StateObject private var recorder = ShortcutRecorder()
 
     var body: some View {
         let key = model.shortcutKeys[action] ?? "Off"
         let off = L10n.text("shortcut.off", fallback: "Off")
-        let label = ShortcutSettings.label(for: key, shift: model.shortcutShift) ?? off
-        let prefix = ShortcutSettings.prefix(shift: model.shortcutShift)
+        let label = ShortcutSettings.label(for: key, shift: model.shortcutShift, recorded: model.shortcutModifiers[action]) ?? off
         SettingsRow(title: action.displayTitle, divider: divider) {
-            ChoiceButton(value: label) {
-                [PopUpMenuItem(title: off, checked: key == "Off") { actions.setShortcut(action, "Off") }]
-                    + ShortcutSettings.keys.map { letter, _ in
-                        PopUpMenuItem(title: prefix + letter, checked: key == letter) { actions.setShortcut(action, letter) }
-                    }
+            Button(recorder.prompt ?? label) {
+                if recorder.prompt != nil { recorder.stop(); return }
+                let started = recorder.start { key, modifiers in
+                    if let key { actions.setShortcut(action, key, modifiers) }
+                    actions.setShortcutRecording(false)
+                }
+                if started { actions.setShortcutRecording(true) }
+            }
+            .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
+            .accessibilityLabel(action.displayTitle)
+            .accessibilityValue(recorder.prompt ?? label)
+            .help(L10n.text("shortcut.record", fallback: "Click, then press the keys"))
+            if key != "Off", recorder.prompt == nil {
+                Button(off) { actions.setShortcut(action, "Off", nil) }
+                    .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
+                    .accessibilityLabel(L10n.text("shortcut.remove", fallback: "Turn this shortcut off"))
             }
         }
+        .onDisappear { recorder.stop() }
     }
 }
 

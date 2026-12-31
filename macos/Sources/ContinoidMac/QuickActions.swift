@@ -54,7 +54,10 @@ final class QuickActions: ObservableObject {
         sendLink(link)
     }
 
-    /// Sends a validated link to the selected phone as an `offer` (the phone shows Open/Dismiss).
+    /// The phone advertised `phone_links_open_draft1`: send `open` instead of `offer`.
+    var preferOpenOnPhone: () -> Bool = { false }
+
+    /// Sends a validated link to the selected phone (`open` when it advertises `phone_links_open_draft1`).
     func sendLink(_ link: String) {
         guard let link = validatedWebLink(link) else { status = "Copy a valid http or https link first"; return }
         guard available(.links) else { status = "Web links are unavailable on one of your devices"; return }
@@ -63,7 +66,8 @@ final class QuickActions: ObservableObject {
         pending = id
         sequence += 1
         status = "Sending link…"
-        if !send("quick.request", ["version": 1, "requestId": id, "feature": "links", "action": "offer", "value": link, "sequence": sequence]) {
+        let action = preferOpenOnPhone() ? "open" : "offer"
+        if !send("quick.request", ["version": 1, "requestId": id, "feature": "links", "action": action, "value": link, "sequence": sequence]) {
             pending = nil; status = "Not connected, so the link was not sent"; return
         }
         timeout?.cancel()
@@ -124,10 +128,14 @@ final class QuickActions: ObservableObject {
         if kind == "quick.result" {
             guard id == pending, payload["feature"] as? String == "links" else { return }
             pending = nil; timeout?.cancel()
-            status = jsonBool(payload["accepted"]) == true
+            let accepted = jsonBool(payload["accepted"]) == true
+            let opened = accepted && jsonBool(payload["opened"]) == true
+            status = opened
+                ? "Link opened on the other device"
+                : accepted
                 ? "Link delivered; it opens when tapped on the other device"
                 : "Link declined; check settings or dismiss the previous link"
-            if jsonBool(payload["accepted"]) == true { onActivity(.linkSent, deviceID) }
+            if accepted { onActivity(.linkSent, deviceID) }
         } else if kind == "quick.request" {
             let link = (payload["value"] as? String).flatMap(validatedWebLink)
             let action = payload["action"] as? String

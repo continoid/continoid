@@ -70,4 +70,8 @@
     <string name="live_send_preparing">Читаем файлы…</string>
     <string name="live_send_waiting_destination">Ждём, пока %1$s выберет место сохранения (%2$s)</string>
     <string name="live_send_waiting_conflict">Ждём ответа %1$s (%2$s)</string>
+    <string name="internal_storage_label">Внутренний накопитель</string>
+    <string name="all_files_access">Доступ ко всем файлам</string>
+    <string name="all_files_access_detail">Если просмотр включён, сопряжённые устройства с включённой передачей файлов могут читать и скачивать файлы из общей памяти, включая фото и видео. Android также разрешает приложению запись, но этот раздел доступен только для чтения.</string>
+    <string name="all_files_access_enabled">Доступ ко всем файлам включён</string>
 </resources>

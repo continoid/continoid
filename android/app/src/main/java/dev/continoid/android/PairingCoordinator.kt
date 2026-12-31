@@ -224,6 +224,15 @@ data class RemoteBatteryStatus(
     val networkGeneration: String? = null,
     val signalBars: Int? = null,
     val signalDbm: Int? = null,
+    val plugged: Boolean? = null,
+    val source: String? = null,
+    val currentMa: Int? = null,
+    val voltageMv: Int? = null,
+    val powerMw: Int? = null,
+    val chargerMw: Int? = null,
+    val tempDeciC: Int? = null,
+    val timeToFullMin: Int? = null,
+    val timeToEmptyMin: Int? = null,
 )
 
 /**
@@ -844,7 +853,11 @@ class PairingCoordinator(
         newWorker = { id -> dev.continoid.android.folders.ThreadFolderWorker("continoid-folder-send-${id.take(8)}") },
         scheduler = dev.continoid.android.folders.ExecutorFolderScheduler(folderTimers),
         prepare = { task -> scope.launch { task() } },
-        openUri = { uri -> appContext.contentResolver.openInputStream(Uri.parse(uri)) ?: throw java.io.IOException("open failed") },
+        openUri = { source ->
+            val uri = Uri.parse(source)
+            if (uri.scheme == "file") dev.continoid.android.browse.reopenSharedFile(uri)
+            else appContext.contentResolver.openInputStream(uri) ?: throw java.io.IOException("open failed")
+        },
         log = { ContinoidLogging.i(LogCategory.FILES, it) },
         scanOptions = { settings.state.value.folderScanOptions },
     )
@@ -1686,19 +1699,41 @@ class PairingCoordinator(
         deviceDisconnected(deviceId, "user_disconnect", current.agentSessionToken, forgetting = forgetting)
     }
 
-    fun forget(deviceId: String) {
-        scope.launch(Dispatchers.Main.immediate) {
-            waitingFilesGeneration++
-            waitingFileSessions.remove(deviceId)
-            removeWaitingFiles(waitingFiles.entries.filter { it.deviceId == deviceId }.mapTo(mutableSetOf()) { it.id })
+    /** Every session that names [deviceId] and is not connected yet closes, whichever end dialled it. */
+    private fun closeWaiting(deviceId: String) {
+        val waiting = registry.pendingSessions().filter {
+            it.remoteDeviceId.equals(deviceId, ignoreCase = true) ||
+                it.expectedDeviceId.equals(deviceId, ignoreCase = true) ||
+                it.dialDeviceId.equals(deviceId, ignoreCase = true) ||
+                it.target?.deviceId.equals(deviceId, ignoreCase = true) ||
+                it.tunnel?.peer.equals(deviceId, ignoreCase = true)
         }
-        forgettingDeviceIds.add(deviceId)
+        waiting.forEach { session ->
+            registry.remove(session)
+            session.dropReason = "forgotten"
+            pairingSlot.releaseIf(session) { mutablePairingFlow.value = PairingState.Idle }
+            session.close()
+        }
+        if (waiting.isNotEmpty()) publish()
+    }
+
+    fun forget(deviceId: String) {
+        // Share the admission monitor with completeIfConfirmed. If it already admitted a session, the
+        // disconnect below sees it. Otherwise this marker keeps the session out until its trust is gone.
+        if (!synchronized(this) { forgettingDeviceIds.add(deviceId) }) return
         try {
+            scope.launch(Dispatchers.Main.immediate) {
+                waitingFilesGeneration++
+                waitingFileSessions.remove(deviceId)
+                removeWaitingFiles(waitingFiles.entries.filter { it.deviceId == deviceId }.mapTo(mutableSetOf()) { it.id })
+            }
             screenListener?.disconnected(deviceId)
             displayListener?.disconnected(deviceId)
             disconnect(deviceId, forgetting = true)
             // An agent's grants, questions, requests and activity go with it.
             if (isAgent(deviceId)) agents.forget(deviceId)
+            trust.remove(deviceId)
+            closeWaiting(deviceId)
             // Its partials go too, the one arriving now included (files_resume_draft1).
             incomingFiles.entries.filter { transferDevices[it.key] == deviceId }.forEach { (id, transfer) ->
                 if (incomingFiles.remove(id, transfer)) endIncoming(transfer, keep = false)
@@ -1711,7 +1746,6 @@ class PairingCoordinator(
             folderSender.forget(deviceId)
             outgoingOwnershipChanged()
             mutableFileTransfers.update { transfers -> transfers.filterValues { it.kind != TransferKind.FOLDER || it.active || it.deviceId != deviceId } }
-            trust.remove(deviceId)
             connectStore.forget(deviceId)
             reconnect.forget(deviceId)
             settings.removeDevice(deviceId)
@@ -1773,8 +1807,8 @@ class PairingCoordinator(
         val identityKey = current.remoteIdentityKey ?: trust.identityKey(deviceId)
         val trustUpdated = if (identityKey != null) {
             val previous = trust.trustedDevices.value.firstOrNull { it.id == deviceId }?.name
-            trust.save(deviceId, name, identityKey)
-            previous != name
+            val saved = trust.saveIf(deviceId, name, identityKey, null) { it == identityKey }
+            saved && previous != name
         } else {
             false
         }
@@ -1855,6 +1889,13 @@ class PairingCoordinator(
         val target = sessionFor(null) ?: return
         if (!isFeatureAvailable(ContinoidFeature.FILES, target.remoteDeviceId)) return
         queueFiles(listOf(screenshotImageUri(row.id)), target.remoteDeviceId)
+    }
+
+    /** Send each new DCIM/Camera photo or video through the selected Mac's normal transfer queue. */
+    internal fun sendAutomaticCameraMedia(row: CameraMediaRow) {
+        val target = sessionFor(null) ?: return
+        if (!isFeatureAvailable(ContinoidFeature.FILES, target.remoteDeviceId)) return
+        queueFiles(listOf(row.uri), target.remoteDeviceId)
     }
 
     fun sendText(text: String, sensitive: Boolean = false, deviceId: String? = null, onResult: (ClipboardSendResult) -> Unit = {}) =
@@ -2342,6 +2383,7 @@ class PairingCoordinator(
         return browseServers.getOrPut(deviceId) {
             val env = dev.continoid.android.browse.BrowseEnvironment(
                 places = placeDirectory,
+                sharedStorage = { dev.continoid.android.browse.sharedStoragePlace(appContext.getString(R.string.internal_storage_label)) },
                 media = { mediaLibrary },
                 documents = { documentIndex },
                 thumbnails = thumbnailMaker,
@@ -2623,10 +2665,15 @@ class PairingCoordinator(
     }
 
     /** Battery goes to every connected device that shows it. */
-    fun sendBattery(level: Int, isCharging: Boolean, network: PhoneNetworkStatus? = null) {
+    fun sendBattery(
+        level: Int,
+        isCharging: Boolean,
+        network: PhoneNetworkStatus? = null,
+        details: BatteryDetails? = null,
+    ) {
         val targets = broadcastTargets(ContinoidFeature.BATTERY)
         if (targets.isEmpty()) return
-        fun payload(status: PhoneNetworkStatus?) = JSONObject()
+        fun payload(status: PhoneNetworkStatus?, extra: BatteryDetails?) = JSONObject()
             .put("level", level.coerceIn(0, 100))
             .put("isCharging", isCharging)
             .apply {
@@ -2634,17 +2681,32 @@ class PairingCoordinator(
                 status?.networkGeneration?.let { put("networkGeneration", it) }
                 status?.signalBars?.let { put("signalBars", it) }
                 status?.signalDbm?.let { put("signalDbm", it) }
+                extra?.plugged?.let { put("plugged", it) }
+                extra?.source?.let { put("source", it) }
+                extra?.currentMa?.let { put("currentMa", it) }
+                extra?.voltageMv?.let { put("voltageMv", it) }
+                extra?.powerMw?.let { put("powerMw", it) }
+                extra?.chargerMw?.let { put("chargerMw", it) }
+                extra?.tempDeciC?.let { put("tempDeciC", it) }
+                extra?.timeToFullMin?.let { put("timeToFullMin", it) }
+                extra?.timeToEmptyMin?.let { put("timeToEmptyMin", it) }
             }
             .toString()
             .toByteArray(Charsets.UTF_8)
-        val batteryOnly = payload(null)
-        val withNetwork = network?.let(::payload) ?: batteryOnly
+        val batteryOnly = payload(null, null)
+        val withNetwork = network?.let { payload(it, null) } ?: batteryOnly
+        val withDetails = details?.let { payload(null, it) } ?: batteryOnly
+        val withBoth = if (network != null || details != null) payload(network, details) else batteryOnly
         scope.launch {
             targets.forEach { current ->
-                val data = if (!current.agent && registry.state(current.remoteDeviceId)?.remotePhoneNetwork == true) {
-                    withNetwork
-                } else {
-                    batteryOnly
+                val state = registry.state(current.remoteDeviceId)
+                val wantNetwork = !current.agent && state?.remotePhoneNetwork == true
+                val wantDetails = !current.agent && state?.remoteBatteryDetails == true
+                val data = when {
+                    wantNetwork && wantDetails -> withBoth
+                    wantNetwork -> withNetwork
+                    wantDetails -> withDetails
+                    else -> batteryOnly
                 }
                 if (sendEncrypted(current, "battery.update", data)) {
                     ContinoidLogging.i(LogCategory.GENERAL, "PLUGIN battery sent level=$level charging=$isCharging")
@@ -3814,7 +3876,7 @@ class PairingCoordinator(
 
     private fun startNextQueuedFile(deviceId: String) {
         val queue = fileSendQueues[deviceId] ?: return
-        if (registry.session(deviceId) == null) return
+        val session = registry.session(deviceId) ?: return
         if (!isFeatureAvailable(ContinoidFeature.FILES, deviceId)) {
             stopFileQueue(deviceId, appContext.getString(R.string.file_status_off_somewhere))
             return
@@ -3822,6 +3884,7 @@ class PairingCoordinator(
         queue.dispatchNext(
             start = { id, uri, finish -> startFile(id, uri, deviceId, finish) },
             advance = { startNextQueuedFile(deviceId) },
+            capacity = if (session.peerParallelFiles && session.envelopeKey != null) PARALLEL_FILE_CAPACITY else 1,
         )
     }
 
@@ -4315,6 +4378,12 @@ class PairingCoordinator(
         refreshFileTransferSummary(appContext.getString(R.string.file_status_interrupted))
         mutablePairingFlow.value = PairingState.Idle
         publish()
+    }
+
+    /** Reset: every session closes before every saved device goes, so none is saved again by an open session. */
+    fun resetPairings() {
+        pause()
+        trust.clear()
     }
 
     /** Recomputes the per-device list and the aggregate flows (selected device, any ringing). */
@@ -4944,9 +5013,7 @@ class PairingCoordinator(
                 val signature = message.signature ?: return failHandshake(current, PairingFailure.INVALID, "Invalid pairing confirmation")
                 val normalizedRemoteId = remoteId.lowercase()
                 val pinnedKey = trust.identityKey(normalizedRemoteId)
-                if (pinnedKey != null && pinnedKey != identityKey) {
-                    return failHandshake(current, PairingFailure.IDENTITY_CHANGED, "Pinned identity changed")
-                }
+                if (!PairingRules.mayTrust(current.prompted, pinnedKey, identityKey)) return refuseIdentity(current, pinnedKey)
                 if (
                     normalizedRemoteId != current.remoteDeviceId.lowercase() || !Crypto.verifyConfirmationProof(
                         current.pairingKey!!,
@@ -5030,6 +5097,7 @@ class PairingCoordinator(
             "notifications.action" -> receiveNotificationAction(current, message)
             "calls.request" -> receiveCallRequest(current, message)
             CallControlsKinds.CONTROL -> receiveCallControl(current, message)
+            CallDeclineSmsKinds.REQUEST -> receiveCallDeclineSms(current, message)
             dev.continoid.android.focus.PhoneQuietKinds.SET -> receivePhoneQuietSet(current, message)
             // Every kind in DialerKinds.fromMac (DialerProtocolTest checks this line lists them all).
             "dialer.contacts", "dialer.recents", "dialer.call" -> receiveDialerMessage(current, message)
@@ -6239,6 +6307,14 @@ class PairingCoordinator(
         completeIfConfirmed(current)
     }
 
+    /** The key [current] proved may not be trusted: another one is saved, or none is and no code was shown. */
+    private fun refuseIdentity(current: Session, savedKey: String?) {
+        if (savedKey != null) return failHandshake(current, PairingFailure.IDENTITY_CHANGED, "Pinned identity changed")
+        current.dropReason = PairingCancelReason.NOT_TRUSTED
+        current.send(Message(kind = "pairing.cancel", sessionId = current.id, reason = PairingCancelReason.NOT_TRUSTED))
+        failHandshake(current, PairingFailure.INVALID, "Reconnect without a saved identity")
+    }
+
     private fun authTranscript(current: Session): ByteArray {
         val remote = current.wireRemoteDeviceId.ifEmpty { current.remoteDeviceId }
         val fields = if (current.initiatedLocally) {
@@ -6257,7 +6333,8 @@ class PairingCoordinator(
     }
 
     @Synchronized private fun completeIfConfirmed(current: Session) {
-        if (!current.localConfirmed || !current.remoteConfirmed || current.authenticated) return
+        if (!current.localConfirmed || !current.remoteConfirmed || current.authenticated || current.closed) return
+        if (current.remoteDeviceId in forgettingDeviceIds) return refuseIdentity(current, null)
         val deliberate = current.prompted || current.target != null
         if (deliberate) held.release(current.remoteDeviceId)
         if (PairingRules.heldBlocksCompletion(held.isHeld(current.remoteDeviceId), deliberate)) {
@@ -6274,8 +6351,18 @@ class PairingCoordinator(
         // other device's own choice).
         val viaTailnet = current.tunnel == null && current.invite == null && trust.identityKey(current.remoteDeviceId) != current.remoteIdentityKey &&
             current.remoteHost?.let { dev.continoid.android.agents.isTailnetAddress(it) } == true
-        trust.save(current.remoteDeviceId, current.peerName, current.remoteIdentityKey!!,
-            platform = if (current.invite != null || viaTailnet) dev.continoid.android.agents.AGENT_PLATFORM else null)
+        // Checked again in the same step as the write: the record may have gone or changed since pairing.confirm.
+        val identityKey = current.remoteIdentityKey!!
+        val saved = trust.saveIf(
+            current.remoteDeviceId,
+            current.peerName,
+            identityKey,
+            platform = if (current.invite != null || viaTailnet) dev.continoid.android.agents.AGENT_PLATFORM else null,
+        ) { savedKey -> !current.closed && PairingRules.mayTrust(current.prompted, savedKey, identityKey) }
+        if (!saved) {
+            if (!current.closed) refuseIdentity(current, trust.identityKey(current.remoteDeviceId))
+            return
+        }
         if (viaTailnet) {
             trust.markTailnet(current.remoteDeviceId)
             agents.paired(current.remoteDeviceId)
@@ -6417,6 +6504,18 @@ class PairingCoordinator(
                 settings.isEnabled(ContinoidFeature.CALLS, current.remoteDeviceId) &&
                 settings.isEnabled(ContinoidFeature.NOTIFICATIONS, current.remoteDeviceId),
         )
+        featureValues.put(
+            CALL_DECLINE_SMS_FEATURE_KEY,
+            !current.agent && current.envelopeKey != null &&
+                settings.isEnabled(ContinoidFeature.CALLS, current.remoteDeviceId) &&
+                settings.isEnabled(ContinoidFeature.NOTIFICATIONS, current.remoteDeviceId) &&
+                settings.isEnabled(ContinoidFeature.SMS, current.remoteDeviceId),
+        )
+        featureValues.put(
+            PHONE_LINKS_OPEN_FEATURE_KEY,
+            !current.agent && current.envelopeKey != null &&
+                settings.isEnabled(ContinoidFeature.LINKS, current.remoteDeviceId),
+        )
         // Draft, edition only: what is playing, with transport controls from the Mac (protocol 2, never agents).
         featureValues.put(PHONE_MEDIA_FEATURE_KEY, phoneMediaAllowed(current))
         featureValues.put(PHONE_MEDIA_DETAILS_KEY, phoneMediaAllowed(current))
@@ -6471,6 +6570,7 @@ class PairingCoordinator(
         featureValues.put(dev.continoid.android.connect.CONNECT_FEATURE_KEY, connectAdvertised())
         // Draft, edition only: binary chunk frames and a byte window (FastTransfer.kt). A capability, so always on.
         featureValues.put(FILES_FAST_FEATURE_KEY, true)
+        featureValues.put(FILES_PARALLEL_FEATURE_KEY, true)
         // Draft, edition only: resuming files from the last verified chunk (FileResume.kt). A capability, on protocol 2 only.
         featureValues.put(FILES_RESUME_FEATURE_KEY, current.envelopeKey != null)
         // Draft, edition only: single files up to 256 GiB (FileLimits.kt). A capability, on protocol 2 only.
@@ -6518,7 +6618,12 @@ class PairingCoordinator(
         if (!current.agent && dev.continoid.android.agents.advertisesAgent(drafts)) {
             // A server paired over the tailnet (not by invite) says what it is in its own authenticated map: from now on it
             // is an agent here, with every grant off, exactly as one paired by invite (docs/mesh-and-codes.md, phase 2).
-            trust.save(deviceId, current.peerName, current.remoteIdentityKey ?: return fail(current, "Invalid feature state"), platform = dev.continoid.android.agents.AGENT_PLATFORM)
+            // Updates the existing saved record and never creates a new one.
+            val identityKey = current.remoteIdentityKey ?: return fail(current, "Invalid feature state")
+            if (!trust.saveIf(deviceId, current.peerName, identityKey, dev.continoid.android.agents.AGENT_PLATFORM) { it == identityKey }) {
+                current.dropReason = PairingCancelReason.NOT_TRUSTED
+                return fail(current, "Feature state without a saved identity")
+            }
             current.agent = true
             agents.paired(deviceId)
             scope.launch { sendFeatureState(current) }
@@ -6529,9 +6634,11 @@ class PairingCoordinator(
             decodeFeatureFlag(plaintext, dev.continoid.android.codes.SMS_CODE_PREVIEW_FEATURE_KEY)
         val previouslySupportedPhoneMedia = registry.state(deviceId)?.remotePhoneMedia == true
         val previouslySupportedPhoneNetwork = registry.state(deviceId)?.remotePhoneNetwork == true
+        val previouslySupportedBatteryDetails = registry.state(deviceId)?.remoteBatteryDetails == true
         val previouslySupportedDeviceName = registry.state(deviceId)?.remoteDeviceName == true
         val remoteDeviceName = !current.agent && decodeFeatureFlag(plaintext, DEVICE_NAME_FEATURE_KEY)
         current.peerFast = drafts[FILES_FAST_FEATURE_KEY] == true
+        current.peerParallelFiles = drafts[FILES_PARALLEL_FEATURE_KEY] == true
         current.peerResume = drafts[FILES_RESUME_FEATURE_KEY] == true
         // Read outside the golden vectors' draft list, like LAN first.
         current.peerLarge = decodeFeatureFlag(plaintext, FILES_LARGE_FEATURE_KEY)
@@ -6571,6 +6678,10 @@ class PairingCoordinator(
                 remoteCallControls = callControls,
                 remotePhoneNetwork = !current.agent && current.envelopeKey != null &&
                     decodeFeatureFlag(plaintext, PHONE_NETWORK_FEATURE_KEY),
+                remoteBatteryDetails = !current.agent && current.envelopeKey != null &&
+                    decodeFeatureFlag(plaintext, BATTERY_DETAILS_FEATURE_KEY),
+                remoteCallDeclineSms = !current.agent && current.envelopeKey != null &&
+                    decodeFeatureFlag(plaintext, CALL_DECLINE_SMS_FEATURE_KEY),
                 remotePhoneMediaDetails = !current.agent && current.envelopeKey != null && decodeFeatureFlag(plaintext, PHONE_MEDIA_DETAILS_KEY),
                 remotePhoneMedia = !current.agent && current.envelopeKey != null && drafts[PHONE_MEDIA_FEATURE_KEY] == true,
                 remoteNotificationsSnapshot = !current.agent && current.envelopeKey != null && drafts[NOTIFICATIONS_SNAPSHOT_FEATURE_KEY] == true,
@@ -6585,7 +6696,8 @@ class PairingCoordinator(
         if (!previouslySupportedPhoneMedia && registry.state(deviceId)?.remotePhoneMedia == true) {
             scope.launch(Dispatchers.Main.immediate) { sendPhoneMediaStateTo(current, phoneMedia?.current()) }
         }
-        if (!previouslySupportedPhoneNetwork && registry.state(deviceId)?.remotePhoneNetwork == true) {
+        if ((!previouslySupportedPhoneNetwork && registry.state(deviceId)?.remotePhoneNetwork == true) ||
+            (!previouslySupportedBatteryDetails && registry.state(deviceId)?.remoteBatteryDetails == true)) {
             scope.launch(Dispatchers.Main.immediate) { publishBatteryStatus() }
         }
         // LAN first: a device that can move to the LAN is tried now.
@@ -6940,6 +7052,27 @@ class PairingCoordinator(
                 val session = registry.session(deviceId) ?: return@forEach
                 sendEncrypted(session, CallControlsKinds.CONTROLS, payload)
             }
+        }
+    }
+
+    private fun receiveCallDeclineSms(current: Session, message: Message) {
+        if (current.agent || !registry.isActive(current) || message.sessionId != current.id) return
+        val key = current.pairingKey ?: return
+        val id = message.messageId ?: return
+        if (!current.acceptMessageId(id)) return
+        val data = Crypto.decrypt(key, message.nonce ?: return, message.ciphertext ?: return) ?: return
+        val request = decodeCallDeclineSmsRequest(data) ?: return
+        val callsOn = settings.isEnabled(ContinoidFeature.CALLS, current.remoteDeviceId) &&
+            settings.isEnabled(ContinoidFeature.NOTIFICATIONS, current.remoteDeviceId)
+        val smsOn = settings.isEnabled(ContinoidFeature.SMS, current.remoteDeviceId)
+        scope.launch(notificationLane) {
+            if (!registry.isActive(current)) return@launch
+            val result = ContinoidNotificationListenerService.performDeclineWithSms(
+                request = request,
+                callsEnabled = callsOn,
+                smsEnabled = smsOn,
+            )
+            sendEncrypted(current, CallDeclineSmsKinds.RESULT, result.toJson().toString().toByteArray(Charsets.UTF_8))
         }
     }
 
@@ -7454,6 +7587,7 @@ class PairingCoordinator(
         // first, which the duplicate rule on both ends reads.
         values.put(dev.continoid.android.connect.CONNECT_FEATURE_KEY, connectAdvertised())
         values.put(FILES_FAST_FEATURE_KEY, true)
+        values.put(FILES_PARALLEL_FEATURE_KEY, true)
         values.put(LAN_FIRST_FEATURE_KEY, true)
         values.put(LAN_FIRST_DRAFT2_FEATURE_KEY, true)
         return values
@@ -7712,6 +7846,7 @@ class PairingCoordinator(
 
         /** The peer's latest features.update shows files_fast_draft1. */
         @Volatile var peerFast = false
+        @Volatile var peerParallelFiles = false
 
         /** Where the byte window ended for the last single file sent to this device; the next one starts there. */
         @Volatile var lastFastWindow: Long? = null
@@ -7739,7 +7874,7 @@ class PairingCoordinator(
         @Volatile var peerSmsCodePreview = false
         var id = ""
         @Volatile var peerName = "Device"
-        var remoteDeviceId = ""
+        @Volatile var remoteDeviceId = ""
         var wireRemoteDeviceId = ""
         val remoteWireId: String get() = wireRemoteDeviceId.ifEmpty { remoteDeviceId }
         var remoteIdentityKey: String? = null
@@ -8448,46 +8583,70 @@ private class AndroidTrustRegistry(context: Context) {
     private val mutableDevices = MutableStateFlow(loadDevices())
     val trustedDevices: StateFlow<List<TrustedDevice>> = mutableDevices.asStateFlow()
 
-    fun save(deviceId: String, name: String, identityKey: String) = save(deviceId, name, identityKey, null)
+    /** Held for each check with its write, never while the flows change (their collectors may run inline). */
+    private val lock = Any()
 
     /**
+     * Saves the device only when [allowed] approves the key saved for it now (`null` if none). The check and write
+     * are one step so a record deleted by [remove] or [clear] is never written back. Returns `false` if not saved.
+     *
      * [platform] when known at pairing: the agent platform for a device paired by invite (never the invite's own `p`);
      * a later save without it keeps the stored one.
      */
-    fun save(deviceId: String, name: String, identityKey: String, platform: String?) {
-        preferences.edit()
-            .putString("peer.$deviceId.name", name)
-            .putString("peer.$deviceId.identityKey", identityKey)
-            .apply { platform?.let { putString("peer.$deviceId.platform", it) } }
-            .apply()
-        mutableIds.value = loadIds()
-        mutableDevices.value = loadDevices()
+    fun saveIf(deviceId: String, name: String, identityKey: String, platform: String?, allowed: (savedKey: String?) -> Boolean): Boolean {
+        synchronized(lock) {
+            if (!allowed(identityKey(deviceId))) return false
+            preferences.edit()
+                .putString("peer.$deviceId.name", name)
+                .putString("peer.$deviceId.identityKey", identityKey)
+                .apply { platform?.let { putString("peer.$deviceId.platform", it) } }
+                .apply()
+        }
+        refresh()
+        return true
+    }
+
+    private fun refresh() {
+        mutableIds.update { loadIds() }
+        mutableDevices.update { loadDevices() }
     }
 
     /** Paired over the tailnet: restricted (an agent, every grant off) until the person trusts it as their device. */
     fun markTailnet(deviceId: String) {
-        preferences.edit().putBoolean("peer.$deviceId.tailnet", true).apply()
+        synchronized(lock) {
+            if (identityKey(deviceId) != null) preferences.edit().putBoolean("peer.$deviceId.tailnet", true).apply()
+        }
     }
 
     fun pairedOverTailnet(deviceId: String): Boolean = preferences.getBoolean("peer.$deviceId.tailnet", false)
 
     /** Trust as my device: no longer an agent here; the next session is an ordinary paired device. */
     fun promote(deviceId: String) {
-        preferences.edit().putString("peer.$deviceId.platform", "device").remove("peer.$deviceId.tailnet").apply()
-        mutableDevices.value = loadDevices()
+        val promoted = synchronized(lock) {
+            if (identityKey(deviceId) == null) return@synchronized false
+            preferences.edit().putString("peer.$deviceId.platform", "device").remove("peer.$deviceId.tailnet").apply()
+            true
+        }
+        if (promoted) mutableDevices.update { loadDevices() }
     }
 
     fun remove(deviceId: String) {
-        preferences.edit()
-            .remove("peer.$deviceId.tailnet")
-            .remove("peer.$deviceId.name")
-            .remove("peer.$deviceId.identityKey")
-            .remove("peer.$deviceId.protocol")
-            .remove("peer.$deviceId.platform")
-            .remove("peer.$deviceId.lanFirst")
-            .apply()
-        mutableIds.value = loadIds()
-        mutableDevices.value = loadDevices()
+        synchronized(lock) {
+            preferences.edit()
+                .remove("peer.$deviceId.tailnet")
+                .remove("peer.$deviceId.name")
+                .remove("peer.$deviceId.identityKey")
+                .remove("peer.$deviceId.protocol")
+                .remove("peer.$deviceId.platform")
+                .remove("peer.$deviceId.lanFirst")
+                .apply()
+        }
+        refresh()
+    }
+
+    fun clear() {
+        synchronized(lock) { preferences.edit().clear().apply() }
+        refresh()
     }
 
     fun identityKey(deviceId: String): String? = preferences.getString("peer.$deviceId.identityKey", null)
@@ -8499,7 +8658,11 @@ private class AndroidTrustRegistry(context: Context) {
     fun pinnedProtocol(deviceId: String): Long = preferences.getLong("peer.$deviceId.protocol", 1L)
 
     fun pinProtocol(deviceId: String, version: Long) {
-        if (version > pinnedProtocol(deviceId)) preferences.edit().putLong("peer.$deviceId.protocol", version).apply()
+        synchronized(lock) {
+            if (identityKey(deviceId) != null && version > pinnedProtocol(deviceId)) {
+                preferences.edit().putLong("peer.$deviceId.protocol", version).apply()
+            }
+        }
     }
 
     /** The device advertised lan_first_draft2 in the last features.update this phone had from it (LanFirst.kt). */
@@ -8507,8 +8670,10 @@ private class AndroidTrustRegistry(context: Context) {
 
     /** Every features.update: a build that dropped the key (an older one) is forgotten at once. */
     fun rememberLanFirst(deviceId: String, advertised: Boolean) {
-        if (advertised == lanFirstRemembered(deviceId)) return
-        preferences.edit().apply { if (advertised) putBoolean("peer.$deviceId.lanFirst", true) else remove("peer.$deviceId.lanFirst") }.apply()
+        synchronized(lock) {
+            if (identityKey(deviceId) == null || advertised == lanFirstRemembered(deviceId)) return
+            preferences.edit().apply { if (advertised) putBoolean("peer.$deviceId.lanFirst", true) else remove("peer.$deviceId.lanFirst") }.apply()
+        }
     }
 
     private fun loadIds(): Set<String> = preferences.all.keys

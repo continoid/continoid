@@ -67,6 +67,10 @@ struct PhoneLinkState: Equatable {
     var ringing = false
     /// The phone advertised `call_controls_draft1`.
     var remoteCallControls = false
+    /// The phone advertised `call_decline_sms_draft1`.
+    var remoteCallDeclineSms = false
+    /// The phone advertised `phone_links_open_draft1`.
+    var remotePhoneLinksOpen = false
     /// The phone's `phone_quiet_draft1` advertisement on this session.
     var remotePhoneQuiet: PhoneQuietAvailability = .waiting
     /// The phone advertised `phone_media_draft1` (PhoneMediaProtocol.swift): it sends what is playing.

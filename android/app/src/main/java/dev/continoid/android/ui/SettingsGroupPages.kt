@@ -323,6 +323,13 @@ private fun ClipboardCard(state: SettingsState, actions: SettingsActions) {
             }
             row { shape ->
                 SwitchRow(
+                    shape, stringResource(R.string.camera_media_auto_title), stringResource(R.string.camera_media_auto_detail),
+                    ContinoidIcons.Sync, if (state.cameraMediaAutoSyncEnabled) Tint.BLUE else Tint.NEUTRAL,
+                    state.cameraMediaAutoSyncEnabled, actions.setCameraMediaAutoSync,
+                )
+            }
+            row { shape ->
+                SwitchRow(
                     shape, stringResource(R.string.bg_clipboard_title), stringResource(R.string.bg_clipboard_detail),
                     ContinoidIcons.DeveloperMode, if (state.backgroundClipboardEnabled) Tint.BLUE else Tint.NEUTRAL,
                     state.backgroundClipboardEnabled, actions.setBackgroundClipboard,

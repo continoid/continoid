@@ -76,6 +76,10 @@ final class ReconnectEngine {
 
     func forget(_ id: String) {
         addressBook.forget(id)
+        suspend(id)
+    }
+
+    func suspend(_ id: String) {
         schedule.connected(id)
         arm()
     }

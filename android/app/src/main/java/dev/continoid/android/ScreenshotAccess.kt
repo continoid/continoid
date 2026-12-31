@@ -44,10 +44,13 @@ internal class ScreenshotAccessController(
     /** The person went to the system Settings from the dialog: full access on return turns the setting on. */
     private var enableOnReturn = false
 
-    /** Which switch asked for access last: the auto-sync switch rather than Send a fresh screenshot. */
+    /** Which switch asked for access last: auto-sync screenshots, auto-sync camera media, or Send a fresh screenshot. */
     private var enablingAutoSync = false
+    private var enablingCameraAutoSync = false
     private var promptForAutoSync = false
+    private var promptForCameraAutoSync = false
     private var returnAutoSync = false
+    private var returnCameraAutoSync = false
 
     private val launcher = activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { onAnswer() }
 
@@ -88,25 +91,70 @@ internal class ScreenshotAccessController(
         }
     }
 
+    /** Files > Send camera photos and videos automatically: asks for full photo and video access. */
+    fun setCameraAutoSync(on: Boolean) {
+        if (!on) {
+            settings().setCameraMediaAutoSyncEnabled(false)
+            return
+        }
+        val videoGranted = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            activity.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        when {
+            access() == PhotoAccess.FULL && videoGranted -> settings().setCameraMediaAutoSyncEnabled(true)
+            access() == PhotoAccess.PARTIAL -> {
+                promptForCameraAutoSync = true
+                prompt = Prompt.PARTIAL
+            }
+            else -> {
+                enablingCameraAutoSync = true
+                val perms = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    PhotoPermissions.request + android.Manifest.permission.READ_MEDIA_VIDEO
+                } else {
+                    PhotoPermissions.request
+                }
+                launcher.launch(perms)
+            }
+        }
+    }
+
     private fun onAnswer() {
-        val fromSwitch = enabling || enablingAutoSync
+        val fromSwitch = enabling || enablingAutoSync || enablingCameraAutoSync
         val autoSync = enablingAutoSync
+        val cameraAutoSync = enablingCameraAutoSync
         enabling = false
         enablingAutoSync = false
+        enablingCameraAutoSync = false
         when (access()) {
             PhotoAccess.FULL -> if (fromSwitch) {
-                if (autoSync) settings().setScreenshotAutoSyncEnabled(true) else settings().setScreenshotSendEnabled(true)
+                when {
+                    cameraAutoSync -> settings().setCameraMediaAutoSyncEnabled(true)
+                    autoSync -> settings().setScreenshotAutoSyncEnabled(true)
+                    else -> settings().setScreenshotSendEnabled(true)
+                }
             }
             PhotoAccess.PARTIAL -> {
-                if (autoSync) settings().setScreenshotAutoSyncEnabled(false) else settings().setScreenshotSendEnabled(false)
+                when {
+                    cameraAutoSync -> settings().setCameraMediaAutoSyncEnabled(false)
+                    autoSync -> settings().setScreenshotAutoSyncEnabled(false)
+                    else -> settings().setScreenshotSendEnabled(false)
+                }
                 promptForAutoSync = autoSync
+                promptForCameraAutoSync = cameraAutoSync
                 prompt = Prompt.PARTIAL
             }
             PhotoAccess.NONE -> {
-                if (autoSync) settings().setScreenshotAutoSyncEnabled(false) else settings().setScreenshotSendEnabled(false)
+                when {
+                    cameraAutoSync -> settings().setCameraMediaAutoSyncEnabled(false)
+                    autoSync -> settings().setScreenshotAutoSyncEnabled(false)
+                    else -> settings().setScreenshotSendEnabled(false)
+                }
                 // Turned on again after "Don't ask again": Android shows nothing, so offer its Settings.
                 if (fromSwitch && !activity.shouldShowRequestPermissionRationale(PhotoPermissions.main)) {
                     promptForAutoSync = autoSync
+                    promptForCameraAutoSync = cameraAutoSync
                     prompt = Prompt.BLOCKED
                 } else {
                     mutableMessages.tryEmit(activity.getString(R.string.screenshot_off_denied))
@@ -119,7 +167,9 @@ internal class ScreenshotAccessController(
         prompt = null
         enableOnReturn = true
         returnAutoSync = promptForAutoSync
+        returnCameraAutoSync = promptForCameraAutoSync
         promptForAutoSync = false
+        promptForCameraAutoSync = false
         activity.startActivity(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null)),
         )
@@ -134,9 +184,14 @@ internal class ScreenshotAccessController(
         if (!enableOnReturn) return
         enableOnReturn = false
         if (access() == PhotoAccess.FULL) {
-            if (returnAutoSync) settings().setScreenshotAutoSyncEnabled(true) else settings().setScreenshotSendEnabled(true)
+            when {
+                returnCameraAutoSync -> settings().setCameraMediaAutoSyncEnabled(true)
+                returnAutoSync -> settings().setScreenshotAutoSyncEnabled(true)
+                else -> settings().setScreenshotSendEnabled(true)
+            }
         }
         returnAutoSync = false
+        returnCameraAutoSync = false
     }
 
 

@@ -29,3 +29,4 @@ android/.kotlin/
 
 # Connect anywhere Rust workspace
 rust/target/
+rust/cli/target/

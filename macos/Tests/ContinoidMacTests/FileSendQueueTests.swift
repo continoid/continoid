@@ -3,6 +3,23 @@ import XCTest
 @testable import ContinoidMac
 
 final class FileSendQueueTests: XCTestCase {
+    func testParallelFilesFillFourSlotsAndLeaveAnExclusiveItemAlone() {
+        var queue = FileSendQueue<String>()
+        for id in ["a", "b", "c", "d", "e", "folder", "f"] { queue.enqueue(id: id, item: id) }
+        func start() -> String? { queue.startNext(capacity: 4, exclusive: { $0 == "folder" })?.id }
+        XCTAssertEqual((0..<4).compactMap { _ in start() }, ["a", "b", "c", "d"])
+        XCTAssertNil(start())
+        XCTAssertTrue(queue.finish(id: "b"))
+        XCTAssertEqual(start(), "e")
+        for id in ["a", "c", "d"] { XCTAssertTrue(queue.finish(id: id)) }
+        XCTAssertNil(start())
+        XCTAssertTrue(queue.finish(id: "e"))
+        XCTAssertEqual(start(), "folder")
+        XCTAssertNil(start())
+        XCTAssertTrue(queue.finish(id: "folder"))
+        XCTAssertEqual(start(), "f")
+    }
+
     func testFilesStartOneAfterAnotherInSelectionOrder() {
         var queue = FileSendQueue<String>()
         queue.enqueue(id: "a", item: "first.txt")

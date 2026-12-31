@@ -137,7 +137,7 @@ struct LiveSettingsView: View {
         model.trustedDevices = pairing.trustedDevices
         model.restrictedDevices = settings.agentDevices
         model.rings = deviceRings(trusted: pairing.trustedDevices, peers: discovery.peers + pairing.tailnetPeers, connected: pairing.connectedPhones,
-                                  pairing: pairing.pairingFlow, reconnecting: pairing.reconnectStates)
+                                  pairing: pairing.pairingFlow, reconnecting: pairing.reconnectStates, disconnected: pairing.disconnectedDeviceIDs)
         model.speedPhones = pairing.speedPhones.map { SpeedPhone(id: $0.id, name: $0.name) }
         model.developerMenu = DeveloperMenu.shared.enabled
         model.transferPaths = model.developerMenu ? pairing.transferPaths : []
@@ -184,6 +184,7 @@ struct LiveSettingsView: View {
         model.codeLinkStatus = pairing.codeLinkStatus
         model.shortcutKeys = shortcuts.keys
         model.shortcutShift = shortcuts.useShift
+        model.shortcutModifiers = shortcuts.recordedModifiers
         model.shortcutError = shortcuts.error
         model.mediaPlayer = media.player
         model.mediaChoices = media.choices
@@ -422,7 +423,8 @@ struct LiveSettingsView: View {
         }
         actions.linkPhone = { pairing.requestCompanionLink() }
         actions.clearHistory = { pairing.clearNotificationHistory() }
-        actions.setShortcut = { action, key in shortcuts.setKey(key, for: action) }
+        actions.setShortcut = { action, key, modifiers in shortcuts.setKey(key, for: action, modifiers: modifiers) }
+        actions.setShortcutRecording = { shortcuts.setRecording($0) }
         actions.setShortcutShift = { shortcuts.setShift($0) }
         actions.setPlayer = { media.player = $0 }
         actions.setPauseForCalls = { media.pauseForCalls = $0 }

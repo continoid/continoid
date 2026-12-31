@@ -46,6 +46,16 @@ struct RemoteBatteryStatus: Equatable {
     var networkGeneration: String? = nil
     var signalBars: Int? = nil
     var signalDbm: Int? = nil
+    /// Edition fields of battery_details_draft1: pure-Android charging/ETA/temperature telemetry.
+    var plugged: Bool? = nil
+    var source: String? = nil
+    var currentMa: Int? = nil
+    var voltageMv: Int? = nil
+    var powerMw: Int? = nil
+    var chargerMw: Int? = nil
+    var tempDeciC: Int? = nil
+    var timeToFullMin: Int? = nil
+    var timeToEmptyMin: Int? = nil
 }
 
 struct RemoteCallAction: Identifiable, Equatable {
@@ -391,6 +401,8 @@ final class PairingCoordinator: ObservableObject {
     /// The phone outgoing actions aim at (nil: the latest connection).
     @Published private(set) var selectedDeviceID: String?
     @Published private(set) var trustedDeviceIDs: Set<String>
+    private static let disconnectedDevicesKey = "settings.disconnectedDeviceIDs"
+    @Published private(set) var disconnectedDeviceIDs = Set(UserDefaults.standard.stringArray(forKey: PairingCoordinator.disconnectedDevicesKey) ?? [])
     /// Set while the pairing file cannot be loaded (for example the one-time Keychain move was
     /// denied). Pairing and reconnects wait until it clears; the panel explains why.
     @Published private(set) var pairingStoreIssue: PairingStoreIssue?
@@ -549,6 +561,7 @@ final class PairingCoordinator: ObservableObject {
     fileprivate var testLastRead: [String: Any]?
     /// Multi-device sessions: pending (handshaking or pairing) and one per phone.
     private lazy var registry = SessionRegistry<Session>(localDeviceID: deviceID)
+    private lazy var sessionTrust = SessionTrust(devices: trustRegistry, sessions: registry)
     /// The session whose code is on screen, or the pairing the user started.
     private var pairingSession: Session?
     private var publishedTarget: String?
@@ -715,6 +728,10 @@ final class PairingCoordinator: ObservableObject {
             guard let self, let call = self.activeRemoteCalls.mostRelevantPresented else { return }
             self.performRemoteCallAction(action, for: call)
         }
+        controller.onDeclineSms = { [weak self] message in
+            guard let self, let call = self.activeRemoteCalls.mostRelevantPresented else { return }
+            self.sendCallDeclineSms(message, for: call)
+        }
         controller.onPhoneScreen = { [weak self] id in self?.showPhoneScreen(with: id) }
         controller.onRepair = { [weak self] reason, call in
             self?.logCall("overlay_repaired", notificationID: call?.notificationID ?? "", deviceID: call?.deviceID ?? "", reason: reason)
@@ -724,6 +741,7 @@ final class PairingCoordinator: ObservableObject {
     private var activeRemoteCalls = ActiveRemoteCalls()
     private var authoritativeCallControls: [String: CallControlsSnapshot] = [:]
     private var pendingCallControlRequests: [String: (deviceID: String, notificationID: String, controlID: String)] = [:]
+    private var pendingCallDeclineSmsRequests: [String: (deviceID: String, notificationID: String)] = [:]
     private var hiddenCallOverlayIdentities = Set<String>()
     private var audibleCallIdentities = Set<String>()
     private var recordedCallIdentities = Set<String>()
@@ -839,6 +857,10 @@ final class PairingCoordinator: ObservableObject {
         browserSupport.host = self
         quickActions.available = { [weak self] in self?.isFeatureAvailable($0) == true }
         quickActions.availableFor = { [weak self] feature, id in self?.isFeatureAvailable(feature, for: id) == true }
+        quickActions.preferOpenOnPhone = { [weak self] in
+            guard let self, let id = self.session?.remoteDeviceID else { return false }
+            return self.registry.state(for: id)?.remotePhoneLinksOpen == true
+        }
         quickActions.send = { [weak self] in self?.sendQuickPayload(kind: $0, payload: $1) == true }
         quickActions.onActivity = { [weak self] kind, deviceID in
             guard let self else { return }
@@ -1119,6 +1141,7 @@ final class PairingCoordinator: ObservableObject {
     /// Try again from the panel card: reads the pairing file or the old Keychain items again
     /// (macOS may ask once), then starts pairing as a normal launch would.
     func retryPairingStore() {
+        guard !trustRegistry.resetStarted else { return }
         pairingStore.load()
         pairingStoreIssue = pairingStore.issue
         guard identity == nil, let contents = pairingStore.contents,
@@ -1137,6 +1160,7 @@ final class PairingCoordinator: ObservableObject {
     /// A pairing (or reconnect) the user started. Never disturbs other connected phones. `deviceIDHint` and
     /// `addresses`: what discovery showed for the device the user tapped (crossed pairing checks both).
     func pair(host: String, port: Int, peerName: String, deviceIDHint: String? = nil, addresses: [String] = []) {
+        guard !trustRegistry.resetStarted else { return }
         stopTailnetPairing()
         // Without the stored identity a pairing would bind the phone to a key we cannot keep.
         guard identity != nil else {
@@ -1158,12 +1182,13 @@ final class PairingCoordinator: ObservableObject {
         pairingFlow = .connecting(peerName)
         publish()
         ContinoidLog.pairing.notice("pairing started peer=\(peerName, privacy: .private)")
-        pairingSession = dial(host: host, port: endpointPort, peerName: peerName, deviceID: nil)
+        if let id = deviceIDHint { setDisconnected(id, false); connectSync() }
+        pairingSession = dial(host: host, port: endpointPort, peerName: peerName, deviceID: nil, pairingTarget: deviceIDHint)
     }
 
     /// Opens a session to a phone. `deviceID` marks a reconnect to a trusted phone (no prompt).
     @discardableResult
-    private func dial(host: String, port: NWEndpoint.Port, peerName: String, deviceID dialDeviceID: String?) -> Session {
+    private func dial(host: String, port: NWEndpoint.Port, peerName: String, deviceID dialDeviceID: String?, pairingTarget: String? = nil) -> Session {
         let parameters: NWParameters
         if dialDeviceID != nil {
             // A reconnect gives up quickly on an address that does not answer; the schedule retries.
@@ -1179,6 +1204,8 @@ final class PairingCoordinator: ObservableObject {
         current.endpoint = (host, Int(port.rawValue), peerName)
         current.remoteHost = host
         current.dialDeviceID = dialDeviceID
+        current.pairingTargetDeviceID = pairingTarget
+        guard !trustRegistry.resetStarted else { current.close(); return current }
         current.id = UUID().uuidString.lowercased()
         current.privateKey = P256.KeyAgreement.PrivateKey()
         current.localEphemeralKey = current.privateKey!.publicKey.x963Representation.base64EncodedString()
@@ -1187,7 +1214,7 @@ final class PairingCoordinator: ObservableObject {
         // trusted phone sends the key, because that phone's pinned identity signature authenticates it.
         // A background reconnect never commits (it can never become a code prompt), and goes out only to a phone that
         // is still trusted: one forgotten since the reconnect was scheduled gets no offer at all.
-        let backgroundTrusted = dialDeviceID.map { trustedIdentityKey($0) != nil } ?? false
+        let backgroundTrusted = dialDeviceID.map { canReconnect($0) } ?? false
         current.committed = PairingRules.diallerCommits(userStarted: dialDeviceID == nil, targetTrusted: dialDeviceID != nil)
         let offerAllowed = dialDeviceID == nil || PairingRules.backgroundDialAllowed(targetTrusted: backgroundTrusted)
         registry.addPending(current, initiatedLocally: true)
@@ -1371,12 +1398,29 @@ final class PairingCoordinator: ObservableObject {
             cancel()
             return
         }
-        disconnect(deviceID: id)
+        disconnectByUser(deviceID: id)
     }
 
-    /// Disconnects one phone; the others stay connected. As before, the link comes back through
-    /// the normal reconnect (the phone redials too); Forget is what stops it for good.
-    func disconnect(deviceID id: String) {
+    /// Holds this device off across route changes and app launches until the user chooses Connect.
+    func disconnectByUser(deviceID id: String) {
+        setDisconnected(id, true)
+        registry.pendingSessions.filter { $0.namesDevice(id.lowercased()) }.forEach { closeWaiting($0, reason: "user_disconnect") }
+        reconnect.suspend(id)
+        disconnect(deviceID: id)
+        connectSync()
+    }
+
+    private func setDisconnected(_ id: String, _ disconnected: Bool) {
+        let id = id.lowercased()
+        let changed = disconnected ? disconnectedDeviceIDs.insert(id).inserted : disconnectedDeviceIDs.remove(id) != nil
+        if changed { UserDefaults.standard.set(disconnectedDeviceIDs.sorted(), forKey: Self.disconnectedDevicesKey) }
+    }
+
+    private func canReconnect(_ id: String) -> Bool {
+        trustedIdentityKey(id) != nil && !disconnectedDeviceIDs.contains(id.lowercased())
+    }
+
+    private func disconnect(deviceID id: String) {
         guard let current = registry.session(for: id) else { return }
         current.ended = true
         current.connectionTimeout?.cancel()
@@ -1386,6 +1430,40 @@ final class PairingCoordinator: ObservableObject {
         deviceDisconnected(id, reason: "user_disconnect")
     }
 
+    /// Closes a session that has not authenticated yet. The pairing on screen ends as with Cancel, so the other device
+    /// hears it and no failure card shows.
+    private func closeWaiting(_ current: Session, reason: String) {
+        if pairingSession === current || parkedPairing?.session == ObjectIdentifier(current) { cancel() }
+        current.dropReason = reason
+        current.ended = true
+        current.connectionTimeout?.cancel()
+        registry.remove(current)
+        dialFinished(current)
+        // Cancel sends its last word on Forget. Reset closes the socket immediately.
+        if !current.closing || trustRegistry.resetStarted { current.close() }
+    }
+
+    /// Reset > Everything: every session ends, the waiting ones too, before the pairings go.
+    func endSessionsForReset() {
+        let savedIDs = trustedDeviceIDs
+        trustRegistry.beginReset()
+        trustedDeviceIDs.removeAll()
+        identity = nil
+        listener?.cancel()
+        listener = nil
+        usbHost = nil
+        connectCancellable?.cancel()
+        connect.stop()
+        linkMonitor.stop()
+        discoveryRestartTimer?.cancel()
+        lanUpgradeTimer?.cancel()
+        disarmPairing()
+        cancel()
+        for id in savedIDs { reconnect.forget(id) }
+        registry.pendingSessions.forEach { closeWaiting($0, reason: "reset") }
+        for id in registry.connectedIDs { disconnect(deviceID: id) }
+    }
+
     /// The send target for single-phone actions (panel chip menu).
     func selectDevice(_ id: String?) {
         selectedDeviceID = id
@@ -1393,6 +1471,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func forget(deviceID: String) {
+        if allowWait != nil, lastPairingPeer?.deviceID == deviceID.lowercased() { cancel() }
         phoneScreen.disconnected(deviceID)
         macScreen.forget(deviceID)
         // Forgetting a phone takes its kept partials (files_resume_draft1) and interrupted sends with it.
@@ -1411,10 +1490,12 @@ final class PairingCoordinator: ObservableObject {
         removeWaitingFileSends(Set(waitingFileSends.entries.filter { $0.deviceID == deviceID }.map(\.id)))
         transferHistory.forget(deviceID: deviceID)
         clearClipboardCache()
-        trustRegistry.remove(deviceID: deviceID)
+        let waiting = sessionTrust.forget(deviceID)
+        setDisconnected(deviceID, false)
         protocolPins.remove(deviceID)
         lanFirstMemory.remove(deviceID)
         trustedDeviceIDs.remove(deviceID)
+        waiting.forEach { closeWaiting($0, reason: "forgotten") }
         settings.removeDevice(deviceID)
         batteryAlerts.forget(deviceID)
         focusSync.forget(deviceID)
@@ -1508,7 +1589,7 @@ final class PairingCoordinator: ObservableObject {
         connectSync()
         ContinoidLog.transport.notice("disconnected peer=\(shortDeviceID(id), privacy: .public) reason=\(reason, privacy: .public)")
         diagnostics.record(category: "transport", event: "disconnected", outcome: reason, device: id, detail: detail)
-        guard trustedDeviceIDs.contains(id) else { return }
+        guard canReconnect(id) else { return }
         reconnect.disconnected(id)
         if handoff { reconnect.dialEverywhere(id, reason: "usb_detached") }
         discoveryWindowStart = clock.now
@@ -1541,9 +1622,10 @@ final class PairingCoordinator: ObservableObject {
         pairingSession = nil
         allowWait?.retry?.cancel()
         let peerName = current.peerName
+        let pairingTarget = current.pairingTargetDeviceID
         let retry = DispatchWorkItem { [weak self] in
             guard let self, self.allowWait != nil, self.pairingSession == nil else { return }
-            self.pairingSession = self.dial(host: endpoint.host, port: port, peerName: peerName, deviceID: nil)
+            self.pairingSession = self.dial(host: endpoint.host, port: port, peerName: peerName, deviceID: nil, pairingTarget: pairingTarget)
         }
         allowWait = (startedAt, retry)
         if pairingFlow != .waitingForAllow(peerName) {
@@ -1611,7 +1693,7 @@ final class PairingCoordinator: ObservableObject {
             pairingFlow = .connecting(parked.peer.peerName)
         }
         publish()
-        pairingSession = dial(host: host, port: endpointPort, peerName: parked.peer.peerName, deviceID: nil)
+        pairingSession = dial(host: host, port: endpointPort, peerName: parked.peer.peerName, deviceID: nil, pairingTarget: parked.peer.deviceID)
     }
 
     func updateDeviceName(_ value: String) {
@@ -1663,8 +1745,8 @@ final class PairingCoordinator: ObservableObject {
         let trustUpdated: Bool
         if let identityKey = current.remoteIdentityKey ?? trustedIdentityKey(phoneID) {
             let previous = trustRegistry.devices.first(where: { $0.id == phoneID })?.name
-            trustRegistry.remember(deviceID: phoneID, name: name, identityKey: identityKey)
-            trustUpdated = previous != name
+            let saved = trustRegistry.rememberIf(deviceID: phoneID, name: name, identityKey: identityKey) { $0 == identityKey }
+            trustUpdated = saved && previous != name
         } else {
             trustUpdated = false
         }
@@ -3352,16 +3434,18 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func startNextQueuedFile(for targetID: String) {
-        guard registry.session(for: targetID) != nil else { return }
+        guard let current = registry.session(for: targetID) else { return }
         guard isFeatureAvailable(.files, for: targetID) else {
             stopFileQueue(for: targetID, status: "File transfer is turned off on one of your devices")
             return
         }
-        guard let next = fileSendQueues[targetID]?.startNext() else { return }
-        switch next.item {
-        case let .file(url, identity):
-            prepareFile(url, identity: identity, transferID: next.id, targetID: targetID)
-        case .folder: folders.start(next.id)
+        let capacity = current.peerParallelFiles && current.envelopeKey != nil ? ParallelFileSends.capacity : 1
+        while let next = fileSendQueues[targetID]?.startNext(capacity: capacity, exclusive: { $0 == .folder }) {
+            switch next.item {
+            case let .file(url, identity):
+                prepareFile(url, identity: identity, transferID: next.id, targetID: targetID)
+            case .folder: folders.start(next.id)
+            }
         }
     }
 
@@ -3399,7 +3483,7 @@ final class PairingCoordinator: ObservableObject {
                                                         limit: limit, identity: identity)
                 DispatchQueue.main.async {
                     // The file goes to the phone it was meant for, even if another is selected now.
-                    guard let self, self.fileSendQueues[targetID]?.currentID == transferID else { return }
+                    guard let self, self.fileSendQueues[targetID]?.activeIDs.contains(transferID) == true else { return }
                     self.filePreparationCancellations.removeValue(forKey: transferID)
                     guard let current = self.registry.session(for: targetID) else {
                         self.galleryScreenshots.remove(transferID)
@@ -3443,7 +3527,7 @@ final class PairingCoordinator: ObservableObject {
                 // Too large and changed say so; anything else could not be read.
                 let status = (error as? FileSendError)?.status ?? "Could not read the selected file"
                 DispatchQueue.main.async {
-                    guard let self, self.fileSendQueues[targetID]?.currentID == transferID else { return }
+                    guard let self, self.fileSendQueues[targetID]?.activeIDs.contains(transferID) == true else { return }
                     self.galleryScreenshots.remove(transferID)
                     self.fileTransferStatus = status
                     self.markFileTransferFinished(id: transferID, status: status)
@@ -3670,6 +3754,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func startListener() {
+        guard !trustRegistry.resetStarted else { return }
         if !TestInstance.enabled, usbHost == nil {
             let host = AoaHost(deviceID: deviceID) { [weak self] connection in self?.accept(connection, wired: true, alreadyStarted: true) }
             usbHost = host
@@ -3696,7 +3781,7 @@ final class PairingCoordinator: ObservableObject {
     /// Every incoming connection is its own pending session: a pairing in its verification step
     /// and reconnects from other trusted phones run side by side.
     private func accept(_ connection: NWConnection, wired: Bool = false, alreadyStarted: Bool = false) {
-        if testLanBlocked && !wired {
+        if trustRegistry.resetStarted || (testLanBlocked && !wired) {
             connection.cancel()
             return
         }
@@ -3823,6 +3908,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func receive(_ message: PairingMessage, in current: Session) {
+        guard !trustRegistry.resetStarted else { return }
         // A server paired with this Mac may only keep the session up; anything else it sends is dropped.
         if settings.isAgent(current.remoteDeviceID), !AgentPeerRules.macAccepts(message.kind) { return }
         do {
@@ -3857,6 +3943,11 @@ final class PairingCoordinator: ObservableObject {
                 current.peerName = sanitizedPeerName(message.deviceName, fallback: "Android device")
                 guard let rawRemoteDeviceID = message.deviceId else { throw PairingError.invalidMessage }
                 let remoteDeviceID = rawRemoteDeviceID.lowercased()
+                if disconnectedDeviceIDs.contains(remoteDeviceID) {
+                    current.dropReason = "user_disconnect"
+                    current.close()
+                    return
+                }
                 // Tunnels carry paired phones only, as a plain protocol 2 reconnect: pairing stays on the local
                 // network, with no prompt here, and a tunnel never falls back to protocol 1.
                 // The phone the core reached must be the one that speaks (signatures still decide who it is).
@@ -4006,29 +4097,7 @@ final class PairingCoordinator: ObservableObject {
                 }
                 authenticateOrPrompt(current)
             case "pairing.confirm":
-                guard message.sessionId == current.id, current.pairingKey != nil,
-                      let remoteID = message.deviceId,
-                      remoteID == current.remoteWireID,
-                      let identityKey = message.identityKey,
-                      let proof = message.proof,
-                      let signature = message.signature else { throw PairingError.invalidMessage }
-                guard trustedIdentityKey(remoteID).map({ $0 == identityKey }) ?? true else {
-                    current.failure = .identityChanged
-                    throw PairingError.invalidMessage
-                }
-                current.failure = .codeRejected
-                guard verifyConfirmationProof(
-                        proof,
-                        key: current.pairingKey!,
-                        sessionID: current.id,
-                        deviceID: remoteID,
-                        identityKey: identityKey
-                      ),
-                      verifySignature(signature, identityKey: identityKey, data: authTranscript(current))
-                else { throw PairingError.invalidMessage }
-                current.failure = nil
-                current.remoteIdentityKey = identityKey
-                current.remoteConfirmed = true
+                try sessionTrust.takeConfirm(message, in: current, transcript: authTranscript(current))
                 publishPrompt(current)
                 completeIfConfirmed(current)
             case "pairing.cancel":
@@ -4076,6 +4145,7 @@ final class PairingCoordinator: ObservableObject {
                 let handoffTakeover = decodeFeatureFlag(plaintext, handoffTakeoverFeatureKey)
                 let phoneID = current.remoteDeviceID
                 current.fastTransfers = draftKeys[filesFastFeatureKey] == true
+                current.peerParallelFiles = draftKeys[ParallelFileSends.feature] == true
                 current.peerResume = draftKeys[FileResume.featureKey] == true && !AgentPeerRules.isAgent(draftKeys)
                 current.peerLarge = decodeFeatureFlag(plaintext, FileLimits.largeFeatureKey) && !AgentPeerRules.isAgent(draftKeys)
                 ContinoidLog.transport.notice("fast transfers=\(current.fastTransfers, privacy: .public) peerKey=\(draftKeys[filesFastFeatureKey] == true, privacy: .public) protocol2=\(current.envelopeKey != nil, privacy: .public)")
@@ -4098,6 +4168,8 @@ final class PairingCoordinator: ObservableObject {
                         link.smsProviderConfirmed = false
                         link.remoteConnect = draftKeys[connectFeatureKey] == true
                         link.remoteCallControls = false
+                        link.remoteCallDeclineSms = false
+                        link.remotePhoneLinksOpen = false
                         link.remotePhoneQuiet = .unsupported
                         link.remoteFocusSync = false
                         link.sharedDndActive = false
@@ -4148,6 +4220,8 @@ final class PairingCoordinator: ObservableObject {
                     link.remoteAgentsMirror = draftKeys[agentsMirrorFeatureKey] == true && !AgentPeerRules.isAgent(draftKeys)
                     if !link.remoteAgentsMirror { link.agentsStateReceived = false }
                     link.remoteCallControls = decodeFeatureFlag(plaintext, callControlsFeatureKey)
+                    link.remoteCallDeclineSms = current.envelopeKey != nil && decodeFeatureFlag(plaintext, callDeclineSmsFeatureKey)
+                    link.remotePhoneLinksOpen = current.envelopeKey != nil && decodeFeatureFlag(plaintext, phoneLinksOpenFeatureKey)
                     link.remotePhoneQuiet = phoneQuiet
                     current.peerScreenshotGallery = current.envelopeKey != nil && decodeFeatureFlag(plaintext, "screenshot_gallery_draft1")
                     current.peerPhoneMediaDetails = current.envelopeKey != nil && decodeFeatureFlag(plaintext, phoneMediaDetailsKey)
@@ -4342,7 +4416,7 @@ final class PairingCoordinator: ObservableObject {
                 }
                 registry.update(current.remoteDeviceID) { $0.battery = payload }
                 publish()
-                batteryAlerts.received(level: payload.level, charging: payload.isCharging, deviceID: current.remoteDeviceID, phone: current.peerName)
+                batteryAlerts.received(status: payload, deviceID: current.remoteDeviceID, phone: current.peerName)
                 ContinoidLog.plugin.debug("battery received level=\(payload.level, privacy: .public) charging=\(payload.isCharging, privacy: .public)")
             case "notifications.post":
                 guard featureEnabled(.notifications, current: current) else { return }
@@ -4380,6 +4454,8 @@ final class PairingCoordinator: ObservableObject {
                 try receiveCallMedia(message, in: current)
             case CallControlsKinds.controls, CallControlsKinds.controlResult:
                 try receiveCallControlsMessage(message, in: current)
+            case CallDeclineSmsKinds.result:
+                try receiveCallDeclineSmsResult(message, in: current)
             case PhoneQuietKinds.status, PhoneQuietKinds.result:
                 try receivePhoneQuietMessage(message, in: current)
             case PhoneMediaKinds.state:
@@ -4862,6 +4938,17 @@ final class PairingCoordinator: ObservableObject {
     private func completeIfConfirmed(_ current: Session) {
         guard current.localConfirmed, current.remoteConfirmed, !current.authenticated, !current.ended else { return }
         let id = current.remoteDeviceID
+        if disconnectedDeviceIDs.contains(id) {
+            current.dropReason = "user_disconnect"
+            current.close()
+            return
+        }
+        guard sessionTrust.mayFinish(current) else {
+            current.failure = current.showedCode ? .identityChanged : .invalid
+            current.dropReason = "not_trusted"
+            current.close()
+            return
+        }
         let stale: (Session) -> Bool = { sessionLooksStale(supported: $0.heartbeatSupported, lastReceivedAt: $0.lastReceivedAt, tunnel: $0.tunnel != nil) }
         switch registry.authenticate(current, deviceID: id, peerName: current.peerName, isStale: stale,
                                      tier: { self.tier(of: $0) }, hasActiveTransfer: { self.hasActiveTransfer($0) },
@@ -5022,6 +5109,7 @@ final class PairingCoordinator: ObservableObject {
         features[connectFeatureKey] = connectAdvertised
         // Draft, edition only: binary chunk frames and a byte window (FastTransfer.swift). A capability, so always on.
         features[filesFastFeatureKey] = FastTransferSettings.enabled
+        features[ParallelFileSends.feature] = true
         // Draft, edition only: resuming interrupted files (FileResume.swift). A capability, on protocol 2 sessions only.
         features[FileResume.featureKey] = current.envelopeKey != nil
         // Draft, edition only: single files up to 256 GiB (FileLimits.swift). A capability, on protocol 2 sessions only.
@@ -5045,6 +5133,12 @@ final class PairingCoordinator: ObservableObject {
         // Draft, edition only: what is playing on the phone, with play, pause, previous and next from this Mac.
         features["phone_network_draft1"] = current.remoteProtocol >= 2 && current.envelopeKey != nil
             && !settings.isAgent(current.remoteDeviceID) && settings.isEnabled(.battery, for: current.remoteDeviceID)
+        features["battery_details_draft1"] = current.remoteProtocol >= 2 && current.envelopeKey != nil
+            && !settings.isAgent(current.remoteDeviceID) && settings.isEnabled(.battery, for: current.remoteDeviceID)
+        features[callDeclineSmsFeatureKey] = current.remoteProtocol >= 2 && current.envelopeKey != nil
+            && !settings.isAgent(current.remoteDeviceID)
+            && settings.isEnabled(.calls, for: current.remoteDeviceID)
+            && settings.isEnabled(.notifications, for: current.remoteDeviceID)
         features["caller_photos_draft1"] = current.remoteProtocol >= 2 && current.envelopeKey != nil
             && !settings.isAgent(current.remoteDeviceID) && settings.isEnabled(.calls, for: current.remoteDeviceID)
         features[phoneMediaDetailsKey] = current.remoteProtocol >= 2 && current.envelopeKey != nil && !settings.isAgent(current.remoteDeviceID)
@@ -5398,14 +5492,6 @@ final class PairingCoordinator: ObservableObject {
         trustRegistry.identityKey(for: deviceID)
     }
 
-    private func verifySignature(_ value: String, identityKey: String, data: Data) -> Bool {
-        guard let publicData = Data(base64Encoded: identityKey),
-              let signatureData = Data(base64Encoded: value),
-              let publicKey = try? P256.Signing.PublicKey(x963Representation: publicData),
-              let signature = try? P256.Signing.ECDSASignature(derRepresentation: signatureData) else { return false }
-        return publicKey.isValidSignature(signature, for: data)
-    }
-
     // MARK: - Reconnect
 
     /// Discovery changed: the engine remembers trusted phones' addresses and tries new arrivals.
@@ -5507,7 +5593,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func startReconnecting() {
-        reconnect.isTrusted = { [weak self] in self?.trustedDeviceIDs.contains($0) == true }
+        reconnect.isTrusted = { [weak self] in self?.canReconnect($0) == true }
         reconnect.isConnected = { [weak self] in self?.registry.session(for: $0) != nil }
         reconnect.dial = { [weak self] id, address in
             // TestInstance "drop-lan": the LAN is gone, so LAN dials end at once (Connect anywhere still runs).
@@ -5532,7 +5618,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private var disconnectedTrustedIDs: [String] {
-        trustedDeviceIDs.filter { registry.session(for: $0) == nil }.sorted()
+        trustedDeviceIDs.filter { canReconnect($0) && registry.session(for: $0) == nil }.sorted()
     }
 
     /// Disconnected trusted devices that are not away: the ones periodic discovery restarts are
@@ -5572,6 +5658,12 @@ final class PairingCoordinator: ObservableObject {
 
     /// "Retry now" on a disconnected phone: every known address at once.
     func retryNow(deviceID id: String) {
+        guard trustedDeviceIDs.contains(id) else { return }
+        if disconnectedDeviceIDs.contains(id) {
+            setDisconnected(id, false)
+            reconnect.discoveryChanged(lastPeers)
+            connectSync()
+        }
         ContinoidLog.reconnect.notice("retry now peer=\(shortDeviceID(id), privacy: .public)")
         reconnect.dialEverywhere(id, reason: "retry_now")
     }
@@ -5747,9 +5839,9 @@ final class PairingCoordinator: ObservableObject {
 
     /// The core's list of paired phones: those with a pair secret, and whether a session is up.
     private func connectSync() {
-        guard connect.available else { return }
+        guard connect.available, !trustRegistry.resetStarted else { return }
         let peers = trustRegistry.devices.compactMap { device -> ConnectPeer? in
-            guard let secret = connect.store.pairSecret(device.id) else { return nil }
+            guard !disconnectedDeviceIDs.contains(device.id), let secret = connect.store.pairSecret(device.id) else { return nil }
             return ConnectPeer(id: device.id, side: ConnectCrypto.side(local: deviceID, remote: device.id), pairSecret: secret,
                                addresses: connect.store.addresses(device.id), connected: registry.session(for: device.id) != nil)
         }
@@ -5768,7 +5860,8 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func acceptTunnel(_ tunnel: ConnectTunnel) {
-        guard identity != nil, settings.connectAway, let port = NWEndpoint.Port(rawValue: tunnel.port) else {
+        guard identity != nil, settings.connectAway, tunnel.peer.map({ !disconnectedDeviceIDs.contains($0.lowercased()) }) ?? true,
+              let port = NWEndpoint.Port(rawValue: tunnel.port) else {
             connect.command(["c": "close", "tunnel": tunnel.id])
             return
         }
@@ -6965,12 +7058,85 @@ final class PairingCoordinator: ObservableObject {
     private func refreshCallOverlay() {
         if let call = activeRemoteCalls.mostRelevantPresented,
            !hiddenCallOverlayIdentities.contains(callOverlayIdentity(call.notificationID, deviceID: call.deviceID)) {
-            callOverlayWindow.show(call)
+            let canSms = call.type == "incoming" && callDeclineSmsPermitted(for: call.deviceID)
+            callOverlayWindow.show(call, canDeclineWithSms: canSms)
         } else {
             callOverlayWindow.hide()
         }
         codeFloat.relayout()
         notificationBanners.relayout()
+    }
+
+    private func callDeclineSmsPermitted(for deviceID: String) -> Bool {
+        guard let current = registry.session(for: deviceID),
+              registry.isActive(current), current.remoteProtocol >= 2, current.envelopeKey != nil,
+              !settings.isAgent(deviceID),
+              settings.isEnabled(.calls, for: deviceID),
+              settings.isEnabled(.notifications, for: deviceID),
+              let link = registry.state(for: deviceID), link.featureStateReceived else { return false }
+        return link.remoteCallDeclineSms
+    }
+
+    private func sendCallDeclineSms(_ message: String, for call: RemoteCallStatus) {
+        guard let current = registry.session(for: call.deviceID),
+              callDeclineSmsPermitted(for: call.deviceID),
+              let key = current.pairingKey else {
+            showCallControlStatus(
+                L10n.text("callcard.decline_sms.unavailable", fallback: "Decline with message isn\u{2019}t available right now"),
+                notificationID: call.notificationID, deviceID: call.deviceID
+            )
+            return
+        }
+        let requestID = UUID().uuidString.lowercased()
+        let request = CallDeclineSmsRequest(requestId: requestID, notificationId: call.notificationID, message: message)
+        guard let plaintext = request.encoded(),
+              let encrypted = try? encrypt(plaintext, key: key) else {
+            showCallControlStatus(
+                L10n.text("callcard.decline_sms.failed", fallback: "Could not decline call with message"),
+                notificationID: call.notificationID, deviceID: call.deviceID
+            )
+            return
+        }
+        pendingCallDeclineSmsRequests[requestID] = (deviceID: call.deviceID, notificationID: call.notificationID)
+        callRinger.update(ringing: false)
+        current.send(PairingMessage(
+            kind: CallDeclineSmsKinds.request,
+            sessionId: current.id,
+            messageId: UUID().uuidString.lowercased(),
+            nonce: encrypted.nonce,
+            ciphertext: encrypted.ciphertext
+        ))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            guard let self, let pending = self.pendingCallDeclineSmsRequests.removeValue(forKey: requestID) else { return }
+            self.showCallControlStatus(
+                L10n.text("callcard.decline_sms.timeout", fallback: "Android did not confirm declining with message"),
+                notificationID: pending.notificationID, deviceID: pending.deviceID
+            )
+        }
+    }
+
+    private func receiveCallDeclineSmsResult(_ message: PairingMessage, in current: Session) throws {
+        guard registry.isActive(current),
+              message.sessionId == current.id,
+              let messageID = message.messageId,
+              current.acceptMessageID(messageID),
+              let nonce = message.nonce,
+              let ciphertext = message.ciphertext,
+              let key = current.pairingKey,
+              let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key),
+              let result = CallDeclineSmsResult.decode(plaintext) else {
+            return
+        }
+        guard let pending = pendingCallDeclineSmsRequests.removeValue(forKey: result.requestId),
+              pending.deviceID == current.remoteDeviceID,
+              pending.notificationID == result.notificationId else {
+            return
+        }
+        showCallControlStatus(
+            callDeclineSmsRefusalStatus(result, peerName: current.peerName),
+            notificationID: result.notificationId,
+            deviceID: current.remoteDeviceID
+        )
     }
 
     private func callControlsPermitted(_ current: Session) -> Bool {
@@ -7150,6 +7316,9 @@ final class PairingCoordinator: ObservableObject {
         }
         for (reqID, entry) in pendingCallControlRequests where entry.deviceID == deviceID {
             pendingCallControlRequests.removeValue(forKey: reqID)
+        }
+        for (reqID, entry) in pendingCallDeclineSmsRequests where entry.deviceID == deviceID {
+            pendingCallDeclineSmsRequests.removeValue(forKey: reqID)
         }
     }
 
@@ -7418,6 +7587,10 @@ final class PairingCoordinator: ObservableObject {
         where entry.deviceID == call.deviceID && entry.notificationID == call.notificationID {
             pendingCallControlRequests.removeValue(forKey: reqID)
         }
+        for (reqID, entry) in pendingCallDeclineSmsRequests
+        where entry.deviceID == call.deviceID && entry.notificationID == call.notificationID {
+            pendingCallDeclineSmsRequests.removeValue(forKey: reqID)
+        }
         hiddenCallOverlayIdentities.remove(identity)
         audibleCallIdentities.remove(identity)
         recordedCallIdentities.remove(identity)
@@ -7452,6 +7625,7 @@ final class PairingCoordinator: ObservableObject {
         let calls = activeRemoteCalls.removeAll()
         authoritativeCallControls.removeAll()
         pendingCallControlRequests.removeAll()
+        pendingCallDeclineSmsRequests.removeAll()
         remoteCall = nil
         hiddenCallOverlayIdentities.removeAll()
         audibleCallIdentities.removeAll()
@@ -7474,7 +7648,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func saveTrust(_ current: Session) {
-        guard let identityKey = current.remoteIdentityKey else { return }
+        guard sessionTrust.mayFinish(current), let identityKey = current.remoteIdentityKey else { return }
         let remoteID = current.remoteDeviceID.lowercased()
         if current.envelopeKey != nil { protocolPins.pin(remoteID, version: SessionSecurity.protocolVersion) }
         let wasTrusted = trustedIdentityKey(remoteID) != nil
@@ -7485,11 +7659,7 @@ final class PairingCoordinator: ObservableObject {
             settings.markAgent(remoteID)
             sendFeatureState(to: current)
         }
-        if trustRegistry.remember(
-            deviceID: remoteID,
-            name: current.peerName,
-            identityKey: identityKey
-        ) {
+        if sessionTrust.save(current) {
             trustedDeviceIDs.insert(remoteID)
             // Every authentication saves trust again; only a pairing is an activity. Reconnects stay out of the stream.
             if ActivityRules.recordsPairing(confirmedCode: current.token != nil, wasTrusted: wasTrusted) {
@@ -7797,6 +7967,7 @@ final class Session {
     let connection: NWConnection
     var peerScreenshotGallery = false
     var peerPhoneMediaDetails = false
+    var peerParallelFiles = false
     var peerName: String
     var remoteDeviceID = ""
     var wireRemoteDeviceID = ""
@@ -7835,6 +8006,8 @@ final class Session {
     /// (monotonic), for the two-minute timer.
     var token: String?
     var promptedAt: TimeInterval?
+    /// A pairing whose code the user checks here; without one the session is a reconnect.
+    var showedCode: Bool { token != nil }
     /// The socket connected (a dial that never did "could not connect"; one that did and got no answer "did not answer").
     var socketReady = false
     /// The other device answered `not_armed`: dial it again instead of failing.
@@ -7847,6 +8020,12 @@ final class Session {
     var failure: PairingFailure?
     /// A reconnect to this trusted phone (no prompt); nil for pairings and incoming sessions.
     var dialDeviceID: String?
+    /// A manually selected pairing target, even before the peer has answered.
+    var pairingTargetDeviceID: String?
+
+    func namesDevice(_ id: String) -> Bool {
+        [remoteDeviceID, dialDeviceID, pairingTargetDeviceID, tunnel?.peer].contains { $0?.lowercased() == id }
+    }
     /// The dial no longer counts as in flight.
     var dialFinished = false
     var endpoint: (host: String, port: Int, name: String)?

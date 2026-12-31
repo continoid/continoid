@@ -62,6 +62,10 @@ jobs:
         run: sh scripts/continoid/rust-toolchain.sh mac
       - name: macOS metadata, Swift tests with warnings as errors, and debug build
         run: ./scripts/check.sh macos
+      - name: Test the macOS command-line client
+        run: |
+          . ./scripts/continoid/rust-env.sh
+          "$CARGO_BIN" test --workspace --locked --manifest-path rust/cli/Cargo.toml
       - name: Check that tests and packaging left tracked files unchanged
         run: git diff --exit-code --stat
       - run: ditto -c -k --sequesterRsrc --keepParent ".build/debug/Continoid.app" Continoid-macOS-debug.zip

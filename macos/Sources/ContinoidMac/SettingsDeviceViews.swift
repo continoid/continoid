@@ -80,10 +80,10 @@ struct DeviceCard: View {
                     battery: connected ? model.batteries[device.id] : nil
                 )
                 .accessibilityElement(children: .combine)
-                if ring?.canRetry == true {
-                    Button(L10n.text("panel.retryNow", fallback: "Retry now")) { actions.retryDevice(device.id) }
+                if let ring, ring.canRetry {
+                    Button(ringConnectAction(ring)) { actions.retryDevice(device.id) }
                         .buttonStyle(PillButtonStyle(kind: .tonal, height: 28))
-                        .help(ring.map(ringRetryHelp) ?? "")
+                        .help(ringRetryHelp(ring))
                 }
                 // Phone files window (Files 2.0): PhoneFilesDeviceEntry.swift.
                 PhoneFilesDeviceEntry(deviceID: device.id, model: model, actions: actions)

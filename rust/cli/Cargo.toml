@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = ["codes"]
+
+[workspace.package]
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[workspace.dependencies]
+base64 = "0.22"
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2"
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+
+[package]
+name = "continoid-cli"
+description = "Continoid’s macOS command-line client"
+edition.workspace = true
+license.workspace = true
+version = "0.4.2"
+
+[[bin]]
+name = "continoid"
+path = "src/main.rs"
+
+[features]
+default = []
+# The code model runner (llama.cpp): this install can Detect codes for the phone (docs/mesh-and-codes.md).
+detect = ["continoid-codes/llama"]
+
+[dependencies]
+continoid-codes = { path = "codes" }
+continoid-connect = { path = "../core" }
+continoid-connect-proto = { path = "../proto" }
+base64.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "fs", "signal", "process"] }
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions", "env"] }
+qrcode = { version = "0.14", default-features = false }
+libc = "0.2"
+# Two spellings of one name (composed or not) in a folder from another machine are one name on a Mac.
+unicode-normalization = "0.1"

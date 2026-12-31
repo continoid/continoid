@@ -79,6 +79,7 @@ class BrowseHarness(
     clock: () -> Long = { System.currentTimeMillis() },
 ) {
     val places = MemoryPlaces()
+    var sharedStorage: dev.continoid.android.folders.PlaceRef? = null
     val downloads = MemoryTreeStore(supportsCreateFolder = false)
     val pictures = MemoryTreeStore()
     val media = FakeMedia()
@@ -98,6 +99,7 @@ class BrowseHarness(
     val server = BrowseServer(
         BrowseEnvironment(
             places = places,
+            sharedStorage = { sharedStorage },
             media = { media },
             documents = { documents },
             thumbnails = thumbs,

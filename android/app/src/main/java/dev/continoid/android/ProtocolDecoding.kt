@@ -426,5 +426,30 @@ internal fun decodeBatteryStatus(plaintext: ByteArray): RemoteBatteryStatus? {
     val generation = (payload.opt("networkGeneration") as? String)?.takeIf { it in setOf("5g", "4g", "3g", "2g") }
     val bars = jsonInteger(payload.opt("signalBars"))?.takeIf { it in 0..4 }?.toInt()
     val dbm = jsonInteger(payload.opt("signalDbm"))?.takeIf { it in -140..-40 }?.toInt()
-    return RemoteBatteryStatus(level.toInt(), charging, network, generation, bars, dbm)
+    val plugged = payload.opt("plugged") as? Boolean
+    val source = (payload.opt("source") as? String)?.takeIf { it in setOf("ac", "usb", "wireless", "dock") }
+    val currentMa = jsonInteger(payload.opt("currentMa"))?.takeIf { it in -20_000..20_000 }?.toInt()
+    val voltageMv = jsonInteger(payload.opt("voltageMv"))?.takeIf { it in 2_500..5_000 }?.toInt()
+    val powerMw = jsonInteger(payload.opt("powerMw"))?.takeIf { it in 0..250_000 }?.toInt()
+    val chargerMw = jsonInteger(payload.opt("chargerMw"))?.takeIf { it in 0..250_000 }?.toInt()
+    val tempDeciC = jsonInteger(payload.opt("tempDeciC"))?.takeIf { it in -200..1_000 }?.toInt()
+    val timeToFullMin = jsonInteger(payload.opt("timeToFullMin"))?.takeIf { it in 0..2_880 }?.toInt()
+    val timeToEmptyMin = jsonInteger(payload.opt("timeToEmptyMin"))?.takeIf { it in 0..10_080 }?.toInt()
+    return RemoteBatteryStatus(
+        level = level.toInt(),
+        isCharging = charging,
+        network = network,
+        networkGeneration = generation,
+        signalBars = bars,
+        signalDbm = dbm,
+        plugged = plugged,
+        source = source,
+        currentMa = currentMa,
+        voltageMv = voltageMv,
+        powerMw = powerMw,
+        chargerMw = chargerMw,
+        tempDeciC = tempDeciC,
+        timeToFullMin = timeToFullMin,
+        timeToEmptyMin = timeToEmptyMin,
+    )
 }

@@ -335,6 +335,13 @@
     <string name="devices_direct_calls_detail">Разрешает сопряжённому устройству начинать, принимать, отклонять и завершать звонки</string>
     <string name="notification_apps_intro">Выберите приложения, уведомления которых можно показывать на сопряжённых устройствах. Если вы уже получаете уведомления от приложения, установленного на Mac, отключите его здесь, чтобы не получать уведомления дважды.</string>
     <string name="notification_apps_empty">Нет доступных приложений.</string>
+    <string name="notification_apps_hide_content">Скрывать содержимое</string>
+    <string name="notification_apps_hide_content_detail">Отправлять только название приложения, без текста и действий</string>
+    <string name="notification_content_hidden">Новое уведомление</string>
+    <string name="overlay_answering_call">Ответ в %1$s…</string>
+    <string name="overlay_opening_link">Открытие %1$s…</string>
+    <string name="camera_media_auto_title">Автоматически отправлять фото и видео с камеры</string>
+    <string name="camera_media_auto_detail">Новые файлы из DCIM/Camera отправляются на выбранный Mac через функцию «Файлы». Разрешите доступ ко всем фото и видео.</string>
 
     <string name="pair_title">Связать устройство</string>
     <string name="pair_body">Откройте Continoid на другом устройстве. Подключитесь к той же сети Wi-Fi или подключите Mac через USB. Выберите устройство и убедитесь, что код на обоих экранах совпадает.</string>

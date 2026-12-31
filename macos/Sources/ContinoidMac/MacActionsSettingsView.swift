@@ -300,7 +300,7 @@ func chooseAllowedApps() -> [AllowedApp] {
     }
 }
 
-/// Settings > Devices > Battery > More options: when to say a phone's battery is low or charged.
+/// Settings > Devices > Battery > More options: when to say a phone's battery is low, charged, plugged or slow.
 struct BatteryAlertsRow: View {
     let thresholds: BatteryAlertThresholds
     let enabled: Bool
@@ -314,17 +314,40 @@ struct BatteryAlertsRow: View {
             ChoiceButton(value: label(L10n.text("battery.alerts.low", fallback: "Low"), thresholds.low)) {
                 BatteryAlertThresholds.lowChoices.map { value in
                     PopUpMenuItem(title: choiceTitle(value), checked: value == thresholds.low) {
-                        set(BatteryAlertThresholds(low: value, full: thresholds.full))
+                        var next = thresholds
+                        next.low = value
+                        set(next)
                     }
                 }
             }
             ChoiceButton(value: label(L10n.text("battery.alerts.full", fallback: "Charged"), thresholds.full)) {
                 BatteryAlertThresholds.fullChoices.map { value in
                     PopUpMenuItem(title: choiceTitle(value), checked: value == thresholds.full) {
-                        set(BatteryAlertThresholds(low: thresholds.low, full: value))
+                        var next = thresholds
+                        next.full = value
+                        set(next)
                     }
                 }
             }
+            ChoiceButton(value: slowLabel(thresholds.slowChargerWatts)) {
+                BatteryAlertThresholds.slowChargerChoices.map { value in
+                    PopUpMenuItem(title: slowChoiceTitle(value), checked: value == thresholds.slowChargerWatts) {
+                        var next = thresholds
+                        next.slowChargerWatts = value
+                        set(next)
+                    }
+                }
+            }
+            Toggle(L10n.text("battery.alerts.plug", fallback: "Charger alerts"), isOn: Binding(
+                get: { thresholds.plugAlerts },
+                set: { value in
+                    var next = thresholds
+                    next.plugAlerts = value
+                    set(next)
+                }
+            ))
+            .toggleStyle(.checkbox)
+            .font(BrandFont.body(12))
         }
         .disabled(!enabled)
     }
@@ -333,5 +356,13 @@ struct BatteryAlertsRow: View {
 
     private func choiceTitle(_ value: Int) -> String {
         value == 0 ? L10n.text("battery.alerts.off", fallback: "Off") : "\(value)%"
+    }
+
+    private func slowLabel(_ watts: Int) -> String {
+        "\(L10n.text("battery.alerts.slow", fallback: "Slow")): \(slowChoiceTitle(watts))"
+    }
+
+    private func slowChoiceTitle(_ watts: Int) -> String {
+        watts == 0 ? L10n.text("battery.alerts.off", fallback: "Off") : "< \(watts) W"
     }
 }

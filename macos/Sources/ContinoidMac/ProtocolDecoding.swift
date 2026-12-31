@@ -544,8 +544,32 @@ func decodeBatteryStatus(_ plaintext: Data) -> RemoteBatteryStatus? {
     let generation = (object["networkGeneration"] as? String).flatMap { ["5g", "4g", "3g", "2g"].contains($0) ? $0 : nil }
     let bars = jsonInteger(object["signalBars"]).flatMap { (0...4).contains($0) ? $0 : nil }
     let dbm = jsonInteger(object["signalDbm"]).flatMap { (-140 ... -40).contains($0) ? $0 : nil }
-    return RemoteBatteryStatus(level: level, isCharging: charging, network: network, networkGeneration: generation,
-                               signalBars: bars, signalDbm: dbm)
+    let plugged = jsonBool(object["plugged"])
+    let source = (object["source"] as? String).flatMap { ["ac", "usb", "wireless", "dock"].contains($0) ? $0 : nil }
+    let currentMa = jsonInteger(object["currentMa"]).flatMap { (-20_000...20_000).contains($0) ? $0 : nil }
+    let voltageMv = jsonInteger(object["voltageMv"]).flatMap { (2_500...5_000).contains($0) ? $0 : nil }
+    let powerMw = jsonInteger(object["powerMw"]).flatMap { (0...250_000).contains($0) ? $0 : nil }
+    let chargerMw = jsonInteger(object["chargerMw"]).flatMap { (0...250_000).contains($0) ? $0 : nil }
+    let tempDeciC = jsonInteger(object["tempDeciC"]).flatMap { (-200...1_000).contains($0) ? $0 : nil }
+    let timeToFullMin = jsonInteger(object["timeToFullMin"]).flatMap { (0...2_880).contains($0) ? $0 : nil }
+    let timeToEmptyMin = jsonInteger(object["timeToEmptyMin"]).flatMap { (0...10_080).contains($0) ? $0 : nil }
+    return RemoteBatteryStatus(
+        level: level,
+        isCharging: charging,
+        network: network,
+        networkGeneration: generation,
+        signalBars: bars,
+        signalDbm: dbm,
+        plugged: plugged,
+        source: source,
+        currentMa: currentMa,
+        voltageMv: voltageMv,
+        powerMw: powerMw,
+        chargerMw: chargerMw,
+        tempDeciC: tempDeciC,
+        timeToFullMin: timeToFullMin,
+        timeToEmptyMin: timeToEmptyMin
+    )
 }
 
 /// A clipboard.rich payload, or nil when malformed, empty or over 32 KiB.

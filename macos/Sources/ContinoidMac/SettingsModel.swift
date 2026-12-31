@@ -70,6 +70,7 @@ struct SettingsModel {
         return codeLinkStatus ?? codeAccess.issue
     }
     var shortcutKeys: [ShortcutAction: String] = [:]
+    var shortcutModifiers: [ShortcutAction: UInt] = [:]
     var shortcutShift = false
     var shortcutError: String?
     var mediaPlayer: MediaPlayer = .off
@@ -274,7 +275,8 @@ struct SettingsActions {
     var refreshCodeModel: () -> Void = {}
     var linkPhone: () -> Void = {}
     var clearHistory: () -> Void = {}
-    var setShortcut: (ShortcutAction, String) -> Void = { _, _ in }
+    var setShortcut: (ShortcutAction, String, UInt?) -> Void = { _, _, _ in }
+    var setShortcutRecording: (Bool) -> Void = { _ in }
     var setShortcutShift: (Bool) -> Void = { _ in }
     var setPlayer: (MediaPlayer) -> Void = { _ in }
     var setPauseForCalls: (Bool) -> Void = { _ in }

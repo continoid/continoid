@@ -40,6 +40,7 @@ Most features are off until enabled in setup or Settings, and permissions are re
 
 ### In development
 
+- [Use the macOS CLI](docs/cli-machines.md) to send, fetch, and list files between trusted Macs from a terminal or script.
 - [Queue files for a paired device](docs/user-guide.md#send-when-back-online) for up to 24 hours and cancel them in Transfers. On Android, a separate action sends the latest accessible screen capture to the Mac named in the notification.
 - [Keep a draft per phone and conversation](docs/user-guide.md#text-messages), check an unconfirmed send before retrying and [browse phone contacts](docs/user-guide.md#calls) in the Calls window.
 - [Read codes from shortened messages](docs/user-guide.md#codes-from-messages) when both apps support the expanded preview. Review the [new local app permission](docs/local-agent-codes.md) before enabling it.
@@ -50,6 +51,7 @@ Most features are off until enabled in setup or Settings, and permissions are re
 android/              Kotlin + Jetpack Compose Android app
 macos/                Swift + SwiftUI macOS menu-bar app
 rust/                 Connect anywhere core, rendezvous server, and browser native host
+rust/cli/             macOS command-line client
 protocol/             Wire protocol schemas, message contract, and test vectors
 extensions/browser/   Manifest V3 extension for Chrome, Edge, and Firefox
 packaging/homebrew/   Homebrew Cask template for continoid/homebrew-tap

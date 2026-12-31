@@ -112,6 +112,7 @@ class ContinoidApplication : Application() {
     private val localClipboardActionActivities = mutableSetOf<Activity>()
     private val clipboardChangeListener = ClipboardManager.OnPrimaryClipChangedListener { readAndAutoSendClipboard() }
     private lateinit var screenshotAutoSync: ScreenshotAutoSyncWatcher
+    private lateinit var cameraMediaAutoSync: CameraMediaAutoSyncWatcher
     private var lastBatteryIntent: Intent? = null
     private var lastPhoneNetwork: PhoneNetworkStatus? = null
     private var batteryReceiverRegistered = false
@@ -164,6 +165,15 @@ class ContinoidApplication : Application() {
         )
         applicationScope.launch {
             settings.state.map { it.screenshotAutoSyncEnabled }.distinctUntilChanged().collect { screenshotAutoSync.refresh() }
+        }
+        // Send camera photos and videos automatically: new DCIM/Camera items go to the selected Mac while the switch is on.
+        cameraMediaAutoSync = CameraMediaAutoSyncWatcher(
+            this,
+            { isContinoidEnabled && settings.state.value.cameraMediaAutoSyncEnabled },
+            { row -> pairing.sendAutomaticCameraMedia(row) },
+        )
+        applicationScope.launch {
+            settings.state.map { it.cameraMediaAutoSyncEnabled }.distinctUntilChanged().collect { cameraMediaAutoSync.refresh() }
         }
         val documentIndex = dev.continoid.android.browse.TreeDocumentIndex.create(this, pairing.placesStore)
         pairing.documentIndex = documentIndex
@@ -240,6 +250,20 @@ class ContinoidApplication : Application() {
                         val network = PhoneNetworkStatusReader.current(this@ContinoidApplication)
                         if (network != lastPhoneNetwork) lastBatteryIntent?.let { publishBattery(it, network) }
                         delay(20_000)
+                    }
+                }
+        }
+        applicationScope.launch {
+            // Poll charging wattage/ETA while plugged and connected to a Mac advertising battery_details_draft1.
+            pairing.connections.map { devices -> devices.any { it.state.remoteBatteryDetails } }
+                .distinctUntilChanged().collectLatest { enabled ->
+                    if (!enabled) return@collectLatest
+                    while (true) {
+                        delay(30_000)
+                        val intent = lastBatteryIntent ?: continue
+                        if (intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0) {
+                            publishBattery(intent)
+                        }
                     }
                 }
         }
@@ -602,6 +626,7 @@ class ContinoidApplication : Application() {
         if (isContinoidEnabled) return
         isContinoidEnabled = true
         screenshotAutoSync.start()
+        cameraMediaAutoSync.start()
         pairing.phoneMedia?.rescan()
         networkWatcher.start()
         pairing.start()
@@ -637,6 +662,7 @@ class ContinoidApplication : Application() {
         if (wasEnabled) {
             isContinoidEnabled = false
             screenshotAutoSync.stop()
+            cameraMediaAutoSync.stop()
             pairing.phoneMedia?.listenerDisconnected()
             clipboardContext.clear()
             if (batteryReceiverRegistered) {
@@ -739,8 +765,9 @@ class ContinoidApplication : Application() {
         val percent = (level * 100 / scale).coerceIn(0, 100)
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
+        val details = BatteryTelemetryReader.current(this, intent)
         lastPhoneNetwork = network
-        pairing.sendBattery(percent, charging, network)
+        pairing.sendBattery(percent, charging, network, details)
     }
 
     companion object {

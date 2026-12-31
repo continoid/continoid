@@ -194,8 +194,8 @@ is not shown in the notification or stored for these actions.
   Use ⌘-click on Mac or Ctrl-click with an Android keyboard to toggle separate files; add Shift
   to include another range. ⌘A/Ctrl+A selects loaded files, and Escape clears the selection.
   [All selection shortcuts and keyboard controls](file-selection.md).
-- Several files go one after another in a queue. Each can be cancelled on its own. An interrupted
-  send can be retried once the devices reconnect.
+- Compatible devices can send up to four files at once. Older devices receive one file at a time.
+  Each file can be cancelled or retried on its own.
 - Android saves files to `Download/Continoid`. The Mac saves them to `Downloads/Continoid` by default.
   To change the Mac destination, open **Settings > Sharing > Files**. Under
   **Folders sent to this Mac**, select **Choose Folder…** to set the destination for files and folders.

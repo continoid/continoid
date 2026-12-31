@@ -16,6 +16,9 @@ contributors). That permission notice is preserved in licences/BRIDGEY-MIT-LICEN
 solely to the portions received under it; it does not loosen the AGPL-3.0-only terms for Continoid
 as a whole.
 
+The macOS CLI incorporates MIT-licensed code from round-robin-solutions/bridgey at commit 6d27d8e.
+The same MIT notice applies to those portions.
+
 On-device code model (Codes from messages > On this Mac)
 
 Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms

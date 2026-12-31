@@ -10,6 +10,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FileSendQueueTest {
+    @Test fun parallelSendsFillFourSlotsAndAdvanceOnlyForAFinishedFile() {
+        val queue = FileSendQueue<String>()
+        val completions = linkedMapOf<String, () -> Unit>()
+        listOf("a", "b", "c", "d", "e").forEach { queue.enqueue(it, "$it.txt") }
+        fun dispatch() {
+            queue.dispatchNext({ id, _, done -> completions[id] = done }, ::dispatch, capacity = 4)
+        }
+
+        dispatch()
+        assertEquals(listOf("a", "b", "c", "d"), completions.keys.toList())
+        assertEquals(listOf("e"), queue.pendingIds())
+        completions.getValue("b")()
+        completions.getValue("b")()
+        assertEquals(listOf("a", "b", "c", "d", "e"), completions.keys.toList())
+        assertEquals(listOf("a", "c", "d", "e"), queue.removeAll())
+    }
+
     @Test fun failedWaitingFileAdvancesExactlyOnceEvenWhenRowCleanupWins() = runBlocking {
         for (cleanupFirst in listOf(true, false)) {
             val queue = FileSendQueue<String>()

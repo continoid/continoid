@@ -106,6 +106,7 @@ data class ContinoidSettingsState(
     val deviceFeatures: Map<String, Map<ContinoidFeature, Boolean>>,
     val notificationApplications: Map<String, String>,
     val disabledNotificationPackages: Set<String>,
+    val hiddenContentNotificationPackages: Set<String> = emptySet(),
     val directCallsEnabled: Boolean,
     /** Automatic clipboard: send on copy, paste on the other device. On by default. */
     val autoClipboardGlobal: Boolean,
@@ -123,6 +124,8 @@ data class ContinoidSettingsState(
     val screenshotSendEnabled: Boolean = true,
     /** Clipboard > Send screenshots automatically: new screenshots go to the selected Mac. Never synced. */
     val screenshotAutoSyncEnabled: Boolean = false,
+    /** Files > Send camera photos and videos automatically: new DCIM/Camera items go to the selected Mac. Never synced. */
+    val cameraMediaAutoSyncEnabled: Boolean = false,
     /** This phone > Keep Wi-Fi awake: a Wi-Fi lock while connected (Android 13 and older; off by default). */
     val keepWifiAwake: Boolean = false,
     /** Files > Folders sent to this phone (3.2). Synced later with settings sync; per phone for now. */
@@ -356,6 +359,22 @@ class ContinoidSettings(context: Context, defaultDeviceName: String, private val
     fun isNotificationApplicationEnabled(packageName: String): Boolean =
         packageName !in mutableState.value.disabledNotificationPackages
 
+    @Synchronized
+    fun setNotificationContentHidden(packageName: String, hidden: Boolean) {
+        if (!mutableState.value.notificationApplications.containsKey(packageName)) return
+        val updated = if (hidden) {
+            mutableState.value.hiddenContentNotificationPackages + packageName
+        } else {
+            mutableState.value.hiddenContentNotificationPackages - packageName
+        }
+        preferences.edit().putStringSet(KEY_HIDDEN_CONTENT_NOTIFICATION_PACKAGES, updated).apply()
+        mutableState.value = mutableState.value.copy(hiddenContentNotificationPackages = updated)
+    }
+
+    @Synchronized
+    fun isNotificationContentHidden(packageName: String): Boolean =
+        packageName in mutableState.value.hiddenContentNotificationPackages
+
     fun setDirectCallsEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_DIRECT_CALLS_ENABLED, enabled).apply()
         mutableState.value = mutableState.value.copy(directCallsEnabled = enabled)
@@ -422,6 +441,11 @@ class ContinoidSettings(context: Context, defaultDeviceName: String, private val
     fun setScreenshotAutoSyncEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_SCREENSHOT_AUTO_SYNC, enabled).apply()
         mutableState.value = mutableState.value.copy(screenshotAutoSyncEnabled = enabled)
+    }
+
+    fun setCameraMediaAutoSyncEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_CAMERA_MEDIA_AUTO_SYNC, enabled).apply()
+        mutableState.value = mutableState.value.copy(cameraMediaAutoSyncEnabled = enabled)
     }
 
     fun setKeepWifiAwake(enabled: Boolean) {
@@ -616,6 +640,7 @@ class ContinoidSettings(context: Context, defaultDeviceName: String, private val
             deviceFeatures = perDevice,
             notificationApplications = notificationApplications,
             disabledNotificationPackages = preferences.getStringSet(KEY_DISABLED_NOTIFICATION_PACKAGES, emptySet()).orEmpty(),
+            hiddenContentNotificationPackages = preferences.getStringSet(KEY_HIDDEN_CONTENT_NOTIFICATION_PACKAGES, emptySet()).orEmpty(),
             directCallsEnabled = preferences.getBoolean(KEY_DIRECT_CALLS_ENABLED, false),
             autoClipboardGlobal = preferences.getBoolean(KEY_AUTO_CLIPBOARD_GLOBAL, true),
             autoClipboardDevices = autoClipboardDevices,
@@ -626,6 +651,7 @@ class ContinoidSettings(context: Context, defaultDeviceName: String, private val
                 .takeIf { it in ClipLimits.EAGER_LIMIT_CHOICES } ?: ClipLimits.DEFAULT_EAGER_LIMIT,
             screenshotSendEnabled = preferences.getBoolean(KEY_SCREENSHOT_SEND, true),
             screenshotAutoSyncEnabled = preferences.getBoolean(KEY_SCREENSHOT_AUTO_SYNC, false),
+            cameraMediaAutoSyncEnabled = preferences.getBoolean(KEY_CAMERA_MEDIA_AUTO_SYNC, false),
             keepWifiAwake = preferences.getBoolean(KEY_KEEP_WIFI_AWAKE, false),
             folderMode = DestinationMode.fromWire(preferences.getString(KEY_FOLDER_MODE, null)) ?: DestinationMode.SENDER_PICKS,
             folderConflict = ConflictPolicy.fromWire(preferences.getString(KEY_FOLDER_CONFLICT, null)) ?: ConflictPolicy.ASK,
@@ -661,6 +687,7 @@ class ContinoidSettings(context: Context, defaultDeviceName: String, private val
         private const val KEY_DEVICE_NAME = "device_name"
         private const val KEY_NOTIFICATION_APPLICATION_PREFIX = "notification.application."
         private const val KEY_DISABLED_NOTIFICATION_PACKAGES = "notification.disabled_packages"
+        private const val KEY_HIDDEN_CONTENT_NOTIFICATION_PACKAGES = "notification.hidden_content_packages"
         private const val KEY_DIRECT_CALLS_ENABLED = "calls.direct_enabled"
         private const val KEY_CALL_MEDIA_MODE = "calls.quiet.mode"
         private const val KEY_CALL_MEDIA_RESTORATION = "calls.quiet.restoration"
@@ -672,6 +699,7 @@ class ContinoidSettings(context: Context, defaultDeviceName: String, private val
         private const val KEY_CLIPBOARD_EAGER_LIMIT = "clipboard.files.eager_limit"
         private const val KEY_SCREENSHOT_SEND = "clipboard.screenshot.enabled"
         private const val KEY_SCREENSHOT_AUTO_SYNC = "clipboard.screenshot.auto_sync"
+        private const val KEY_CAMERA_MEDIA_AUTO_SYNC = "files.camera_media.auto_sync"
         private const val KEY_KEEP_WIFI_AWAKE = "connection.keep_wifi_awake"
         internal const val KEY_FOLDER_MODE = "files.folder_destination"
         internal const val KEY_FOLDER_CONFLICT = "files.folder_conflict"

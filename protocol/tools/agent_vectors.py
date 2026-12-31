@@ -198,6 +198,7 @@ agent_map = {key: on for key, on in [
     ("files_resume_draft1", True),
 ]}
 agent_map_large = {**agent_map, "files_large_draft1": True}
+agent_map_machine = {**agent_map_large, "machine_files_draft1": False}
 
 grants_all = ["files", "clipboard", "clipboard_request", "notify", "ask", "ring", "battery", "codes", "codes_detect", "notifications"]
 notification = {"id": "0|com.example.ci|1|null|10123", "packageName": "com.example.ci", "applicationName": "CONTINOID CI", "title": "Nightly passed",
@@ -305,6 +306,7 @@ vectors.update({
         w("continoid with binary frames and resume, no code model", {"version": 1, "features": agent_map}, agent_map),
         # Single files up to 256 GiB with a device that shows files_large_draft1 (docs/protocol.md "Large files").
         w("continoid with binary frames, resume and large files, no code model", {"version": 1, "features": agent_map_large}, agent_map_large),
+        w("continoid with machine transfers off, no code model", {"version": 1, "features": agent_map_machine}, agent_map_machine),
     ],
 })
 

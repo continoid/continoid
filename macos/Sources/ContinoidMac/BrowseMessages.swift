@@ -1,5 +1,7 @@
 import Foundation
 
+let sharedStoragePlaceID = "shared_internal_root01"
+
 // Payloads of the draft browse messages (protocol.md "Draft: phone files, media and folders both ways"):
 // places.list for browsing, places.files, media.*, places.download. The Mac only asks; the phone serves.
 // Android: browse/ in the app, same fields. Optional fields are left out when nil; unknown fields are ignored.
@@ -134,7 +136,7 @@ struct BrowsePlacesListedPayload: Codable, Equatable {
     }
 
     var isValid: Bool {
-        version == 1 && FolderJSON.isWireID(requestId) && places.count <= FolderLimits.maxPlaces + 1 && places.allSatisfy { FolderJSON.isPlaceID($0.placeId) }
+        version == 1 && FolderJSON.isWireID(requestId) && places.filter { $0.placeId != sharedStoragePlaceID }.count <= FolderLimits.maxPlaces + 1 && places.count <= FolderLimits.maxPlaces + 2 && places.allSatisfy { FolderJSON.isPlaceID($0.placeId) }
     }
 }
 

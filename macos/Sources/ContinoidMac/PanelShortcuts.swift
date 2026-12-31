@@ -165,7 +165,7 @@ struct PanelCommands {
                 ? L10n.text("shortcuts.offline", fallback: "Connect your device to use this action")
                 : baseHelp
             let menuKey = shortcutAction.flatMap { model.shortcutKey(for: $0)?.lowercased() } ?? ""
-            let menuModifiers: NSEvent.ModifierFlags = menuKey.isEmpty ? [] : ShortcutSettings.menuModifiers(shift: model.shortcutShift)
+            let menuModifiers = shortcutAction.map { menuKey.isEmpty ? [] : model.modifiers(for: $0) } ?? []
             return PopUpMenuItem(title: title ?? shortcut.title, checked: available && active, enabled: available && enabled,
                                  symbol: shortcut.symbol, help: hint, key: menuKey, modifiers: menuModifiers,
                                  submenu: submenu, action: action)
@@ -205,7 +205,7 @@ struct PanelCommands {
             let tabTitle = model.browserName.map { String(format: L10n.text("quick.link.tab", fallback: "Send the Current %@ Tab"), $0) }
                 ?? L10n.text("quick.link.tab.none", fallback: "Send the Current Browser Tab")
             let linkKey = model.shortcutKey(for: .link)?.lowercased() ?? ""
-            let linkModifiers: NSEvent.ModifierFlags = linkKey.isEmpty ? [] : ShortcutSettings.menuModifiers(shift: model.shortcutShift)
+            let linkModifiers: NSEvent.ModifierFlags = linkKey.isEmpty ? [] : model.modifiers(for: .link)
             return command(enabled: model.available.contains(.links),
                            help: L10n.text("quick.link.help", fallback: "Open the copied link or the current browser tab on another device"),
                            submenu: [

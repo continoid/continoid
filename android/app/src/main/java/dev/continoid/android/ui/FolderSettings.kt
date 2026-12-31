@@ -154,6 +154,29 @@ internal fun GroupScope.folderMoreRows(
             ContinoidIcons.Devices, if (state.allowBrowse) Tint.BLUE else Tint.NEUTRAL, state.allowBrowse, actions.setAllowBrowse,
         )
     }
+    if (android.os.Build.VERSION.SDK_INT >= 30) {
+        row { shape ->
+            val context = androidx.compose.ui.platform.LocalContext.current
+            var granted by remember { mutableStateOf(dev.continoid.android.browse.hasSharedStorageAccess()) }
+            androidx.lifecycle.compose.LifecycleResumeEffect(context) {
+                granted = dev.continoid.android.browse.hasSharedStorageAccess()
+                onPauseOrDispose { }
+            }
+            ListRow(shape, stringResource(if (granted) R.string.all_files_access_enabled else R.string.all_files_access),
+                stringResource(R.string.all_files_access_detail), ContinoidIcons.Folder, Tint.BLUE,
+                searchTitle = stringResource(R.string.all_files_access), onClick = {
+                    val intent = android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        android.net.Uri.parse("package:${context.packageName}"))
+                    try {
+                        context.startActivity(intent)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    }
+                }) {
+                Icon(ContinoidIcons.ChevronRight, null, tint = ContinoidTheme.colors.onSurfaceVariant)
+            }
+        }
+    }
     row { shape ->
         SwitchRow(
             shape, stringResource(R.string.settings_allow_replace), stringResource(R.string.settings_allow_replace_detail),

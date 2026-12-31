@@ -200,15 +200,29 @@ class QuickActions(
                 val id = payload.optString("requestId")
                 if (runCatching { UUID.fromString(id) }.isFailure) return
                 val link = validatedWebLink(payload.optString("value"))
+                val action = payload.optString("action")
                 val linksOn = if (sender != null) availableFor(ContinoidFeature.LINKS, sender) else available(ContinoidFeature.LINKS)
-                val accepted = linksOn && payload.optString("feature") == "links" &&
-                    payload.optString("action") == "offer" && link != null && mutableLink.value == null
+                val isValidLink = linksOn && payload.optString("feature") == "links" && link != null
+                if (isValidLink && action == "open" && OverlayLaunchHelper.canShowOverlayPill(context)) {
+                    val host = runCatching { URI(link).host }.getOrNull().orEmpty().ifBlank { "link" }
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link))
+                        .addCategory(Intent.CATEGORY_BROWSABLE)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    OverlayLaunchHelper.launchWithPill(context, context.getString(R.string.overlay_opening_link, host)) { options ->
+                        runCatching { context.startActivity(intent, options) }
+                            .onFailure { mutableStatus.value = context.getString(R.string.quick_no_browser) }
+                    }
+                    reply("quick.result", JSONObject().put("version", 1).put("requestId", id).put("feature", "links")
+                        .put("accepted", true).put("opened", true))
+                    return
+                }
+                val accepted = isValidLink && (action == "offer" || action == "open") && mutableLink.value == null
                 if (accepted) {
                     mutableLink.value = link
                     linkSender = sender
                 }
                 reply("quick.result", JSONObject().put("version", 1).put("requestId", id).put("feature", "links")
-                    .put("accepted", accepted))
+                    .put("accepted", accepted).apply { if (action == "open") put("opened", false) })
             }
             "quick.result" -> {
                 val directed = directedLinks[payload.optString("requestId")]

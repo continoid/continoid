@@ -202,6 +202,7 @@ object SettingsSearchRegistry {
         SettingsSearchEntry("clipboard.eager", SettingsCard.CLIPBOARD.more, null, R.string.clipboard_eager_title, R.string.clipboard_eager_detail, listOf("size", "limit", "mb", "размер")),
         SettingsSearchEntry("clipboard.screenshot", SettingsCard.CLIPBOARD.more, null, R.string.screenshot_send_title, R.string.screenshot_send_detail, listOf("screenshot", "скриншот")),
         SettingsSearchEntry("clipboard.screenshotAuto", SettingsCard.CLIPBOARD.more, null, R.string.screenshot_auto_title, R.string.screenshot_auto_detail, listOf("screenshot sync", "automatic screenshots", "скриншоты автоматически")),
+        SettingsSearchEntry("clipboard.cameraMediaAuto", SettingsCard.CLIPBOARD.more, null, R.string.camera_media_auto_title, R.string.camera_media_auto_detail, listOf("camera sync", "automatic photos", "videos", "фото", "видео", "камера")),
         SettingsSearchEntry("clipboard.background", SettingsCard.CLIPBOARD.more, null, R.string.bg_clipboard_title, R.string.bg_clipboard_detail, listOf("adb", "background", "фон")),
         SettingsSearchEntry("clipboard.notification", SettingsCard.CLIPBOARD.more, null, R.string.clipboard_notification_title, R.string.clipboard_notification_detail, listOf("send copied item", "notification", "clipboard", "уведомление")),
         SettingsSearchEntry("clipboard.tile", SettingsCard.CLIPBOARD.more, null, R.string.settings_tile, R.string.settings_tile_detail, listOf("quick settings", "tile", "плитка")),
@@ -249,6 +250,7 @@ object SettingsSearchRegistry {
         SettingsSearchEntry("files.foldersMode", SettingsCard.FILES.place, null, R.string.settings_folders_mode, null, FILE_WORDS + listOf("save", "where", "сохранять"), syncKey = SyncKey.FOLDER_DESTINATION, revealedBy = R.string.feature_files),
         SettingsSearchEntry("files.defaultFolder", SettingsCard.FILES.more, null, R.string.settings_default_folder, null, listOf("download", "save", "папка"), revealedBy = R.string.feature_files),
         SettingsSearchEntry("files.conflict", SettingsCard.FILES.more, null, R.string.settings_folder_conflict, null, listOf("merge", "replace", "conflict", "заменить"), syncKey = SyncKey.FOLDER_CONFLICT, revealedBy = R.string.feature_files),
+        SettingsSearchEntry("files.allAccess", SettingsCard.FILES.more, null, R.string.all_files_access, R.string.all_files_access_detail, listOf("internal storage", "phone storage"), revealedBy = R.string.feature_files),
         SettingsSearchEntry("files.browse", SettingsCard.FILES.more, null, R.string.settings_allow_browse, R.string.settings_allow_browse_detail, listOf("browse", "phone files", "tablet files", "device files", "просмотр"), revealedBy = R.string.feature_files),
         SettingsSearchEntry("files.replace", SettingsCard.FILES.more, null, R.string.settings_allow_replace, R.string.settings_allow_replace_detail, listOf("overwrite", "replace"), revealedBy = R.string.feature_files),
         SettingsSearchEntry("files.hidden", SettingsCard.FILES.more, null, R.string.settings_folder_hidden, R.string.settings_folder_hidden_detail, listOf("dotfiles", "hidden", "скрытые"), syncKey = SyncKey.FOLDER_INCLUDE_HIDDEN, revealedBy = R.string.feature_files),
@@ -384,6 +386,7 @@ object SettingsSearchRegistry {
     /** The entries this build offers. */
     private fun built(entry: SettingsSearchEntry, developerMenu: Boolean): Boolean = when {
         entry.developerOnly && !developerMenu -> false
+        entry.id == "files.allAccess" && android.os.Build.VERSION.SDK_INT < 30 -> false
         entry.place.card == SettingsCard.MESSAGES && !dev.continoid.android.BuildGates.sms -> false
         entry.place.card == SettingsCard.UPDATES && !dev.continoid.android.BuildGates.selfUpdate -> false
         entry.id in setOf("permissions.sms", "permissions.contacts") && !dev.continoid.android.BuildGates.sms -> false

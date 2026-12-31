@@ -247,15 +247,16 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
             // The app was turned off: an explicit choice, so its call card goes too.
             return retractForwardedNotification(sbn.key)
         }
+        val hideContent = continoid.settings.isNotificationContentHidden(sbn.packageName)
         val applicationIcon = applicationIcon(sbn.packageName)
         // Codes from messages: the Mac reads codes only in SMS from the default SMS app, and needs to
         // know when Android hid the text from Continoid. The text is looked at here, never logged.
         val codeAccess = continoid.codeAccess
-        val smsDefaultApp = !isCall && sbn.packageName == codeAccess.defaultSmsPackage()
+        val smsDefaultApp = !isCall && !hideContent && sbn.packageName == codeAccess.defaultSmsPackage()
         // A group summary ("2 new messages") stands for several conversations or mails.
         val groupSummary = notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
         // Codes from email: the four supported mail apps, not summaries, not calls. Same rule for hidden text as SMS.
-        val emailApp = !smsDefaultApp && isEmailAppNotification(sbn.packageName, packageName, groupSummary, isCall)
+        val emailApp = !smsDefaultApp && !hideContent && isEmailAppNotification(sbn.packageName, packageName, groupSummary, isCall)
         val emailContent = if (emailApp) emailNotificationContent(notification, text) else null
         val redacted = when {
             smsDefaultApp -> isRedactedNotificationText(text, codeAccess.redactedPlaceholder)
@@ -294,7 +295,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
             smsDefaultApp, emailApp)
         cancelPendingCallPost(notificationId)
         val callType = if (isCall) resolvedNotificationCallType(notification, telephonyCallType, isTelephonyCall) else null
-        val candidates = notificationActionCandidates(notification, callType, isTelephonyCall && canControlSystemCalls())
+        val candidates = if (hideContent) emptyList() else notificationActionCandidates(notification, callType, isTelephonyCall && canControlSystemCalls())
         val storedActionResult = storeActions(
             notificationId,
             candidates,
@@ -311,30 +312,32 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
             try {
                 clearPendingCallPost(notificationId)
                 if (forwardedNotifications.systemKey(notificationId) == sbn.key) {
+                val effectiveTitle = if (hideContent) applicationName else title
+                val effectiveText = if (hideContent) getString(R.string.notification_content_hidden) else text
                 val forwardedTo = continoid.pairing.sendNotification(
                     packageName = sbn.packageName,
                     applicationName = applicationName,
                     notificationId = notificationId,
-                    title = title,
-                    text = text,
+                    title = effectiveTitle,
+                    text = effectiveText,
                     timestamp = sbn.postTime,
-                    actions = actions,
+                    actions = if (hideContent) emptyList() else actions,
                     applicationIcon = applicationIcon,
                     callType = callType,
-                    callerPhoto = if (callType != null) notificationCallerPhoto(notification) else null,
+                    callerPhoto = if (callType != null && !hideContent) notificationCallerPhoto(notification) else null,
                     smsDefaultApp = smsDefaultApp,
                     redacted = redacted,
-                    smsReply = replyAllowed,
-                    smsThreadId = threadId,
+                    smsReply = !hideContent && replyAllowed,
+                    smsThreadId = if (hideContent) null else threadId,
                     emailApp = emailApp,
-                    preview = mailPreview,
-                    smsCodePreview = smsPreview,
-                    detectSmsCodeCandidate = detectSmsCodeCandidate,
+                    preview = if (hideContent) null else mailPreview,
+                    smsCodePreview = if (hideContent) null else smsPreview,
+                    detectSmsCodeCandidate = !hideContent && detectSmsCodeCandidate,
                     alertEventId = if (callType == null) alertEventId else null,
                 )
                 if (callType != null) {
                     callLifecycle.forwarded(notificationId, sbn.key, sbn.packageName, isTelephonyCall)
-                    ContinoidLogging.line(LogLines.call(ContinoidLogging.policy, "forwarded", notificationId, callType, caller = title))
+                    ContinoidLogging.line(LogLines.call(ContinoidLogging.policy, "forwarded", notificationId, callType, caller = if (hideContent) "" else title))
                     recordAndPushCallControls(
                         notificationId = notificationId,
                         callType = callType,
@@ -343,6 +346,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
                         openCall = notification.contentIntent?.takeIf { it.creatorPackage == sbn.packageName },
                         stored = storedActionResult,
                         sentTo = forwardedTo.map { it.deviceId }.toSet(),
+                        callerNumber = if (hideContent) null else extractCallerNumberForDecline(notification, title),
                     )
                 }
                 val firstForward = recordForwardedNotificationId(notificationId)
@@ -352,7 +356,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
                         isCall = callType == "incoming",
                         appName = applicationName,
                         // The caller is the call notification's title; it is already read for forwarding.
-                        caller = if (callType == "incoming") title else null,
+                        caller = if (callType == "incoming" && !hideContent) title else null,
                     )
                 }
                     evictForwardedNotifications()
@@ -501,15 +505,16 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
             } else {
                 notificationActionToken(notificationId, index)
             }
+            val role = classifyExtraCallControlRole(title).first
             storedActions[token] = StoredNotificationAction(
                 notificationId = notificationId,
                 pendingIntent = pendingIntent,
                 remoteInputs = remoteInputs,
                 systemCallAction = action.systemCallAction,
                 isCall = isCall || action.systemCallAction != null,
+                isAnswer = isCall && role == CallControlRole.ANSWER,
             )
             storedTokens.add(token)
-            val role = classifyExtraCallControlRole(title).first
             val forwardAction = !isCall || (remoteInputs.isEmpty() &&
                 (action.systemCallAction != null || action.fallbackSystemRole != null ||
                     role in SYSTEM_CALL_ROLES || role == CallControlRole.MUTE))
@@ -721,6 +726,16 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
                 val fillInIntent = Intent()
                 RemoteInput.addResultsToIntent(action.remoteInputs, fillInIntent, results)
                 action.pendingIntent?.send(this, 0, fillInIntent)
+                true
+            } else if (action.isAnswer && action.pendingIntent != null) {
+                val appLabel = activeCallMetaById[notificationId]?.sourcePackage?.let { pkg ->
+                    runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrNull()
+                } ?: getString(R.string.app_name)
+                val pi = action.pendingIntent
+                OverlayLaunchHelper.launchWithPill(this, getString(R.string.overlay_answering_call, appLabel)) { options ->
+                    runCatching { pi.send(this, 0, null, null, null, null, options) }
+                        .onFailure { ContinoidLogging.w(LogCategory.CALLS, "CALL answer overlay launch failed", it) }
+                }
                 true
             } else {
                 action.pendingIntent?.send()
@@ -987,6 +1002,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
         openCall: PendingIntent?,
         stored: StoredActionsResult,
         sentTo: Set<String>,
+        callerNumber: String? = null,
     ) {
         val typedCallType = CallControlCallType.fromWire(callType) ?: CallControlCallType.UNKNOWN
         val meta = ActiveCallMeta(
@@ -998,6 +1014,7 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
             systemActions = stored.systemActions,
             fallbackSystemTokens = stored.fallbackSystemTokens,
             extraNotificationActions = stored.extraNotificationActions,
+            callerNumber = callerNumber,
         )
         val snapshot = synchronized(this) {
             activeCallMetaById[notificationId] = meta
@@ -1240,8 +1257,38 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
                 return@runCatching CallControlRefusal.PERMISSION_REQUIRED
             }
             val pi = storedAction.pendingIntent ?: return@runCatching CallControlRefusal.UNAVAILABLE
-            pi.send()
-            null
+            if (control.role == CallControlRole.ANSWER) {
+                val appLabel = runCatching {
+                    packageManager.getApplicationLabel(packageManager.getApplicationInfo(meta.sourcePackage, 0)).toString()
+                }.getOrDefault(getString(R.string.app_name))
+                kotlinx.coroutines.suspendCancellableCoroutine<CallControlRefusal?> { cont ->
+                    OverlayLaunchHelper.launchWithPill(this, getString(R.string.overlay_answering_call, appLabel)) { options ->
+                        val refusal = runCatching {
+                            pi.send(this, 0, null, null, null, null, options)
+                            null
+                        }.getOrElse { error ->
+                            if (error is PendingIntent.CanceledException) {
+                                synchronized(this) {
+                                    storedActions.remove(actionToken)
+                                    activeCallMetaById[request.notificationId]?.let { existing ->
+                                        activeCallMetaById[request.notificationId] = existing.copy(
+                                            extraNotificationActions = existing.extraNotificationActions.filterNot { it.first == actionToken },
+                                        )
+                                    }
+                                }
+                                CallControlRefusal.UNAVAILABLE
+                            } else {
+                                ContinoidLogging.w(LogCategory.CALLS, "CALL control action failed", error)
+                                CallControlRefusal.FAILED
+                            }
+                        }
+                        if (cont.isActive) cont.resumeWith(Result.success(refusal))
+                    }
+                }
+            } else {
+                pi.send()
+                null
+            }
         }.getOrElse { error ->
             if (error is PendingIntent.CanceledException) {
                 synchronized(this) {
@@ -1316,6 +1363,101 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
         } else {
             CallControlStatus.REFUSED to CallControlRefusal.FAILED
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun resolveIncomingCallerNumber(meta: ActiveCallMeta): String? {
+        meta.callerNumber?.let(::sanitizeDeclineSmsNumber)?.let { return it }
+        if (checkSelfPermission(Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) return null
+        val cutoff = System.currentTimeMillis() - 60_000L
+        return runCatching {
+            contentResolver.query(
+                android.provider.CallLog.Calls.CONTENT_URI,
+                arrayOf(android.provider.CallLog.Calls.NUMBER, android.provider.CallLog.Calls.TYPE, android.provider.CallLog.Calls.DATE),
+                "${android.provider.CallLog.Calls.DATE} >= ?",
+                arrayOf(cutoff.toString()),
+                "${android.provider.CallLog.Calls.DATE} DESC",
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val type = cursor.getInt(1)
+                    if (type == android.provider.CallLog.Calls.INCOMING_TYPE || type == android.provider.CallLog.Calls.MISSED_TYPE) {
+                        val candidate = sanitizeDeclineSmsNumber(cursor.getString(0))
+                        if (candidate != null) return@use candidate
+                    }
+                }
+                null
+            }
+        }.getOrNull()
+    }
+
+    private fun performDeclineWithSms(
+        request: CallDeclineSmsRequest,
+        callsEnabled: Boolean,
+        smsEnabled: Boolean,
+    ): CallDeclineSmsResult {
+        if (!callsEnabled || !smsEnabled) {
+            return CallDeclineSmsResult(request.requestId, request.notificationId, declined = false, smsSent = false, reason = CallDeclineSmsRefusal.DISABLED)
+        }
+        val meta: ActiveCallMeta
+        val declineControl: StoredCallControlRef?
+        synchronized(this) {
+            meta = activeCallMetaById[request.notificationId]
+                ?: return CallDeclineSmsResult(request.requestId, request.notificationId, declined = false, smsSent = false, reason = CallDeclineSmsRefusal.NOT_FOUND)
+            if (meta.callType != CallControlCallType.INCOMING) {
+                return CallDeclineSmsResult(request.requestId, request.notificationId, declined = false, smsSent = false, reason = CallDeclineSmsRefusal.NOT_FOUND)
+            }
+            declineControl = activeCallControlsById[request.notificationId]?.firstOrNull {
+                it.role == CallControlRole.DECLINE || it.role == CallControlRole.HANG_UP
+            }
+        }
+        val number = resolveIncomingCallerNumber(meta)
+        val declined = if (declineControl?.systemCallAction != null) {
+            performSystemCallControl(SystemCallAction.END).first == CallControlStatus.DONE
+        } else if (declineControl?.actionToken != null) {
+            val pi = synchronized(this) {
+                storedActions[declineControl.actionToken]?.takeIf { it.notificationId == request.notificationId }?.pendingIntent
+            }
+            if (pi != null) {
+                runCatching { pi.send(); true }.getOrDefault(false)
+            } else {
+                false
+            }
+        } else {
+            performSystemCallControl(SystemCallAction.END).first == CallControlStatus.DONE
+        }
+        if (number == null) {
+            return CallDeclineSmsResult(
+                request.requestId, request.notificationId,
+                declined = declined, smsSent = false, reason = CallDeclineSmsRefusal.NO_NUMBER,
+            )
+        }
+        if (checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return CallDeclineSmsResult(
+                request.requestId, request.notificationId,
+                declined = declined, smsSent = false, reason = CallDeclineSmsRefusal.PERMISSION_REQUIRED,
+            )
+        }
+        val accepted = dev.continoid.android.sms.SmsSender(this).send(number, request.message, null) { _, _ -> }
+        return CallDeclineSmsResult(
+            request.requestId, request.notificationId,
+            declined = declined,
+            smsSent = accepted,
+            reason = if (declined && accepted) null else CallDeclineSmsRefusal.FAILED,
+        )
+    }
+
+    private fun extractCallerNumberForDecline(notification: Notification, title: String): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            @Suppress("DEPRECATION")
+            val people = notification.extras?.getParcelableArrayList<android.app.Person>(Notification.EXTRA_PEOPLE_LIST)
+            people?.forEach { person ->
+                val uri = person.uri
+                if (uri != null && uri.startsWith("tel:", ignoreCase = true)) {
+                    sanitizeDeclineSmsNumber(uri)?.let { return it }
+                }
+            }
+        }
+        return sanitizeDeclineSmsNumber(title)
     }
 
     companion object {
@@ -1417,6 +1559,16 @@ class ContinoidNotificationListenerService : NotificationListenerService() {
             return service.performCallControl(request, allowedByPeer)
         }
 
+        fun performDeclineWithSms(
+            request: CallDeclineSmsRequest,
+            callsEnabled: Boolean,
+            smsEnabled: Boolean,
+        ): CallDeclineSmsResult {
+            val service = activeService?.get()
+                ?: return CallDeclineSmsResult(request.requestId, request.notificationId, declined = false, smsSent = false, reason = CallDeclineSmsRefusal.NOT_FOUND)
+            return service.performDeclineWithSms(request, callsEnabled, smsEnabled)
+        }
+
         fun restoreOwnedCallAudio() {
             callAudioController?.restoreOwned()
             activeService?.get()?.mainHandler?.post {
@@ -1487,6 +1639,7 @@ private data class ActiveCallMeta(
     val systemActions: List<Pair<String, String>>,
     val fallbackSystemTokens: Map<String, String>,
     val extraNotificationActions: List<Pair<String, String>>,
+    val callerNumber: String? = null,
 )
 
 private data class NotificationActionCandidate(
@@ -1755,6 +1908,7 @@ private data class StoredNotificationAction(
     val systemCallAction: SystemCallAction?,
     /** The action belongs to a call notification (system Answer/End or the dialer's own actions). */
     val isCall: Boolean,
+    val isAnswer: Boolean = false,
 )
 
 /** An action on a call notification needs Calls on for the asking Mac; other actions need only Notifications. */

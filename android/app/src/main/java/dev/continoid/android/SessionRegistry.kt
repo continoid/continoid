@@ -45,6 +45,10 @@ data class DeviceLinkState(
     /** The Mac advertised call_controls_draft1 (Protocol 2, non-agent). */
     val remoteCallControls: Boolean = false,
     val remotePhoneNetwork: Boolean = false,
+    /** The Mac advertised battery_details_draft1 (Protocol 2, non-agent). */
+    val remoteBatteryDetails: Boolean = false,
+    /** The Mac advertised call_decline_sms_draft1 (Protocol 2, non-agent). */
+    val remoteCallDeclineSms: Boolean = false,
     /** The Mac advertised phone_media_draft1: it shows what is playing and may send transport commands. */
     val remotePhoneMedia: Boolean = false,
     val remotePhoneMediaDetails: Boolean = false,

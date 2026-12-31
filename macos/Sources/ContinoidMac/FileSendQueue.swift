@@ -1,33 +1,42 @@
 import Foundation
 
-/// Orders outgoing files so that only one is offered at a time. The next file
-/// starts after the current one completes, fails, or is cancelled. Each file
-/// still uses its own `files.offer`, so the wire protocol is unchanged.
+enum ParallelFileSends {
+    static let feature = "files_parallel_draft1"
+    static let capacity = 4
+}
+
+/// Starts items in queue order. An exclusive item (a folder) waits for the active files and runs alone.
 struct FileSendQueue<Item> {
-    private(set) var currentID: String?
+    private(set) var activeIDs: [String] = []
+    private var exclusiveID: String?
     private var pending: [(id: String, item: Item)] = []
 
+    var currentID: String? { activeIDs.first }
     var pendingIDs: [String] { pending.map(\.id) }
-    var isEmpty: Bool { currentID == nil && pending.isEmpty }
+    var isEmpty: Bool { activeIDs.isEmpty && pending.isEmpty }
 
     mutating func enqueue(id: String, item: Item) {
-        guard id != currentID, !pending.contains(where: { $0.id == id }) else { return }
+        guard !activeIDs.contains(id), !pending.contains(where: { $0.id == id }) else { return }
         pending.append((id, item))
     }
 
-    /// Returns the next file to start, or nil while a file is in progress or nothing is waiting.
-    mutating func startNext() -> (id: String, item: Item)? {
-        guard currentID == nil, !pending.isEmpty else { return nil }
-        let next = pending.removeFirst()
-        currentID = next.id
+    mutating func startNext(capacity: Int = 1, exclusive: (Item) -> Bool = { _ in false }) -> (id: String, item: Item)? {
+        guard exclusiveID == nil, activeIDs.count < capacity, let next = pending.first else { return nil }
+        if exclusive(next.item) {
+            guard activeIDs.isEmpty else { return nil }
+            exclusiveID = next.id
+        }
+        pending.removeFirst()
+        activeIDs.append(next.id)
         return next
     }
 
     /// Marks the current file as done. Returns false when the ID is not the current file.
     @discardableResult
     mutating func finish(id: String) -> Bool {
-        guard currentID == id else { return false }
-        currentID = nil
+        guard let index = activeIDs.firstIndex(of: id) else { return false }
+        activeIDs.remove(at: index)
+        if exclusiveID == id { exclusiveID = nil }
         return true
     }
 
@@ -48,8 +57,9 @@ struct FileSendQueue<Item> {
 
     /// Forgets the current and waiting files and returns their IDs, current file first.
     mutating func removeAll() -> [String] {
-        let ids = (currentID.map { [$0] } ?? []) + pendingIDs
-        currentID = nil
+        let ids = activeIDs + pendingIDs
+        activeIDs.removeAll()
+        exclusiveID = nil
         pending.removeAll()
         return ids
     }

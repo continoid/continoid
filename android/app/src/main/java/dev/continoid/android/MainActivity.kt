@@ -1275,6 +1275,7 @@ private fun ContinoidApp(
                             clipboardEagerLimit = settingsState.clipboardEagerLimit,
                             screenshotSendEnabled = settingsState.screenshotSendEnabled,
                             screenshotAutoSyncEnabled = settingsState.screenshotAutoSyncEnabled,
+                            cameraMediaAutoSyncEnabled = settingsState.cameraMediaAutoSyncEnabled,
                             shareAlwaysAsk = settingsState.shareAlwaysAsk,
                             tileAddSupported = Build.VERSION.SDK_INT >= 33,
                             tileAdded = tileAdded,
@@ -1421,6 +1422,7 @@ private fun ContinoidApp(
                             setClipboardEagerLimit = settings::setClipboardEagerLimit,
                             setScreenshotSend = screenshotAccess::setEnabled,
                             setScreenshotAutoSync = screenshotAccess::setAutoSync,
+                            setCameraMediaAutoSync = screenshotAccess::setCameraAutoSync,
                             setShareAlwaysAsk = settings::setShareAlwaysAsk,
                             copyCommand = {
                                 context.getSystemService(ClipboardManager::class.java)
@@ -1671,12 +1673,17 @@ private fun ContinoidApp(
                             .sortedBy { "${it.value.lowercase()}\u0000${it.key}" }
                             .map { it.key to it.value },
                         disabled = settingsState.disabledNotificationPackages,
+                        hiddenContent = settingsState.hiddenContentNotificationPackages,
                     ),
                     back = { stack.pop() },
                     setEnabled = { packageName, enabled ->
                         settings.observeNotificationApplication(packageName, notificationApplications.getValue(packageName))
                         settings.setNotificationApplicationEnabled(packageName, enabled)
                         ContinoidNotificationListenerService.filterChanged(packageName, enabled)
+                    },
+                    setContentHidden = { packageName, hidden ->
+                        settings.observeNotificationApplication(packageName, notificationApplications.getValue(packageName))
+                        settings.setNotificationContentHidden(packageName, hidden)
                     },
                 )
             }

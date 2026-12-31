@@ -64,4 +64,8 @@
     <string name="live_send_preparing">Reading files…</string>
     <string name="live_send_waiting_destination">Waiting for %1$s to choose where to save (%2$s)</string>
     <string name="live_send_waiting_conflict">Waiting for %1$s to answer (%2$s)</string>
+    <string name="internal_storage_label">Internal storage</string>
+    <string name="all_files_access">All files access</string>
+    <string name="all_files_access_detail">With browsing on, paired devices with File transfer can read and download files throughout shared internal storage, including photos and videos. Android grants the app write access too, but this view is read-only.</string>
+    <string name="all_files_access_enabled">All files access is on</string>
 </resources>

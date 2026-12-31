@@ -69,6 +69,12 @@ enum SessionSecurity {
     /// Pairing frames run before there is a session key; everything else needs an authenticated session.
     static func allowedBeforeAuthentication(_ kind: String) -> Bool { kind.hasPrefix("pairing.") }
 
+    /// Whether a session may proceed with the identity key the peer sent. A saved key must match; without one,
+    /// only a session that showed a code may proceed (comparing the code is what saves a new device).
+    static func identityAllowed(saved: String?, received: String, showedCode: Bool) -> Bool {
+        saved.map { $0 == received } ?? showedCode
+    }
+
     private static func tagInput(_ senderDeviceID: String, _ message: PairingMessage) -> Data {
         lengthPrefixed([
             envelopeLabel, senderDeviceID, message.kind, message.sessionId, message.deviceId, message.deviceName,

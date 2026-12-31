@@ -12,6 +12,7 @@ final class MacTrustRegistry {
     private let store: MacPairingStore
     /// Phones forgotten in this run. They stay untrusted even if the pairing file could not be written.
     private var revoked = Set<String>()
+    private(set) var resetStarted = false
     static let defaultsMigratedKey = "trust.defaultsMigrated"
 
     init(store: MacPairingStore = .shared, migrating defaultsStores: [UserDefaults] = [.standard]) {
@@ -19,7 +20,10 @@ final class MacTrustRegistry {
         defaultsStores.forEach(migrateDefaults)
     }
 
-    var deviceIDs: Set<String> { Set(store.contents.map { $0.devices.keys.map { $0.lowercased() } } ?? []).subtracting(revoked) }
+    var deviceIDs: Set<String> {
+        guard !resetStarted else { return [] }
+        return Set(store.contents.map { $0.devices.keys.map { $0.lowercased() } } ?? []).subtracting(revoked)
+    }
 
     private static func preferredOrder(
         _ lhs: (key: String, value: MacTrustedDevice),
@@ -35,6 +39,7 @@ final class MacTrustRegistry {
     }
 
     var devices: [MacTrustedDevice] {
+        guard !resetStarted else { return [] }
         let entries = store.contents?.devices ?? [:]
         let sorted = entries.sorted(by: Self.preferredOrder)
         var seen = Set<String>()
@@ -51,9 +56,7 @@ final class MacTrustRegistry {
         }
     }
 
-    func identityKey(for deviceID: String) -> String? {
-        let id = deviceID.lowercased()
-        guard !revoked.contains(id), let entries = store.contents?.devices else { return nil }
+    private static func lookupIdentityKey(in entries: [String: MacTrustedDevice], id: String) -> String? {
         if let exact = entries[id]?.identityKey { return exact }
         return entries
             .filter { $0.key.lowercased() == id }
@@ -61,24 +64,43 @@ final class MacTrustRegistry {
             .value.identityKey
     }
 
+    func identityKey(for deviceID: String) -> String? {
+        let id = deviceID.lowercased()
+        guard !resetStarted, !revoked.contains(id), let entries = store.contents?.devices else { return nil }
+        return Self.lookupIdentityKey(in: entries, id: id)
+    }
+
     @discardableResult
     func remember(deviceID: String, name: String, identityKey: String) -> Bool {
+        rememberIf(deviceID: deviceID, name: name, identityKey: identityKey) { _ in true }
+    }
+
+    /// Saves the device only when `allowed` approves the currently saved key (`nil` if none or revoked).
+    /// Check and mutation happen together inside `store.updateDevices` so a forgotten device cannot be recreated.
+    @discardableResult
+    func rememberIf(deviceID: String, name: String, identityKey: String, allowed: (String?) -> Bool) -> Bool {
         let id = deviceID.lowercased()
-        guard UUID(uuidString: id) != nil,
+        guard !resetStarted, UUID(uuidString: id) != nil,
               !name.isEmpty,
               Data(base64Encoded: identityKey) != nil else { return false }
         let device = MacTrustedDevice(id: id, name: name, identityKey: identityKey)
-        guard store.updateDevices({ devices in
+        var permitted = false
+        let updated = store.updateDevices({ devices in
+            let existing = revoked.contains(id) ? nil : Self.lookupIdentityKey(in: devices, id: id)
+            guard allowed(existing) else { return }
+            permitted = true
             for key in Array(devices.keys) where key.lowercased() == id && key != id {
                 devices.removeValue(forKey: key)
             }
             devices[id] = device
-        }) else { return false }
+        })
+        guard updated && permitted else { return false }
         revoked.remove(id)
         return true
     }
 
     func remove(deviceID: String) {
+        guard !resetStarted else { return }
         let id = deviceID.lowercased()
         revoked.insert(id)
         if !store.updateDevices({ devices in
@@ -89,6 +111,9 @@ final class MacTrustRegistry {
             Logger(subsystem: ContinoidLog.subsystem, category: "pairing").error("forgetting a phone could not be saved; it stays untrusted until Continoid quits")
         }
     }
+
+    /// The reset owns the disk files. Discard their in-memory trust for the rest of this process.
+    func beginReset() { resetStarted = true }
 
     /// Pre-Keychain versions kept trust in UserDefaults. Read once; a key already pinned in the
     /// pairing file is never replaced from there.

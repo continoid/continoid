@@ -156,7 +156,7 @@ the tables at the end of this page are generated from it with
 
 <!-- BEGIN GENERATED: protocol/tools/contract.py --write -->
 
-See [the v1 freeze rules](protocol-v1.md). Feature keys total 6 core, 28 extension, 26 draft. Message kinds total 30 core, 130 extension, 58 draft.
+See [the v1 freeze rules](protocol-v1.md). Feature keys total 6 core, 28 extension, 31 draft. Message kinds total 30 core, 130 extension, 62 draft.
 
 ### Feature keys
 
@@ -190,6 +190,8 @@ See [the v1 freeze rules](protocol-v1.md). Feature keys total 6 core, 28 extensi
 | `extended_display_draft1` | edition-draft | draft | no | false |
 | `phone_control_draft1` | edition-draft | draft | no | false |
 | `files_fast_draft1` | edition-draft | core | no | false |
+| `files_parallel_draft1` | edition-draft | draft | no | false |
+| `machine_files_draft1` | edition-draft | draft | no | false |
 | `files_resume_draft1` | edition-draft | draft | no | false |
 | `files_large_draft1` | edition-draft | draft | no | false |
 | `sms_draft1` | edition-draft | extension | no | false |
@@ -222,6 +224,9 @@ See [the v1 freeze rules](protocol-v1.md). Feature keys total 6 core, 28 extensi
 | `notifications_snapshot_draft1` | edition-draft | draft | no | false |
 | `diagnostics_draft1` | edition-draft | draft | no | false |
 | `device_name_draft1` | edition-draft | draft | no | false |
+| `battery_details_draft1` | edition-draft | draft | no | false |
+| `call_decline_sms_draft1` | edition-draft | draft | no | false |
+| `phone_links_open_draft1` | edition-draft | draft | no | false |
 
 ### Envelope fields
 
@@ -248,7 +253,7 @@ See [the v1 freeze rules](protocol-v1.md). Feature keys total 6 core, 28 extensi
 
 ### Messages
 
-218 kinds. Envelope fields ending in `?` are optional. "Replay" is `messageId` (the shared 256-entry window), `sequence` (a per-feature or per-session high-water mark) or none.
+222 kinds. Envelope fields ending in `?` are optional. "Replay" is `messageId` (the shared 256-entry window), `sequence` (a per-feature or per-session high-water mark) or none.
 
 #### `pairing.*`
 
@@ -427,8 +432,9 @@ Explicit Android share only. Requires Clipboard grants at both ends. Copies with
 - `path`: edition extension: manifest path
 - `cameraRequestId`: edition extension (camera_draft1): string, UUID of the Mac's open camera.request that this photo answers; older Macs ignore it and simply receive a file
 - `resumable`: edition extension (files_resume_draft1): boolean, true only to a peer that shows the key, on a single file of more than 1 MiB without purpose; the receiver may answer files.resume instead of files.accept
+- `machine`: optional object with a batch UUID and manifest index i, used only by peers that advertise machine_files_draft1
 
-Outside the frozen v1 shape (gated by a draft key): `resumable`, `galleryScreenshot`.
+Outside the frozen v1 shape (gated by a draft key): `resumable`, `galleryScreenshot`, `machine`.
 
 Answered by `files.accept`, `files.rejected`, `files.resume`.
 
@@ -909,8 +915,17 @@ Normalized tokens only, as the phone's own report: no names, clipboard or notifi
 - `networkGeneration`: phone_network_draft1: optional 5g | 4g | 3g | 2g, only with network cellular when Android reports it
 - `signalBars`: phone_network_draft1: optional integer 0 to 4, the phone's cellular signal; only when READ_PHONE_STATE is granted
 - `signalDbm`: phone_network_draft1: optional integer -140 to -40, the phone's cellular signal in dBm; only with signalBars
+- `plugged`: battery_details_draft1: optional boolean, true when connected to external power
+- `source`: battery_details_draft1: optional ac | usb | wireless | dock
+- `currentMa`: battery_details_draft1: optional integer -20000 to 20000, net current into battery in mA
+- `voltageMv`: battery_details_draft1: optional integer 2500 to 5000, battery voltage in mV
+- `powerMw`: battery_details_draft1: optional integer 0 to 250000, estimated charging power in mW while plugged
+- `chargerMw`: battery_details_draft1: optional integer 0 to 250000, max negotiated charger power in mW
+- `tempDeciC`: battery_details_draft1: optional integer -200 to 1000, battery temperature in tenths of °C
+- `timeToFullMin`: battery_details_draft1: optional integer 0 to 2880, estimated minutes to full charge
+- `timeToEmptyMin`: battery_details_draft1: optional integer 0 to 10080, estimated minutes to empty while discharging
 
-Outside the frozen v1 shape (gated by a draft key): `network`, `networkGeneration`, `signalBars`, `signalDbm`.
+Outside the frozen v1 shape (gated by a draft key): `network`, `networkGeneration`, `signalBars`, `signalDbm`, `plugged`, `source`, `currentMa`, `voltageMv`, `powerMw`, `chargerMw`, `tempDeciC`, `timeToFullMin`, `timeToEmptyMin`.
 
 #### `find.*`
 
@@ -971,6 +986,8 @@ messageId is the request's ID. Senders time out after five seconds.
 | `calls.controls` | edition-draft | draft | phone-to-mac | call_controls_draft1 | yes | messageId | 2,048 B | sessionId, messageId, nonce, ciphertext | android, macos |
 | `calls.control` | edition-draft | draft | mac-to-phone | call_controls_draft1 | yes | messageId | 512 B | sessionId, messageId, nonce, ciphertext | android, macos |
 | `calls.control_result` | edition-draft | draft | phone-to-mac | call_controls_draft1 | yes | messageId | 512 B | sessionId, messageId, nonce, ciphertext | android, macos |
+| `calls.decline_sms` | edition-draft | draft | mac-to-phone | call_decline_sms_draft1 | yes | messageId | 1,024 B | sessionId, messageId, nonce, ciphertext | android, macos |
+| `calls.decline_sms_result` | edition-draft | draft | phone-to-mac | call_decline_sms_draft1 | yes | messageId | 512 B | sessionId, messageId, nonce, ciphertext | android, macos |
 
 `calls.request`
 
@@ -1035,6 +1052,28 @@ Requests running or toggling one call control from calls.controls. Malformed pay
 - `active`: optional boolean: resulting toggle state when applicable
 
 Answers calls.control. Updated toggle states and controls also travel in calls.controls.
+
+`calls.decline_sms`
+
+- `version`: integer, 1
+- `requestId`: string, UUID
+- `notificationId`: string, 1 to 512 characters, matching the incoming call notification
+- `message`: string, 1 to 320 characters
+
+Answered by `calls.decline_sms_result`.
+
+Declines an incoming call and sends an SMS reply to the caller number when known. Bodies and phone numbers are never logged. Malformed payloads are dropped.
+
+`calls.decline_sms_result`
+
+- `version`: integer, 1
+- `requestId`: string, UUID, echoes the request
+- `notificationId`: string, 1 to 512 characters
+- `declined`: boolean: true when the call was declined
+- `smsSent`: boolean: true when Android accepted the SMS for sending
+- `reason`: optional: disabled | not_found | permission_required | no_number | failed (an unknown reason reads as failed)
+
+Answers calls.decline_sms.
 
 #### `input.*`
 
@@ -2564,5 +2603,33 @@ messageId is the device.lock request's ID; the Mac ignores an ack that does not 
 - `deviceName`: string, 1 to 64 characters
 
 Sent once after features.update negotiates device_name_draft1 and whenever the local device name changes. Drops malformed or undecryptable payloads and keeps the session. Updates the active session and persisted trusted device name.
+
+#### `machine.*`
+
+| Kind | Status | v1 | Direction | Feature | Encrypted | Replay | Max plaintext | Envelope | Implemented |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `machine.request` | edition-draft | draft | either | machine_files_draft1 | yes | messageId | 45,056 B | sessionId, messageId, nonce, ciphertext | cli |
+| `machine.response` | edition-draft | draft | either | machine_files_draft1 | yes | messageId | 45,056 B | sessionId, messageId, nonce, ciphertext | cli |
+
+`machine.request`
+
+- `version`: integer, 1
+- `id`: UUID
+- `op`: list | put | entries | same | finish | get | cancel
+- `batch`: UUID, with each op except list
+
+Answered by `machine.response`.
+
+The receiver checks machine trust and access to the folder before accepting a request. Batch files travel as files.offer with a machine {batch, i} field.
+
+`machine.response`
+
+- `version`: integer, 1
+- `id`: request UUID
+- `ok`: boolean
+- `last`: boolean, false while more parts follow
+- `error`: optional object with code and message
+
+Only accepted while a request with this ID is waiting for a response.
 
 <!-- END GENERATED -->

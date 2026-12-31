@@ -94,6 +94,8 @@ data class SettingsState(
     val screenshotSendEnabled: Boolean = true,
     /** Clipboard > Send screenshots automatically: this phone only, never synced. */
     val screenshotAutoSyncEnabled: Boolean = false,
+    /** Files > Send camera photos and videos automatically: this phone only, never synced. */
+    val cameraMediaAutoSyncEnabled: Boolean = false,
     val tileAddSupported: Boolean,
     val tileAdded: Boolean,
     val notificationAppsEnabled: Int,
@@ -194,6 +196,7 @@ class SettingsActions(
     val setClipboardEagerLimit: (Long) -> Unit = {},
     val setScreenshotSend: (Boolean) -> Unit = {},
     val setScreenshotAutoSync: (Boolean) -> Unit = {},
+    val setCameraMediaAutoSync: (Boolean) -> Unit = {},
     val setShareAlwaysAsk: (Boolean) -> Unit = {},
     val copyCommand: () -> Unit = {},
     val addTile: () -> Unit = {},
@@ -948,11 +951,17 @@ private fun ChannelPicker(selected: UpdateChannel, onSelect: (UpdateChannel) -> 
 data class NotificationAppsState(
     val applications: List<Pair<String, String>>,
     val disabled: Set<String>,
+    val hiddenContent: Set<String> = emptySet(),
 )
 
-/** Which apps may forward notifications. */
+/** Which apps may forward notifications, with an optional per-app "hide content" toggle. */
 @Composable
-fun NotificationAppsScreen(state: NotificationAppsState, back: () -> Unit, setEnabled: (String, Boolean) -> Unit) {
+fun NotificationAppsScreen(
+    state: NotificationAppsState,
+    back: () -> Unit,
+    setEnabled: (String, Boolean) -> Unit,
+    setContentHidden: (String, Boolean) -> Unit = { _, _ -> },
+) {
     SettingsPage(stringResource(R.string.settings_notification_apps), back) {
         item(key = "note") {
             Note(
@@ -966,11 +975,25 @@ fun NotificationAppsScreen(state: NotificationAppsState, back: () -> Unit, setEn
             }
         }
         itemsIndexed(state.applications, key = { _, app -> app.first }) { index, (packageName, label) ->
-            Box(Modifier.padding(horizontal = 16.dp).padding(top = if (index == 0) 12.dp else 2.dp)) {
+            val enabled = packageName !in state.disabled
+            val hidden = packageName in state.hiddenContent
+            Column(Modifier.padding(horizontal = 16.dp).padding(top = if (index == 0) 12.dp else 2.dp)) {
                 SwitchRow(
                     groupShape(index, state.applications.size), label, packageName, null, Tint.NEUTRAL,
-                    packageName !in state.disabled, { setEnabled(packageName, it) }, compact = true,
+                    enabled, { setEnabled(packageName, it) }, compact = true,
                 )
+                if (enabled) {
+                    SwitchRow(
+                        groupShape(index, state.applications.size),
+                        stringResource(R.string.notification_apps_hide_content),
+                        stringResource(R.string.notification_apps_hide_content_detail),
+                        null,
+                        if (hidden) Tint.BLUE else Tint.NEUTRAL,
+                        hidden,
+                        { setContentHidden(packageName, it) },
+                        compact = true,
+                    )
+                }
             }
         }
     }
