@@ -92,6 +92,7 @@ enum FolderLimitProblem: Equatable {
     case tooDeep
     case tooBig(Int64)
     case manifestTooLarge
+    case changed
     case unreadable
 
     func message(folder: String) -> String {
@@ -110,6 +111,7 @@ enum FolderLimitProblem: Equatable {
             return String(format: L10n.text("folders.limit.size", fallback: "%1$@ holds %2$@; the limit is %3$@. Send its subfolders separately."),
                           folder, ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file),
                           ByteCountFormatter.string(fromByteCount: FolderLimits.maxTotalSize, countStyle: .file))
+        case .changed: return WaitingFileSend.changedStatus
         case .manifestTooLarge:
             return String(format: L10n.text("folders.limit.manifest", fallback: "%@ has too many long names to send at once. Send its subfolders separately."), folder)
         case .unreadable:
@@ -303,8 +305,13 @@ enum FolderScanner {
 enum FolderHasher {
     static let readSize = 1024 * 1024
 
-    static func hash(_ scan: FolderScan, progress: (Int64, Int64) -> Void = { _, _ in }, isCancelled: () -> Bool = { false }) -> FolderScan? {
+    static func hash(_ scan: FolderScan, approved: WaitingFileSend.Revision? = nil, progress: (Int64, Int64) -> Void = { _, _ in }, isCancelled: () -> Bool = { false }) -> FolderScan? {
         var result = scan
+        func changed() -> FolderScan {
+            var rejected = scan
+            rejected.problem = .changed
+            return rejected
+        }
         var entries: [ManifestEntry] = []
         var sources: [URL] = []
         var done: Int64 = 0
@@ -339,6 +346,10 @@ enum FolderHasher {
                 continue
             }
             let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            if let approved, approved[source]?.matches(handle) != true {
+                try? handle.close()
+                return changed()
+            }
             var hasher = SHA256()
             var read: Int64 = 0
             var failed = false
@@ -364,6 +375,10 @@ enum FolderHasher {
                     break
                 }
             }
+            if let approved, approved[source]?.matches(handle) != true {
+                try? handle.close()
+                return changed()
+            }
             try? handle.close()
             done += entry.size ?? 0
             if failed {
@@ -375,6 +390,8 @@ enum FolderHasher {
             totalSize += read
             fileCount += 1
         }
+        // A failed read or an edit to an earlier file must reject the whole queued folder.
+        if let approved, entries.count != scan.entries.count || !approved.isCurrent { return changed() }
         result.entries = entries
         result.sources = sources
         result.fileCount = fileCount

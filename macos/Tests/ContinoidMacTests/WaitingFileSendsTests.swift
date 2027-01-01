@@ -108,6 +108,43 @@ final class WaitingFileSendsTests: XCTestCase {
     }
 
     @MainActor
+    func testNestedEditsInvalidateAnAlreadyResolvedBatch() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = root.appendingPathComponent("first", isDirectory: true)
+        let nested = first.appendingPathComponent("nested", isDirectory: true)
+        let second = root.appendingPathComponent("second", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        let file = nested.appendingPathComponent("item.txt")
+        try Data("approved".utf8).write(to: file)
+        let batch = try await WaitingFileSend.capture(urls: [first, second], deviceID: "phone", name: "two", optimization: nil)
+        let selection = try await batch.resolve()
+        let folder = selection.urls[0]
+        let approved = try XCTUnwrap(selection.revisions[folder])
+        let scan = FolderScanner.scan(folder, options: FolderScanOptions())
+        let hashed = try XCTUnwrap(FolderHasher.hash(scan, approved: approved))
+        XCTAssertTrue(hashed.hashed)
+        let index = try XCTUnwrap(hashed.entries.firstIndex { !$0.isDirectory })
+        let source = DiskFolderFileSource(sources: hashed.sources, approved: approved)
+        let reader = try source.open(entry: index)
+        defer { reader.close() }
+
+        // An in-place edit while the transfer is waiting must not get as far as a chunk.
+        try Data("modified".utf8).write(to: file)
+        XCTAssertThrowsError(try reader.read(upTo: 8))
+        // An atomic replacement while a later folder is being validated changes only the nested directory.
+        try Data("replaced".utf8).write(to: file, options: .atomic)
+        XCTAssertTrue(selection.rootsAreCurrent)
+        XCTAssertFalse(selection.isCurrent)
+        XCTAssertThrowsError(try source.open(entry: index))
+        let rescanned = FolderScanner.scan(folder, options: FolderScanOptions())
+        let rejected = try XCTUnwrap(FolderHasher.hash(rescanned, approved: approved))
+        XCTAssertEqual(rejected.problem, .changed)
+        XCTAssertFalse(rejected.hashed)
+    }
+
+    @MainActor
     func testUnavailableSourceAcrossRestartCannotResolveAndCancellationFailureIsReported() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

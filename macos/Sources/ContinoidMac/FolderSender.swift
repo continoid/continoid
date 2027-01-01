@@ -44,6 +44,7 @@ final class FolderSender {
         var root: URL
         var options: FolderScanOptions
         var displayName: String
+        var approved: WaitingFileSend.Revision?
         var scan: FolderScan?
         var hashed: FolderScan?
         var hashing: Double?
@@ -257,7 +258,8 @@ final class FolderSender {
     /// Folders dropped or picked for one phone. Each becomes one queue item. False when the phone cannot
     /// receive folders (nothing is sent; the status says so).
     @discardableResult
-    func send(_ folders: [URL], to phoneID: String) -> Bool {
+    func send(_ folders: [URL], to phoneID: String, approved: WaitingFileSend.Selection? = nil) -> Bool {
+        if let approved, !folders.allSatisfy({ approved.revisions[$0] != nil }) { return false }
         guard let host else { return false }
         guard let support = host.folderSupport(for: phoneID), support.folders else {
             host.folderStatus(FolderText.cannotReceive(host.phoneName(phoneID)))
@@ -267,6 +269,7 @@ final class FolderSender {
         for (index, url) in folders.enumerated() {
             let item = Item(id: UUID().uuidString.lowercased(), phoneID: phoneID, root: url, options: host.folderScanDefaults,
                             startedAt: now.addingTimeInterval(Double(index) / 1_000))
+            item.approved = approved?.revisions[url]
             items[item.id] = item
             publish(item)
             startScan(item)
@@ -339,6 +342,7 @@ final class FolderSender {
     }
 
     private func refuse(_ item: Item, _ problem: FolderLimitProblem) {
+        if problem == .changed { dropJournal(item) }
         end(item, state: .incomplete, text: problem.message(folder: item.displayName), sendAgain: false)
     }
 
@@ -375,6 +379,7 @@ final class FolderSender {
         let root = item.root
         let roots = item.into ? item.roots : []
         let options = item.options
+        let approved = item.approved
         let id = item.id
         scanQueue.async { [weak self] in
             let scan = roots.isEmpty ? FolderScanner.scan(root, options: options, isCancelled: { token.isCancelled })
@@ -382,7 +387,7 @@ final class FolderSender {
             guard !token.isCancelled else { return }
             DispatchQueue.main.async { self?.scanned(id, scan, token: token) }
             guard scan.problem == nil else { return }
-            if let reuse, Self.sameFiles(reuse, scan) {
+            if approved == nil, let reuse, Self.sameFiles(reuse, scan) {
                 // Nothing changed since the last attempt (names, sizes, dates): its hashes still hold, and the
                 // running hash while sending catches anything that changed without touching those.
                 var hashed = reuse
@@ -391,7 +396,7 @@ final class FolderSender {
                 return
             }
             var last = Date.distantPast
-            let hashed = FolderHasher.hash(scan, progress: { done, total in
+            let hashed = FolderHasher.hash(scan, approved: approved, progress: { done, total in
                 let now = Date()
                 guard now.timeIntervalSince(last) >= 0.1 else { return }
                 last = now
@@ -435,6 +440,10 @@ final class FolderSender {
 
     private func hashed(_ id: String, _ scan: FolderScan, token: FolderCancelToken) {
         guard let item = items[id], item.scanToken === token else { return }
+        if scan.problem != nil {
+            scanned(id, scan, token: token)
+            return
+        }
         item.hashed = scan
         item.hashing = nil
         item.progress.filesTotal = scan.fileCount
@@ -484,7 +493,7 @@ final class FolderSender {
             alreadyCompleted: Set(item.resuming ? item.journal?.completed ?? [] : []),
             transport: wire.transport,
             clock: DispatchFolderClock(queue: queue),
-            files: DiskFolderFileSource(sources: hashed.sources),
+            files: DiskFolderFileSource(sources: hashed.sources, approved: item.approved),
             events: relay,
             fileOwnership: ownership
         )
@@ -915,6 +924,7 @@ final class FolderSender {
         if item.upload != nil, state == .incomplete, item.endCode == nil { item.endCode = FolderCode.cancelled }
         defer { finishUpload(item, state: state) }
         item.state = state
+        if item.journal == nil { item.approved = nil }
         item.endText = text
         // An upload's Send again would need the Phone files window's folder: drop it on the window again instead.
         item.canSendAgain = sendAgain && !item.into

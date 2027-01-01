@@ -38,13 +38,14 @@ struct SendFileIdentity: Codable, Equatable {
 
     /// Include descendants so replacing a file inside a nested folder also requires a new choice.
     /// Read metadata only. A partial or inaccessible enumeration is never accepted.
-    static func fingerprint(_ url: URL) throws -> Data {
+    static func fingerprint(_ url: URL, record: (URL, SendFileIdentity) -> Void = { _, _ in }) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         var hash = SHA256()
         func visit(_ entry: URL, root: Bool) throws {
             try Task.checkCancellation()
             let identity = try SendFileIdentity(entry)
+            record(entry, identity)
             let type = identity.mode & S_IFMT
             guard !root || type == S_IFREG || type == S_IFDIR else { throw CocoaError(.fileReadUnsupportedScheme) }
             hash.update(data: Data(entry.lastPathComponent.utf8))
@@ -65,7 +66,9 @@ struct SendFileIdentity: Codable, Equatable {
 
 /// Locally queued requests. Once dispatch is attempted, a restart requires a manual retry to avoid a duplicate.
 struct WaitingFileSend: Codable, Identifiable {
-    static let changedStatus = "The selection changed while waiting. Choose the files again."
+    static var changedStatus: String {
+        L10n.text("files.waiting.changed", fallback: "The selection changed while waiting. Choose the files again.")
+    }
     static let lifetime: TimeInterval = 24 * 60 * 60
 
     let id: String
@@ -96,30 +99,56 @@ struct WaitingFileSend: Codable, Identifiable {
                     bookmarks: bookmarks, optimization: optimization, created: Date(), fingerprints: fingerprints)
     }
 
-    struct Selection {
-        let urls: [URL]
-        let identities: [SendFileIdentity]
+    /// Keep the revisions used to compute the approved fingerprint through manifest
+    /// construction and file reads. Only the compact fingerprints live on disk.
+    struct Revision {
+        fileprivate var entries: [URL: SendFileIdentity] = [:]
 
-        // Earlier files of a batch could change while a later folder is being scanned.
+        subscript(_ url: URL) -> SendFileIdentity? { entries[url] }
+
         var isCurrent: Bool {
-            zip(urls, identities).allSatisfy { url, identity in (try? SendFileIdentity(url)) == identity }
+            entries.allSatisfy { url, identity in
+                !Task.isCancelled && (try? SendFileIdentity(url)) == identity
+            }
+        }
+    }
+
+    struct Selection {
+        let item: WaitingFileSend
+        let urls: [URL]
+        let revisions: [URL: Revision]
+
+        // Editing a nested file need not change the root directory's metadata.
+        var isCurrent: Bool { revisions.values.allSatisfy { $0.isCurrent } }
+
+        var rootsAreCurrent: Bool {
+            urls.allSatisfy { url in
+                guard let identity = revisions[url]?[url] else { return false }
+                return (try? SendFileIdentity(url)) == identity
+            }
         }
     }
 
     func resolve() async throws -> Selection {
         guard let fingerprints, !bookmarks.isEmpty, fingerprints.count == bookmarks.count else { throw FileSendError.changed }
-        var identities: [SendFileIdentity] = []
+        var revisions: [URL: Revision] = [:]
         let urls = try zip(bookmarks, fingerprints).map { bookmark, fingerprint in
+            try Task.checkCancellation()
             var stale = false
             let url = try URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
                               relativeTo: nil, bookmarkDataIsStale: &stale)
             guard !stale else { throw FileSendError.changed }
             guard FileManager.default.isReadableFile(atPath: url.path) else { throw CocoaError(.fileReadNoSuchFile) }
-            identities.append(try SendFileIdentity(url))
-            guard try SendFileIdentity.fingerprint(url) == fingerprint else { throw FileSendError.changed }
+            var revision = Revision()
+            let actual = try SendFileIdentity.fingerprint(url) { revision.entries[$0] = $1 }
+            guard actual == fingerprint else { throw FileSendError.changed }
+            revisions[url] = revision
             return url
         }
-        return Selection(urls: urls, identities: identities)
+        let selection = Selection(item: self, urls: urls, revisions: revisions)
+        // Revalidate earlier entries after traversing later ones, off the UI actor.
+        guard selection.isCurrent else { throw FileSendError.changed }
+        return selection
     }
 }
 

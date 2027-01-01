@@ -65,7 +65,12 @@ protocol FolderFileSource: AnyObject {
 final class DiskFolderFileSource: FolderFileSource {
     private let sources: [URL]
 
-    init(sources: [URL]) { self.sources = sources }
+    private let approved: WaitingFileSend.Revision?
+
+    init(sources: [URL], approved: WaitingFileSend.Revision? = nil) {
+        self.sources = sources
+        self.approved = approved
+    }
 
     func open(entry: Int) throws -> FolderChunkReader {
         guard sources.indices.contains(entry) else { throw PairingError.invalidMessage }
@@ -82,13 +87,28 @@ final class DiskFolderFileSource: FolderFileSource {
             close(fd)
             throw POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO)
         }
-        return DiskChunkReader(handle: FileHandle(fileDescriptor: fd, closeOnDealloc: true))
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        let expected = approved?[sources[entry]]
+        if approved != nil, expected?.matches(handle) != true {
+            try? handle.close()
+            throw FileSendError.changed
+        }
+        return DiskChunkReader(handle: handle, expected: expected)
     }
 
     private final class DiskChunkReader: FolderChunkReader {
         let handle: FileHandle
-        init(handle: FileHandle) { self.handle = handle }
-        func read(upTo count: Int) throws -> Data { try handle.read(upToCount: count) ?? Data() }
+        let expected: SendFileIdentity?
+        init(handle: FileHandle, expected: SendFileIdentity?) {
+            self.handle = handle
+            self.expected = expected
+        }
+        func read(upTo count: Int) throws -> Data {
+            let data = try handle.read(upToCount: count) ?? Data()
+            // Do not put changed bytes on the wire while waiting for the final digest check.
+            guard expected?.matches(handle) != false else { throw FileSendError.changed }
+            return data
+        }
         func close() { try? handle.close() }
     }
 }

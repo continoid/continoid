@@ -2372,6 +2372,7 @@
 "connect.route.usb" = "USB";
 
 "status.waitingSelectionChanged" = "The selection changed while waiting. Choose the files again.";
+"files.waiting.changed" = "The selection changed while waiting. Choose the files again.";
 "files.waiting.cancelFailed" = "Could not save cancellation. Try again before restarting.";
 "files.waiting.action" = "Send when back online";
 "files.waiting.status" = "Waiting for device · Expires %@";

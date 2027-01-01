@@ -2372,6 +2372,7 @@
 "connect.route.usb" = "USB";
 
 "status.waitingSelectionChanged" = "Выбранные файлы изменились во время ожидания. Выберите файлы заново.";
+"files.waiting.changed" = "Выбранные файлы изменились за время ожидания. Выберите их заново.";
 "files.waiting.cancelFailed" = "Не удалось сохранить отмену. Повторите попытку до перезапуска.";
 "files.waiting.action" = "Отправить при подключении";
 "files.waiting.status" = "Ожидание устройства · До %@";

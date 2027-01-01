@@ -2958,11 +2958,15 @@ final class PairingCoordinator: ObservableObject {
     }
 
     @discardableResult
-    private func sendItems(_ urls: [URL], to targetID: String) -> Bool {
+    private func sendItems(_ urls: [URL], to targetID: String, approved: WaitingFileSend.Selection? = nil) -> Bool {
+        guard approved?.rootsAreCurrent != false else { return false }
         var files: [URL] = []
         var directories: [URL] = []
         for url in urls where url.isFileURL {
             let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey])
+            // Offline selections never include top-level symlinks. Do not resolve a
+            // replacement link as a new file after checking the original bookmark.
+            if approved != nil && values?.isSymbolicLink == true { return false }
             if values?.isDirectory == true {
                 directories.append(url)
             } else if values?.isRegularFile == true {
@@ -2975,9 +2979,9 @@ final class PairingCoordinator: ObservableObject {
             }
         }
         guard !files.isEmpty || !directories.isEmpty else { return false }
-        if !files.isEmpty { queueFiles(files, to: targetID) }
+        if !files.isEmpty { queueFiles(files, to: targetID, approved: approved) }
         // A phone without folder support gets the files only; the status says why the folders stayed here.
-        let foldersAccepted = !directories.isEmpty && folders.send(directories, to: targetID)
+        let foldersAccepted = !directories.isEmpty && folders.send(directories, to: targetID, approved: approved)
         if foldersAccepted { beginFileTransferUI() }
         return !files.isEmpty || foldersAccepted
     }
@@ -2997,7 +3001,7 @@ final class PairingCoordinator: ObservableObject {
 
     /// Sends files and folders to one phone (drop tiles, Tray, send sheet). Nil: the selected phone.
     @discardableResult
-    func sendDroppedFiles(_ urls: [URL], to deviceID: String?) -> Bool {
+    func sendDroppedFiles(_ urls: [URL], to deviceID: String?, approved: WaitingFileSend.Selection? = nil) -> Bool {
         guard let id = deviceID else { return sendDroppedFiles(urls) }
         guard registry.session(for: id) != nil else {
             fileTransferStatus = "Not connected, so the file was not sent"
@@ -3007,7 +3011,7 @@ final class PairingCoordinator: ObservableObject {
             fileTransferStatus = "File transfer is turned off on one of your devices"
             return false
         }
-        return sendItems(urls, to: id)
+        return sendItems(urls, to: id, approved: approved)
     }
 
     func canQueueOfflineFiles(for id: String) -> Bool {
@@ -3108,7 +3112,7 @@ final class PairingCoordinator: ObservableObject {
             let selection: WaitingFileSend.Selection
             do {
                 selection = try await item.resolve()
-                guard selection.isCurrent else { throw FileSendError.changed }
+                guard selection.rootsAreCurrent else { throw FileSendError.changed }
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 waitingSendChecks.removeValue(forKey: item.id)
@@ -3135,7 +3139,7 @@ final class PairingCoordinator: ObservableObject {
                 }
                 return
             }
-            queueResolvedFiles(selection.urls, item: item)
+            queueResolvedFiles(selection)
         }
     }
 
@@ -3146,14 +3150,16 @@ final class PairingCoordinator: ObservableObject {
         return waitingFileSends.replace(attempts)
     }
 
-    private func queueResolvedFiles(_ urls: [URL], item: WaitingFileSend) {
+    private func queueResolvedFiles(_ selection: WaitingFileSend.Selection) {
+        let item = selection.item
+        let urls = selection.urls
         guard registry.state(for: item.deviceID)?.remoteFolders == true ||
                 urls.allSatisfy({ (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == false }) else {
             refreshWaitingFileSends()
             return
         }
         guard markWaitingAttempted(item.id),
-              let handle = SendDispatcher.send(urls: urls, to: item.deviceID, pairing: self, optimization: item.optimization, waiting: item) else {
+              let handle = SendDispatcher.send(urls: urls, to: item.deviceID, pairing: self, optimization: item.optimization, waiting: selection) else {
             refreshWaitingFileSends()
             return
         }
@@ -3324,14 +3330,15 @@ final class PairingCoordinator: ObservableObject {
         queueFiles([url], to: targetID, galleryScreenshot: true)
     }
 
-    private func queueFiles(_ urls: [URL], to targetID: String, galleryScreenshot: Bool = false) {
+    private func queueFiles(_ urls: [URL], to targetID: String, galleryScreenshot: Bool = false,
+                            approved: WaitingFileSend.Selection? = nil) {
         let queuedAt = Date()
         let status = L10n.text("files.queued", fallback: "Queued")
         var queue = fileSendQueues[targetID] ?? FileSendQueue<OutgoingQueueItem>()
         for (index, url) in urls.enumerated() {
             let transferID = UUID().uuidString.lowercased()
             if galleryScreenshot { galleryScreenshots.insert(transferID) }
-            let identity = try? SendFileIdentity(url)
+            let identity = approved?.revisions[url]?[url] ?? (try? SendFileIdentity(url))
             outgoingFileSources[transferID] = (url, identity)
             transferDevices[transferID] = targetID
             fileTransfers[transferID] = FileTransferRow(
