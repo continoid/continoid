@@ -19,10 +19,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
 /**
- * Photo access for Settings > Clipboard > Send a fresh screenshot, asked from the app: when the switch
- * is turned on. Denied turns the
- * setting off and says why; selected photos only (Android 14+) cannot see new screenshots, so the
- * setting goes off and a dialog offers the system Settings. Create it before the activity starts.
+ * Photo access for Settings > Clipboard > Show Send last screen capture, asked from the app: when the switch
+ * is turned on. Selected photos work for the manual action. Automatic sharing needs full access.
+ * Create it before the activity starts.
  */
 internal class ScreenshotAccessController(
     private val activity: ComponentActivity,
@@ -44,7 +43,7 @@ internal class ScreenshotAccessController(
     /** The person went to the system Settings from the dialog: full access on return turns the setting on. */
     private var enableOnReturn = false
 
-    /** Which switch asked for access last: the auto-sync switch rather than Send a fresh screenshot. */
+    /** Which switch asked for access last: the auto-sync switch rather than Show Send last screen capture. */
     private var enablingAutoSync = false
     private var promptForAutoSync = false
     private var returnAutoSync = false
@@ -60,8 +59,7 @@ internal class ScreenshotAccessController(
             return
         }
         when (access()) {
-            PhotoAccess.FULL -> settings().setScreenshotSendEnabled(true)
-            PhotoAccess.PARTIAL -> prompt = Prompt.PARTIAL
+            PhotoAccess.FULL, PhotoAccess.PARTIAL -> settings().setScreenshotSendEnabled(true)
             PhotoAccess.NONE -> {
                 enabling = true
                 launcher.launch(PhotoPermissions.request)
@@ -98,9 +96,13 @@ internal class ScreenshotAccessController(
                 if (autoSync) settings().setScreenshotAutoSyncEnabled(true) else settings().setScreenshotSendEnabled(true)
             }
             PhotoAccess.PARTIAL -> {
-                if (autoSync) settings().setScreenshotAutoSyncEnabled(false) else settings().setScreenshotSendEnabled(false)
-                promptForAutoSync = autoSync
-                prompt = Prompt.PARTIAL
+                if (autoSync) {
+                    settings().setScreenshotAutoSyncEnabled(false)
+                    promptForAutoSync = true
+                    prompt = Prompt.PARTIAL
+                } else if (fromSwitch) {
+                    settings().setScreenshotSendEnabled(true)
+                }
             }
             PhotoAccess.NONE -> {
                 if (autoSync) settings().setScreenshotAutoSyncEnabled(false) else settings().setScreenshotSendEnabled(false)
@@ -133,8 +135,11 @@ internal class ScreenshotAccessController(
     fun onResume() {
         if (!enableOnReturn) return
         enableOnReturn = false
-        if (access() == PhotoAccess.FULL) {
-            if (returnAutoSync) settings().setScreenshotAutoSyncEnabled(true) else settings().setScreenshotSendEnabled(true)
+        val access = access()
+        if (returnAutoSync) {
+            if (access == PhotoAccess.FULL) settings().setScreenshotAutoSyncEnabled(true)
+        } else if (access != PhotoAccess.NONE) {
+            settings().setScreenshotSendEnabled(true)
         }
         returnAutoSync = false
     }

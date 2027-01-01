@@ -619,7 +619,9 @@ class ClipboardCaptureActivity : Activity() {
                 checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 permissions += android.Manifest.permission.READ_MEDIA_VIDEO
             }
-            if (permissions.isEmpty()) sendScreenCapture() else {
+            if (permissions.isEmpty() || PhotoPermissions.access(this) == PhotoAccess.PARTIAL) {
+                sendScreenCapture()
+            } else {
                 if (android.os.Build.VERSION.SDK_INT >= 34) permissions += android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
                 requestPermissions(permissions.toTypedArray(), REQUEST_PHOTOS)
             }
@@ -669,7 +671,14 @@ class ClipboardCaptureActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_PHOTOS) sendScreenCapture()
+        if (requestCode != REQUEST_PHOTOS || intent?.action != ACTION_SEND_SCREEN_CAPTURE || isFinishing) return
+        // A dismissed or denied prompt must not fall back to sending a different, older capture.
+        if (grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) {
+            sendScreenCapture()
+        } else {
+            Toast.makeText(this, R.string.screen_capture_permission_denied, Toast.LENGTH_LONG).show()
+            close()
+        }
     }
 
     private fun sendScreenCapture() {

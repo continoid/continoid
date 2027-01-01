@@ -28,6 +28,13 @@ class ClipboardContextActionsTest {
     private fun clip(text: String, sensitive: Boolean = false) = LocalClip.Text(text, null, sensitive)
     private fun tracker() = ClipboardContextActions(ByteArray(32) { 7 })
 
+    @Test fun captureActivityCanReceiveMediaPermissionResults() {
+        val component = android.content.ComponentName(context, ClipboardCaptureActivity::class.java)
+        val info = context.packageManager.getActivityInfo(component, 0)
+        assertEquals(0, info.flags and android.content.pm.ActivityInfo.FLAG_NO_HISTORY)
+        assertFalse(info.exported)
+    }
+
     @Test fun captureShowsItsRecipientInBothNotificationLayouts() {
         val tap = PendingIntent.getActivity(context, 22, Intent("fixture"), PendingIntent.FLAG_IMMUTABLE)
         for (custom in listOf(true, false)) {

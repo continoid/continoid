@@ -90,7 +90,7 @@ data class SettingsState(
     val clipboardFilesEnabled: Boolean = true,
     /** Clipboard > Send right away up to, in bytes; 0 is "Always ask when pasting". */
     val clipboardEagerLimit: Long = dev.continoid.android.ClipLimits.DEFAULT_EAGER_LIMIT,
-    /** Clipboard > Send a fresh screenshot. */
+    /** Clipboard > Show Send last screen capture. */
     val screenshotSendEnabled: Boolean = true,
     /** Clipboard > Send screenshots automatically: this phone only, never synced. */
     val screenshotAutoSyncEnabled: Boolean = false,

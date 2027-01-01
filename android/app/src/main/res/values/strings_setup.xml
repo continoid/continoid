@@ -61,8 +61,8 @@
     <string name="perm_phone_calls_why">Lets the Mac answer, decline and place calls through this device, and lists the SIMs for Text messages and the Calls window.</string>
     <string name="perm_phone_calls_without">Calls from the Mac open the dialer for you to confirm; Answer and Decline do not work.</string>
     <string name="perm_photos_name">Photos and videos</string>
-    <string name="perm_photos_why">Shows your recent photos and videos when you send files, lets your Macs browse them, and sends a screenshot you just took with \"Send copied item\".</string>
-    <string name="perm_photos_without">The Photos and videos tab and your Macs see no photos, and \"Send a fresh screenshot\" stays off.</string>
+    <string name="perm_photos_why">Shows photos and videos when sharing files or browsing from a Mac. Use \"Send last capture to\" to share the latest accessible screenshot or screen recording. \"Send copied item\" sends the clipboard.</string>
+    <string name="perm_photos_without">The Photos and videos tab, Mac media browsing and screen capture sharing need media access. You can still send copied text.</string>
     <string name="perm_camera_name">Camera</string>
     <string name="perm_camera_why">Takes a photo when a Mac asks for one, after you unlock the device and tap.</string>
     <string name="perm_camera_without">Take Photo on the Mac shows that the camera is not allowed.</string>

@@ -32,9 +32,8 @@
          the read activity start from the background once that same command allows it. -->
     <uses-permission android:name="android.permission.READ_LOGS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- Clipboard > Send a fresh screenshot (on by default, asked for on first use): finds a screenshot
-         taken in the last minute. Selected photos only (Android 14+) is declared so it can be told
-         apart from full access; it cannot see new screenshots. -->
+    <!-- The last-capture action uses accessible images and videos. Automatic screenshot
+         sharing needs full image access to see newly created screenshots. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <!-- Files 2.0: the attach sheet's Photos and videos tab (asked once, inline) and, with
          "Let other devices browse this phone", the Mac's Media section. Never MANAGE_EXTERNAL_STORAGE. -->
@@ -194,12 +193,13 @@
             android:taskAffinity="${applicationId}.invite_scan" />
         <!-- Agent devices: answers, swipes and Deny on Continoid's own notifications, and the grant expiry alarm. -->
         <receiver android:name=".agents.AgentActionReceiver" android:exported="false" />
+        <!-- Keep this activity until the media permission result arrives. It removes its own task. -->
         <activity
             android:name=".ClipboardCaptureActivity"
             android:documentLaunchMode="always"
             android:excludeFromRecents="true"
             android:exported="false"
-            android:noHistory="true"
+            android:noHistory="false"
             android:taskAffinity="${applicationId}.clipboard_action"
             android:theme="@style/Theme.Continoid.Transparent" />
         <activity

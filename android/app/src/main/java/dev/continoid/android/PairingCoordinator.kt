@@ -3795,7 +3795,7 @@ class PairingCoordinator(
         refreshFileTransferSummary(status)
         scope.launch {
             queued.forEach { (transfer, uri) ->
-                val name = runCatching { displayName(uri) }.getOrNull() ?: return@forEach
+                val name = runCatching { displayName(uri)?.take(255) }.getOrNull() ?: return@forEach
                 mutableFileTransfers.update { transfers ->
                     val current = transfers[transfer.id]?.takeIf(FileTransferState::queued) ?: return@update transfers
                     transfers + (transfer.id to current.copy(name = name))
@@ -3809,7 +3809,7 @@ class PairingCoordinator(
     private fun displayName(uri: Uri): String? =
         appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (!cursor.moveToFirst()) return@use null
-            cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let(cursor::getString)?.take(255)
+            cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let(cursor::getString)
         }
 
     private fun startNextQueuedFile(deviceId: String) {

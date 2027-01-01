@@ -74,6 +74,30 @@ class WaitingFileSendsTest {
     }
 
     @Test
+    fun longNamesKeepTheirExtensionAndMimeTypeAcrossReload() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val file = File(app.cacheDir, "camera/source.pdf")
+        file.parentFile?.mkdirs()
+        file.writeText("test")
+        val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+        val names = listOf("a".repeat(120) + ".pdf", "📄".repeat(150) + ".pdf")
+        val queue = WaitingFileSends(app)
+        val staged = queue.stage(names.map { uri to it }, "mac")
+        assertEquals(2, staged.size)
+        assertTrue(queue.replace(staged))
+        val reopened = WaitingFileSends(app)
+        assertEquals(staged, reopened.entries)
+        assertEquals(names.first(), staged.first().name)
+        assertEquals("📄".repeat(62) + ".pdf", staged.last().name)
+        reopened.entries.forEach {
+            val copy = requireNotNull(reopened.uri(it))
+            assertEquals("application/pdf", app.contentResolver.getType(copy))
+            assertEquals(it.name, copy.lastPathSegment)
+        }
+        assertTrue(reopened.remove(staged.map { it.id }.toSet(), reopened::delete))
+    }
+
+    @Test
     fun queuedFileSurvivesSourceRemovalAndLedgerReload() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val source = File(app.cacheDir, "camera/original.txt")

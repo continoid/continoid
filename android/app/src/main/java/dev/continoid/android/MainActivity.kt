@@ -204,7 +204,7 @@ class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshPermissionState()
     }
-    /** Photo access for Settings > Clipboard > Send a fresh screenshot. */
+    /** Photo access for Settings > Clipboard > Show Send last screen capture. */
     private val screenshotAccess = ScreenshotAccessController(this) { continoidSettings }
     private val callPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         continoidSettings.setDirectCallsEnabled(hasCallIntegrationPermissions())

@@ -123,8 +123,21 @@ internal class WaitingFileSends(private val context: Context) {
         const val MAX_FILES = 50
         private const val MAX_BYTES = 1024L * 1024 * 1024
 
-        private fun safeName(value: String): String =
-            value.replace(Regex("[/\\\\\\p{Cntrl}]"), "_").take(75).trim()
-                .takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "File"
+        // FileProvider derives both the offered display name and MIME type from this leaf.
+        // Android limits each path component by UTF-8 bytes, not UTF-16 code units.
+        private fun safeName(value: String): String {
+            val name = value.replace(Regex("[/\\\\\\p{Cntrl}]"), "_").trim()
+            if (name.isEmpty() || name == "." || name == "..") return "File"
+            val bytes = name.toByteArray()
+            if (bytes.size <= 255) return name
+            val dot = name.lastIndexOf('.')
+            val suffix = if (dot > 0 && name.length - dot in 2..33) name.substring(dot) else ""
+            val budget = 255 - suffix.toByteArray().size
+            // Stop at a complete UTF-8 character, even if the last one uses four bytes.
+            var end = budget
+            while (end > 0 && (bytes[end].toInt() and 0xc0) == 0x80) end--
+            val stem = String(bytes, 0, end, Charsets.UTF_8).trimEnd()
+            return (stem.takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "File") + suffix
+        }
     }
 }

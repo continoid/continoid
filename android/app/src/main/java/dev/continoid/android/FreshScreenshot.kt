@@ -69,7 +69,7 @@ internal fun interface ScreenshotSource {
 
 internal fun screenshotImageUri(id: Long): Uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
 
-/** Photo access for Send a fresh screenshot: Android 14+ can grant selected photos only. */
+/** Photo access for Show Send last screen capture: Android 14+ can grant selected photos only. */
 enum class PhotoAccess { FULL, PARTIAL, NONE }
 
 internal object PhotoPermissions {

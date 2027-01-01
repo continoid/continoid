@@ -334,20 +334,19 @@
     <!-- Clipboard offers: images, files and long text (draft protocol clipboard_files_draft1) -->
     <string name="clipboard_files_title">Copy images and files</string>
     <string name="clipboard_files_detail">Images, videos, files and long text. Big items move when you paste.</string>
-    <!-- Clipboard > Send a fresh screenshot: Send copied item sends a screenshot from the last minute -->
+    <!-- Manual screen capture sharing has its own notification action. -->
     <string name="screenshot_send_title">Show Send last screen capture</string>
     <string name="screenshot_send_detail">Add a separate notification action for your latest screenshot or screen recording</string>
     <!-- Clipboard > Send screenshots automatically: new screenshots go to the selected Mac -->
     <string name="screen_capture_send">Send last capture to %1$s</string>
+    <string name="screen_capture_permission_denied">Nothing sent. Allow photo or video access to send a screen capture.</string>
     <string name="screen_capture_missing">No accessible screenshot or screen recording was found</string>
     <string name="screenshot_auto_title">Send screenshots automatically</string>
     <string name="screenshot_auto_detail">New screenshots go to the selected Mac through Files. Allow access to all photos.</string>
-    <string name="screenshot_sent">Sent screenshot to %1$s</string>
-    <string name="screenshot_off_denied">Send a fresh screenshot is off. Continoid needs photo access to find your screenshots.</string>
-    <string name="screenshot_off_partial">Send a fresh screenshot is off. It needs access to all photos, not only selected ones.</string>
+    <string name="screenshot_off_denied">Screenshot sharing is off. Allow photo access to share screenshots.</string>
     <string name="screenshot_access_title">Allow access to all photos</string>
-    <string name="screenshot_access_partial">Continoid can see only the photos you selected, so it can\'t see a new screenshot. To send fresh screenshots, open Settings, then Permissions, then Photos and videos, and choose Allow all.</string>
-    <string name="screenshot_access_blocked">Photo access is off for Continoid. To send fresh screenshots, open Settings, then Permissions, then Photos and videos, and allow it.</string>
+    <string name="screenshot_access_partial">Continoid can see only selected photos. Allow all photos in Settings to share new screenshots automatically.</string>
+    <string name="screenshot_access_blocked">Allow photo access in Settings to share screenshots.</string>
     <string name="screenshot_access_open_settings">Open Settings</string>
     <string name="screenshot_access_not_now">Not now</string>
     <string name="clipboard_eager_title">Send right away up to</string>
