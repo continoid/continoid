@@ -4,7 +4,7 @@ The [v1 baseline](../protocol/v1-baseline.json) has been frozen since 27 Novembe
 The `v1` column identifies core, extension, draft and deprecated entries. A name ending in
 `_draft1` can already be a frozen extension. See [the freeze rules](protocol-v1.md) for the
 classification and [protocol.md](protocol.md) for behaviour. Tables describe the source tree,
-including [unreleased additions](../CHANGELOG.md#unreleased).
+including [1.0.7 additions](../CHANGELOG.md#107).
 
 The machine-readable copy is [`protocol/messages.json`](../protocol/messages.json). It is the source:
 the tables at the end of this page are generated from it with
@@ -48,7 +48,7 @@ the tables at the end of this page are generated from it with
    A field never changes type or meaning; a different meaning needs a new field name or a new kind.
 3. **Feature negotiation gates everything new.** Each peer sends an encrypted `features.update`
    with a complete map of booleans after pairing and whenever local policy changes. A feature is
-   normally requires both peers to report `true`. In development, `find_device` and `ping`
+   normally requires both peers to report `true`. In 1.0.7, `find_device` and `ping`
    express permission to receive an alert. Sending checks the destination's grant independently
    of the sender's incoming setting. The original keys (`clipboard`, `files`,
    `notifications`, `battery`, `find_device`) must be present; every later key is optional and a

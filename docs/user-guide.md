@@ -4,9 +4,8 @@ Continoid connects an Android phone or tablet and a Mac over Wi-Fi or USB. Away 
 [Connect away from home](#connect-away-from-home)). It has no account. This guide covers the common tasks. For what has
 been tried on which devices, see [compatibility](compatibility.md).
 
-> **Version guide.** This page follows the development build. For the current stable downloads, use the
+> This guide covers [Continoid 1.0.7](../CHANGELOG.md#107). For older builds, see the
 > [1.0.6 guide](https://github.com/continoid/continoid/blob/v1.0.6/docs/user-guide.md).
-> The [changelog](../CHANGELOG.md#unreleased) separates the 1.0.7 draft from later changes.
 
 Contents: [install](#install), [pair](#pair-a-phone-and-a-mac), [USB](#connect-over-usb), [clipboard and files](#send-the-clipboard-and-files),
 [offline sends](#send-when-back-online), [browser](#send-from-your-browser), [notifications](#notifications),
@@ -132,7 +131,7 @@ It pings the device selected in the menu bar panel.
 Open **Clipboard history** in the Mac’s menu-bar panel. Turn on history to search text clips from either
 device. Choose **Copy** for this Mac or **Put back on both** to also restore the clip on the selected phone.
 Continoid keeps history for up to seven days and skips clips marked concealed by password managers.
-In the development build, [Unlock to reveal](#lock-phone-content-behind-your-macs-unlock)
+[Unlock to reveal](#lock-phone-content-behind-your-macs-unlock)
 also protects this window. **Clear history** asks before deleting the saved clips on this Mac.
 
 To send new screenshots automatically, turn on **Send screenshots automatically** on each device that
@@ -142,7 +141,7 @@ phones. Phone screenshots arrive in the Mac’s normal receive folder.
 
 ### Send the last screen capture from Android
 
-The development build gives screen captures their own action. **Send copied item** sends the clipboard,
+Screen captures have their own action. **Send copied item** sends the clipboard,
 even if you just took a screenshot.
 
 1. Connect to the intended Mac and allow **Clipboard** and **Files** for that pairing.
@@ -213,7 +212,7 @@ is not shown in the notification or stored for these actions.
 
 ### Send when back online
 
-In the development build, select files, choose the offline paired device and confirm **Send when back online**.
+Select files, choose the offline paired device and confirm **Send when back online**.
 On Android you can also start from **Share > Send to device**. Only the named device can receive the files.
 Open **Transfers** to check the expiry or cancel a waiting send.
 
@@ -347,7 +346,7 @@ detection is off by default.
 For email, enable **Also read codes in email** on both devices and allow notifications from Gmail,
 Outlook, Proton Mail or Spark. Continoid reads the notification preview without opening your inbox.
 
-**In development.** When Android shortens a visible SMS, two updated apps can use matching expanded
+When Android shortens a visible SMS, two updated apps can use matching expanded
 text for code reading. The extra text stays out of banners and history. This cannot reveal text
 hidden by Android. On eligible Macs a clearly labelled code can work even while Apple Intelligence
 is preparing. Two different clearly labelled active codes leave the notification plain.
@@ -379,7 +378,7 @@ the displayed status. The storage setting applies to the whole Mac.
 
 ### Drafts and retries
 
-In the development build, switch phones or conversations and return to your draft, even while
+Switch phones or conversations and return to your draft, even while
 the phone is offline. Drafts stay in memory until you quit the Mac app. Reconnecting does not
 send a draft. Forwarding a message leaves the conversation's draft alone.
 
@@ -504,7 +503,7 @@ version, the other connected devices update first and it restarts last.
 - It waits while you are on a call, sharing your screen, using remote control, sending or receiving
   files, downloading from Android files, or in setup or pairing, on any of your connected devices, and
   looks again every few minutes.
-- The notice on the development Mac names the devices that are updating. Continoid restarts
+- The notice on the Mac names the devices that are updating. Continoid restarts
   after 60 seconds. Choose **Later** to put it off for an hour. After three Laters it waits until
   you step away (the Mac idle or locked, or the
   phone's screen off while it charges).
@@ -556,7 +555,7 @@ and Automation (supported players or sending the current browser tab).
 On either device, open **Settings > Privacy** and choose **Reset Continoid on this device**.
 Review the list for that device before confirming.
 
-- **Activity and logs** clears activity and diagnostics. On the development Mac build this includes
+- **Activity and logs** clears activity and diagnostics. On the Mac this includes
   clipboard and notification history, local message copies, transfer history and interrupted file
   checkpoints. It removes their partial files from accessible receive folders. Active transfers
   keep their checkpoints.
@@ -644,7 +643,7 @@ copied item**.
 
 **No code appears for a text message.** Check forwarding for the default messaging app and
 **Codes from messages** on the Mac. On Android 15 or later, link the phone if it says
-**hidden by Android** or **not linked**. In the development build, **Test** checks the model
+**hidden by Android** or **not linked**. **Test** checks the model
 directly, so it can miss the sample even if local label matching works. If offered, download
 Gemma as a fallback. See [how the Mac reads codes](continoid-edition.md#on-device-code-model).
 

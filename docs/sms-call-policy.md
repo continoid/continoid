@@ -166,7 +166,7 @@ through the phone's WhatsApp. The original project's v0.5 decision above is unch
 - **Asked only when chosen.** The Calls window is off by default on the phone and each Mac needs
   its own permission there. The Mac supports the window automatically. Phone, Contacts and Call history are
   asked for when it is turned on, each on its own row; refusing one leaves the others working.
-- **Contact browsing in development.** The existing phone Contacts grant covers on-demand pages
+- **Contact browsing in 1.0.7.** The existing phone Contacts grant covers on-demand pages
   of up to 20 contacts with phone numbers. Older phones still support contact search. The Mac
   asks separately for its own Contacts access if local contacts are included. Choosing a default
   tab grants no extra access.

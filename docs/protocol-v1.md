@@ -22,7 +22,7 @@ designed message kinds. The original classification below records the freeze dec
 
 ### Additions since 1.0.6
 
-- The development phone can advertise `browseContacts` in `dialer.status`. A compatible Mac
+- The Android app in 1.0.7 can advertise `browseContacts` in `dialer.status`. A compatible Mac
   can then request [contact pages](protocol.md#draft-calls-window-dialer_draft1).
   A peer without that flag still accepts a non-empty search.
 - The new draft key `sms_code_preview_draft1` gates an optional `smsCodePreview` field

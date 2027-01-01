@@ -28,7 +28,7 @@ Choose the file ending in `-Chrome.zip`, `-Edge.zip` or `-Firefox.zip`.
 
 1. Open your browser at least once. On your Mac, go to **Settings > Sharing > Links > Browser extensions**
    in Continoid. In **1.0.6**, click **Install Mac connector**, then **Get the extension**.
-   In the **development build**, **Get the extension** registers the connector for your user
+   In **1.0.7**, **Get the extension** registers the connector for your user
    account and opens this guide in one step. If you came here from that button, continue below.
 2. **Chrome, Brave, Arc, Vivaldi:** unzip the Chrome zip into a folder you keep (for example
    `~/Continoid extension`). Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and
@@ -114,7 +114,7 @@ Only two requests exist, and only addresses (http, https, mailto, tel) and the d
 The extension caches paired device details and your last device choice in this browser. **Clear** removes
 the last five sends, which include the page title and site name.
 
-**Pending links in the development extension.** A link waiting for the popup stays in memory for
+**Pending links in 1.0.7.** A link waiting for the popup stays in memory for
 up to 30 seconds. The background worker discards it on pickup, expiry, **Clear** or shutdown.
 If the choice expires, right-click the link again. The worker also removes any old `pendingTarget`
 entry from local storage. Updating the Mac app alone leaves the installed extension unchanged.

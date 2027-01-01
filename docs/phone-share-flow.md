@@ -1,7 +1,7 @@
 # Send to device
 
 Choose **Share > Send to device** in an Android app to send a link, text or files to a paired Mac.
-The sheet names the destination and shows the outcome. The development build adds an explicit
+The sheet names the destination and shows the outcome. Continoid 1.0.7 adds an explicit
 [offline file queue](#offline-files) to the connected-device flow in 1.0.6.
 
 ## Destination and controls
@@ -25,7 +25,7 @@ Plain text uses the named device's Clipboard grant and normal delivery acknowled
 
 ## Offline files
 
-In the development build, choose **Change** during the countdown if needed, select an eligible
+In 1.0.7, choose **Change** during the countdown if needed, select an eligible
 offline Mac and tap **Send when back online**. This also works from Attach. The offline action
 accepts files only. Links, clipboard text and Android folder sends need a connection.
 

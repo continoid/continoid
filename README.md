@@ -3,8 +3,7 @@
 Continoid connects Android phones and tablets to a Mac over Wi-Fi or USB: sync the clipboard, forward notifications and one-time codes, handle calls and text messages, and transfer or browse files (`com.continoid.app`).
 
 **Stable downloads** are on [GitHub Releases](https://github.com/continoid/continoid/releases/latest).
-The [user guide](docs/user-guide.md) follows the source tree. See the [changelog](CHANGELOG.md#unreleased)
-for the 1.0.7 draft and subsequent work since [1.0.6](https://github.com/continoid/continoid/releases/tag/v1.0.6).
+See the [user guide](docs/user-guide.md) for setup and the [1.0.7 changelog](CHANGELOG.md#107) for changes since 1.0.6.
 
 ## Install
 
@@ -38,7 +37,7 @@ In-app updates and optional hosted services are configured in [continoid-edition
 
 Most features are off until enabled in setup or Settings, and permissions are requested only when needed. See the [user guide](docs/user-guide.md) and [compatibility notes](docs/compatibility.md).
 
-### In development
+### New in 1.0.7
 
 - [Queue files for a paired device](docs/user-guide.md#send-when-back-online) for up to 24 hours and cancel them in Transfers. On Android, a separate action sends the latest accessible screen capture to the Mac named in the notification.
 - [Keep a draft per phone and conversation](docs/user-guide.md#text-messages), check an unconfirmed send before retrying and [browse phone contacts](docs/user-guide.md#calls) in the Calls window.

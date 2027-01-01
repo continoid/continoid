@@ -4,7 +4,7 @@ Continoid connects an Android device and a Mac over Wi-Fi, USB, Tailscale or an 
 
 ## What's new in 1.0.7
 
-- **File transfers.** Choose **Send when back online** to wait up to 24 hours for a specific paired device. Cancel waiting sends in Transfers. The Mac checks the selection for changes before sending and keeps folder sends waiting when the peer does not support folders.
+- **File transfers.** Choose **Send when back online** to wait up to 24 hours for a specific paired device. Cancel waiting sends in Transfers. The Mac checks for changes inside selected folders and keeps folder sends waiting when the peer does not support folders. Android keeps file extensions when shortening long names.
 - **Pairing and shortcuts.** Turn on **Open Continoid directly on Android** in the Mac QR window to open Continoid directly on Android when installed (or fall back to the local pairing page in the browser). Set a **Keyboard shortcut** for Ping under **Settings > Device > Ping** on the Mac.
 - **Messages and calls.** Keep editing a draft while your phone is offline. Check the phone before retrying a message marked **Send unconfirmed** to avoid sending it twice. Browse phone contacts without splitting multi-number contacts or stalling on oversized entries, and choose the default Calls tab.
 - **Screen captures.** Use **Send last capture to** in the Android connection notification to send the latest accessible screenshot or recording to the named Mac. **Send copied item** sends the clipboard.

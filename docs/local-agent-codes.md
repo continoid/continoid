@@ -1,7 +1,6 @@
 # Local agent codes on Mac
 
-**Upgrade from 1.0.6.** That release has sender filters and an adjustable lifetime. The development
-build removes those controls and drops the old opt-in. If you need to exclude particular senders,
+**Upgrade from 1.0.6.** That release has sender filters and an adjustable lifetime. Version 1.0.7 removes those controls and drops the old opt-in. If you need to exclude particular senders,
 leave access off. This change applies only to software running on the Mac.
 
 In **Settings > Device > Codes from messages > More options**, turn on **Let other apps read verification codes** only if you want local software to retrieve codes. **Codes from messages** must already be on. Detection, the Copy button and automatic copying all work with agent access off.

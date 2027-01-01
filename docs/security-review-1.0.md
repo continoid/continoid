@@ -5,7 +5,7 @@ LAN first, file resume, fast transfers and the speed test, the Transfers window,
 and phone control, browser extensions, local agent codes, and the updaters. Accessibility and localisation
 are documented separately. This is an internal engineering review, not an outside audit.
 
-Updates to the findings below include [unreleased work](../CHANGELOG.md#unreleased).
+Updates to the findings below include [1.0.7 changes](../CHANGELOG.md#107).
 Local test results do not establish the status of a hosted deployment.
 
 ## Scope and method
@@ -193,7 +193,7 @@ Operational follow-ups are listed under [Operational follow-ups](#operational-fo
 - The control service limits grants per node, but a client creating multiple nodes can still consume coturn bandwidth.
 - A warm relay username is per node and lasts 12 hours, so the relay can link one device's addresses over
   that time. QUIC Initial packets show `continoid` (SNI) and `continoid/1` (ALPN), so the traffic is recognisable.
-- While the development build's [local code permission](local-agent-codes.md) is on, any
+- While the [local code permission](local-agent-codes.md) is on, any
   process running as the current Mac user can read new codes from all senders for up to ten minutes.
   Upgrading from sender filters requires fresh consent.
 - The phone shows the Mac's screen in an activity without `FLAG_SECURE`, so it can appear in Android's recents; the

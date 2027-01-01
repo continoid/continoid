@@ -1,7 +1,7 @@
 # Choose the Mac you are using
 
-The routing implementation is present in 1.0.6. This page also covers unreleased
-file-queue changes. The [three-Mac acceptance](#acceptance-still-required) is still pending.
+The routing implementation is present in 1.0.6. This page also covers the
+file queue in 1.0.7. The [three-Mac acceptance](#acceptance-still-required) is still pending.
 
 Phone notifications can appear on several Macs because forwarding previously sent the same alert to every connected device. Smart notification routing chooses one place to interrupt you, while compatible other Macs receive the notification quietly. Notification history still follows each Mac's existing local-history setting; this does not turn on stored history.
 

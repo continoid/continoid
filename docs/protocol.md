@@ -3,7 +3,7 @@
 The native clients use UTF-8 newline-delimited JSON over TCP and can negotiate binary file
 frames. See the [frozen v1 baseline](protocol-v1.md) and [message tables](protocol-contract.md).
 The WebSocket envelope and `core.hello` negotiation below are proposals. This page also covers
-[unreleased changes](protocol-v1.md#additions-since-106) to the native clients.
+[1.0.7 changes](protocol-v1.md#additions-since-106) to the native clients.
 
 ## Current native transport (0.5/0.6)
 
@@ -761,7 +761,7 @@ peer whose latest `features.update` showed `true`.
 | `redacted` | boolean, only with `smsDefaultApp: true` | Android replaced the text with its "Sensitive notification content hidden" placeholder |
 | `smsCodePreview` | optional string, only with `sms_code_preview_draft1` | expanded text of the same incoming SMS for code reading, up to 600 UTF-16 units |
 
-**Short SMS previews (unreleased).** On protocol 2, both peers must advertise `sms_codes_draft1` and
+**Short SMS previews (1.0.7).** On protocol 2, both peers must advertise `sms_codes_draft1` and
 `sms_code_preview_draft1`. The phone enables the latter for notification recipients other
 than agents. The Mac enables it only while notifications for that phone and Codes from
 messages are on. The phone checks each recipient when it sends the notification.
@@ -1713,7 +1713,7 @@ cursor is ahead of the phone (a restored phone) or more than 1,000 messages behi
 drops its cache and starts again. Opening a conversation refreshes its newest page, which picks up
 delivery reports and messages deleted on the phone.
 
-**Send confirmation (development build).** Drafts belong to a phone and a conversation or
+**Send confirmation (1.0.7).** Drafts belong to a phone and a conversation or
 recipient in Mac memory. A timeout or disconnect can leave a send unconfirmed. Only a matching
 `sms.send_status` from that phone resolves the request. Android's message history lacks the
 Mac's request IDs. The Mac reconciles already confirmed sends with matching sent or delivered

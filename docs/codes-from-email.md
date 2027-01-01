@@ -11,7 +11,7 @@ The Mac uses the [on-device reader](continoid-edition.md#on-device-code-model). 
 expanded notification when eligible and caps it at 600 UTF-16 units, cutting only at whitespace.
 Redacted notifications and multi-mail summaries never supply an expanded preview.
 
-In the development build, the Android preview gate also recognises codes written with Unicode
+In 1.0.7, the Android preview gate also recognises codes written with Unicode
 decimal digits or formatted with spaces or hyphens that the Mac can normalise. The Mac still checks
 the text for signs of a verification code and filters out promotional codes. The existing
 `email_codes_draft1` fields and grants still apply.

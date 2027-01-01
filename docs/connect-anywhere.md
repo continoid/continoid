@@ -4,9 +4,9 @@
 > examples. Connect away from home now defaults to off, and Tailscale works independently of that switch.
 > For Continoid's current service configuration, see [the deployment guide](connect-anywhere-deploy.md).
 
-The 1.0.7 draft bounds transport queues, signalling payloads and rendezvous work per connection.
-The later development core also checks saved direct addresses before dialling. See
-[learned addresses](#45-learned-addresses) and the [changelog](../CHANGELOG.md#unreleased).
+Continoid 1.0.7 bounds transport queues, signalling payloads and rendezvous work per connection.
+It also checks saved direct addresses before dialling. See
+[learned addresses](#45-learned-addresses) and the [changelog](../CHANGELOG.md#107).
 
 Status: architecture spec for Continoid, 2026-10-25. **Phase 1 is built (2026-10-27,
 branch `continoid/connect-anywhere`) and not deployed**: see [Phase 1 as built](#phase-1-as-built-2026-10-27)

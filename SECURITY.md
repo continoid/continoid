@@ -3,7 +3,7 @@
 ## Supported versions
 
 Security fixes go to the latest `main` branch. Check the
-[changelog](CHANGELOG.md#unreleased) and [published releases](https://github.com/continoid/continoid/releases)
+[changelog](CHANGELOG.md#107) and [published releases](https://github.com/continoid/continoid/releases)
 to see whether a fix is available in a package. Avoid relying on development builds for
 sensitive production workflows.
 
@@ -98,8 +98,8 @@ LAN features communicate directly between paired devices. When a self-hosted Con
 is configured, it helps paired devices find one another and can provide an encrypted relay. The
 rendezvous server and relay see network addresses and traffic metadata. For the details of what
 each service receives, see [Connect anywhere](docs/connect-anywhere.md).
-The optional Mac code reader handles SMS and supported mail notifications on the Mac. The
-development build can receive expanded text for a matching visible SMS when both devices
+The optional Mac code reader handles SMS and supported mail notifications on the Mac. Version
+1.0.7 can receive expanded text for a matching visible SMS when both devices
 negotiate that capability. Only the reader uses the extra text. Android's redaction still applies.
 Message text, code previews and codes stay out of logs and diagnostics on both devices. Sensitive
 OS access requires explicit permission. Global and per-device switches gate
@@ -108,7 +108,7 @@ defaults off and requires a locally selected player and Automation consent. Cont
 does not weaken platform background/privacy controls to obtain clipboard or
 notification data.
 
-In the development build, **Let other apps read verification codes** starts off and requires
+In 1.0.7, **Let other apps read verification codes** starts off and requires
 fresh consent after upgrading from the version with sender filters. Any process running under
 the Mac account can read new accepted codes from any sender for up to ten minutes while the
 setting is on. Detection and copying work with the setting off. See the
@@ -212,7 +212,7 @@ Update all lets one device ask the devices connected to it to update themselves 
 - **The command line (`ContinoidMac --update-all`) accepts only the user running Continoid.** The running
   app listens on a Unix socket in its Application Support folder: the folder is 0700 and the socket
   0600, so other users cannot reach it, and every connection's user is checked again with
-  `getpeereid` and refused when it differs. The development build also validates the directory
+  `getpeereid` and refused when it differs. Continoid 1.0.7 also validates the directory
   and any existing socket before binding and puts the socket in place with mode `0600`.
   The command asks Continoid to check its own feed and start an Update all run with the existing
   busy checks.

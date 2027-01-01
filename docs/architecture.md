@@ -32,7 +32,7 @@ without a server.
    replacement session is already live.
 4. **Exchange feature state.** Each peer sends `features.update` after authentication and when
    policy changes. A global disable takes precedence over a per-device setting. Check local
-   policy at the point of use, including on receipt of a request. In the development build,
+   policy at the point of use, including on receipt of a request. In 1.0.7,
    Find device and Ping advertise permission to receive a sound. Check the destination's flag
    when sending. A sender can decline incoming sounds and still ring an eligible peer.
 5. **Dispatch messages.** The coordinator's `receive` method routes each `kind` to a handler.

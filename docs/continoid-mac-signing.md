@@ -1,7 +1,7 @@
 # macOS pairing storage and signing
 
 The original signing tests used macOS 27.0.1 and Sparkle 2.10.0 on 2026-10-26.
-The storage section also covers the [unreleased changes](../CHANGELOG.md#unreleased).
+The storage section also covers the [1.0.7 changes](../CHANGELOG.md#107).
 
 ## Where the Mac keeps its pairing state
 
@@ -9,7 +9,7 @@ The storage section also covers the [unreleased changes](../CHANGELOG.md#unrelea
 P-256 signing key (raw 32 bytes, base64) and the phones it trusts (id, name, public identity
 key). `MacPairingStore` (`macos/Sources/ContinoidMac/MacPairingStore.swift`):
 
-- creates the folder with mode `0700` and the file with mode `0600`. The development build
+- creates the folder with mode `0700` and the file with mode `0600`. Continoid 1.0.7
   checks ownership on the opened descriptors before tightening permissions. It refuses
   symlinks, named pipes, files with multiple links and files over 1 MiB.
 - writes a temporary file with `O_EXCL | O_NOFOLLOW` inside the checked directory and flushes

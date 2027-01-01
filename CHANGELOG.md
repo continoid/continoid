@@ -1,10 +1,6 @@
 # Changelog
 
-## Unreleased
-
-The latest published app release is [1.0.6](https://github.com/continoid/continoid/releases/tag/v1.0.6).
-
-### Changes since the 1.0.7 draft
+## 1.0.7
 
 - Improved on-device code reading for bank messages, formatted digits and mail previews. A compatible phone can send the matching expanded text of a shortened, visible SMS to the Mac's code reader. Two different clearly labelled active codes leave the alert plain.
 - Tightened checks on Mac pairing files, queued sends, code model storage, local sockets and interrupted transfers. Resetting Activity and logs removes saved partial files from accessible receive folders and queued offline sends. The Mac verifies the downloaded code model again before loading it.
@@ -12,12 +8,9 @@ The latest published app release is [1.0.6](https://github.com/continoid/contino
 - Added an optional verified Android link in the Mac QR pairing window (**Open Continoid directly on Android**) and a configurable **Keyboard shortcut** for Ping on the Mac.
 - Fixed rendezvous registration stalling after transient ID changes, TURN allocation leak and release races, Android 14+ USB permission request crashes, paged contact splits/stalls, SMS lookup tracking cleanup, Mac folder waiting-send ordering, browser extension popup state labels and `mailto:` query/fragment checks, SARIF driver rule lookups and `null` handling, and release-note heading and checksum symlink checks.
 - Split the Mac settings views from live app state. Added [shared local and CI checks](CONTRIBUTING.md#running-the-checks) for Rust, protocol, browser and release tooling, expanded dependency monitoring to Cargo and pip, and made Mac screenshot output opt-in.
-
-### Prepared for 1.0.7
-
-- Added offline file sending with a 24-hour expiry, named destinations, restart recovery and cancellation. Mac sends check the selected files for changes before dispatch.
+- Added offline file sending with a 24-hour expiry, named destinations, restart recovery and cancellation. The Mac checks nested files before dispatch and while sending. Android preserves filename extensions when staging long names.
 - Added conversation drafts, explicit retry confirmation for unconfirmed messages, paged phone contacts and a default Calls tab.
-- Added an Android action to send the latest accessible screen capture to the named Mac.
+- Added an Android action to send the latest accessible screen capture to the named Mac. The permission prompt now returns to the capture action, and the clipboard action sends only the copied item.
 - Made Find device and Ping permissions independent on each receiving device. Clarified per-device grants, Focus and Do Not Disturb setup, playback direction and player selection.
 - Updated Mac settings and transfer windows with native controls, keyboard navigation and support for increased contrast and reduced transparency. Extended Unlock to reveal to clipboard history.
 - Improved notification and SMS handling and local recognition of clearly labelled codes. [Local app access](docs/local-agent-codes.md) requires a new opt-in after upgrading from sender filters and covers all senders for up to ten minutes.

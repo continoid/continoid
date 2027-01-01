@@ -110,7 +110,7 @@ Install the rebranded Continoid build on both devices. Its discovery and session
 specific to Continoid. For existing installations, update both devices together and pair again if
 the previous pairing no longer connects.
 
-With mismatched versions, the development Mac only requests contact pages if the phone
+With mismatched versions, the Mac app in 1.0.7 only requests contact pages if the phone
 advertises support. It can still search older phones. Both apps must support expanded SMS
 previews for the Mac to read beyond the visible notification. The phone otherwise sends the
 ordinary notification fields. Older builds can still require Find device and Ping to be enabled

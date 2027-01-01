@@ -20,7 +20,7 @@ The sections below include inherited design and release history.
 
 ## What differs from upstream
 
-See the [feature overview](../README.md#what-it-does) and [changelog](../CHANGELOG.md#unreleased)
+See the [feature overview](../README.md#what-it-does) and [changelog](../CHANGELOG.md#107)
 for release status. The [v1 baseline](protocol-v1.md) is frozen. Settings search shipped
 in Beta 23 and received live keyboard, scroll and jump checks on both apps on 2026-11-26.
 
@@ -164,7 +164,7 @@ allowed:
   Quick Settings tile or in the connection notification, after enabling "Send copied item notification"
   in Settings > Sharing > Clipboard (off by default).
 - In 1.0.6, **Send a fresh screenshot** can send a recent screenshot instead of the clipboard.
-  The development build uses a [separate notification action](user-guide.md#send-the-last-screen-capture-from-android)
+  Continoid 1.0.7 uses a [separate notification action](user-guide.md#send-the-last-screen-capture-from-android)
   for the latest accessible screenshot or recording. It checks the named Mac and sends the
   capture through Files. **Send copied item** is for the clipboard.
 - The optional "Background clipboard (advanced)" uses the same one-time ADB setup as
@@ -289,7 +289,7 @@ When a one-time code arrives by SMS, the Mac can show it as "Code 482913 from HD
   code to appear in the message as a whole token (or as digit groups of 3 or more, such as "482 913"), with 4 to 8
   letters or digits and a digit in every part; "5 min me" or a date such as 30-10-26 is refused.
   Otherwise, or after 2 seconds, the plain notification shows.
-- **Shortened SMS notifications (unreleased).** With both apps updated and code reading enabled, Android can include
+- **Shortened SMS notifications (1.0.7).** With both apps updated and code reading enabled, Android can include
   the expanded version of the same visible SMS for the Mac's code reader. It must match the visible start
   of the message, fit within 600 UTF-16 units and contain a likely code. The extra text stays out of the
   banner and notification history. Hidden texts still require the companion link.
@@ -363,7 +363,7 @@ the draft `sms_draft1` in `docs/protocol.md`; the permission and Play position i
   New message to a contact (searched on the phone) or a number. Group conversations are read only
   on the Mac. A message that looks like it has a one-time code offers Copy code, read with the
   engine chosen under Codes from messages.
-- **Drafts and send confirmation in development.** The Mac keeps drafts in memory for each phone and
+- **Drafts and send confirmation in 1.0.7.** The Mac keeps drafts in memory for each phone and
   recipient. A timeout or disconnect can leave a send unconfirmed. The Mac waits for a correlated
   status from the phone and asks before retrying. It matches each confirmed send to at most one
   sent or delivered history row.
@@ -394,7 +394,7 @@ in [sms-call-policy.md](sms-call-policy.md).
   and Shift-Option-Return starts a video call.
 - **Preferences.** In Mac Settings > Device > Calls window, choose the SIM, whether to include
   Mac contacts and how many recent calls to list (10, 20 or 50, default 20). The phone can
-  ask for confirmation before calling. The development Mac can choose its opening tab.
+  ask for confirmation before calling. The Mac app in 1.0.7 can choose its opening tab.
   **Phone contacts** pages through contacts on a compatible phone using the existing Contacts grant.
 - **Never silent on the phone.** Every call from a Mac opens the phone's call screen or waits for a
   tap on a notification, and is an entry in the activity stream. Emergency numbers are refused.
@@ -435,7 +435,7 @@ so no real keyboard or mouse was used. Screenshots are in PA `outputs/continoid/
 
 ### On-device code model
 
-The development Apple Intelligence reader on eligible Macs running macOS 26 or later checks for a
+The Apple Intelligence reader in 1.0.7 on eligible Macs running macOS 26 or later checks for a
 single clearly labelled code while the system model is ready or preparing. A bank message can include a payment amount,
 card ending, reference number and a “Do not share” warning alongside the OTP. Repeating the same
 code is fine. Two different active codes with clear labels leave the notification plain.
@@ -485,7 +485,7 @@ its terms are described below. Build with the macOS 26 SDK or later to include A
   after a download Continoid reads three synthetic messages once, so the one-time Metal shader
   compile (several seconds on a Mac's first run; macOS keeps the result) never delays a real code.
 - **Storage:** `~/Library/Application Support/com.continoid.app/Models/` (owner only, excluded
-  from backups). In the development build, each cold load checks the pinned size and SHA-256
+  from backups). In 1.0.7, each cold load checks the pinned size and SHA-256
   and passes the same checked file to the native reader.
 - **Licence:** the app code is AGPL-3.0-only. The model is a Model Derivative of Gemma, so it ships under
   the Gemma Terms of Use: `NOTICE` and `licences/` in the repository, the same texts in the app

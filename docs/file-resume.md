@@ -16,7 +16,7 @@ file is saved, as for any file.
 
 ## Waiting for a device
 
-**Send when back online** is an unreleased sender-side queue. It works before the first
+**Send when back online** is a sender-side queue in 1.0.7. It works before the first
 `files.offer` and adds no new wire message. A waiting item stays tied to its original peer for
 up to 24 hours. The sender checks the current session and grants before starting a transfer.
 Forgetting the peer or cancelling the waiting item retires it. If the app restarts after

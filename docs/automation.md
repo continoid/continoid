@@ -24,7 +24,7 @@ away (`links_open_draft1`)" and "Connection health".
   apps and Shortcuts a device may use, grant access to that device and review the action log.
   On Android, open the paired Mac's device page to run an allowed action.
 - **Open links from other devices right away** is under **Settings > Sharing > Links** on the Mac.
-- **Find device** and **Ping** are under **Settings > Device**. In the development build each
+- **Find device** and **Ping** are under **Settings > Device**. In 1.0.7 each
   switch controls which peers may make this device sound. A widget or tile that targets a Mac
   needs permission on that Mac, independently of the phone's incoming sound settings.
 

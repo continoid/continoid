@@ -65,7 +65,7 @@ Stable and Beta are the active update channels. As of 1.0.5, Nightly selections 
 1. Update `RELEASE_NOTES.md`, `CHANGELOG.md` and `EDITION_NEXT_VERSION` in `continoid-edition.properties`.
    The notes become the public GitHub release body, so keep checkout-only claims in the
    changelog until they are selected for the release. Match the requested version to
-   `EDITION_NEXT_VERSION` and the release notes heading. For example, verify the 1.0.7 draft with
+   `EDITION_NEXT_VERSION` and the release notes heading. For example, verify 1.0.7 with
    `python3 scripts/continoid/release_tools.py version stable --version 1.0.7 --notes-file RELEASE_NOTES.md`.
    Commit with DCO sign-off and wait for the `Build` workflow on `main` to pass.
 2. Create and push an annotated tag such as `v1.0.0` or `v1.0.0-beta.1` (or use `python3 scripts/continoid/cut-release.py beta --notes-file notes.md --push`).
