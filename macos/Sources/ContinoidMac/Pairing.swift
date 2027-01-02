@@ -703,7 +703,12 @@ final class PairingCoordinator: ObservableObject {
     /// Folders this Mac sends (Files 2.0); one item each in the phone's queue.
     private lazy var folders = FolderSender(host: self)
     /// Folders sent to this Mac, and downloads from the Phone files window (Files 2.0 browse).
-    private lazy var folderReceiver = FolderReceiver(host: self)
+    private lazy var folderReceiver: FolderReceiver = {
+        let receiver = FolderReceiver(host: self)
+        // Includes Quick Look downloads, which do not have a transfer row.
+        receiver.onFinished = { [weak self] _, _ in self?.recheckLanAfterTransfer() }
+        return receiver
+    }()
     /// Hashing in progress, per queued file, so Cancel stops it.
     private var filePreparationCancellations: [String: FileCancellationToken] = [:]
     private var fileTransferWindow: FileTransferWindowController?
@@ -5148,6 +5153,7 @@ final class PairingCoordinator: ObservableObject {
         pruneTransferHistory()
         fileTransferActive = fileTransfers.values.contains(where: { $0.active })
         if active { armTransferStallTimer() }
+        else if previous?.active == true { recheckLanAfterTransfer() }
     }
 
     private func armTransferStallTimer() {
@@ -5243,6 +5249,7 @@ final class PairingCoordinator: ObservableObject {
         )
         pruneTransferHistory()
         fileTransferActive = fileTransfers.values.contains(where: { $0.active })
+        if transfer.active { recheckLanAfterTransfer() }
     }
 
     private func pruneTransferHistory() {
@@ -5863,6 +5870,12 @@ final class PairingCoordinator: ObservableObject {
                                       speedTest: speedTest.isRunning(with: id))
     }
 
+    /// Re-evaluate fresh addresses and all remaining transfers after completion or cancellation
+    /// has drained the queue. Keep the scheduler's backoff and session admission checks.
+    private func recheckLanAfterTransfer() {
+        if lanUpgrade.waitingForTransfer { scheduleLanUpgradeCheck() }
+    }
+
     /// Looks for LAN upgrades on the next main-queue turn (several events often come together).
     private func scheduleLanUpgradeCheck() {
         guard !lanUpgradeCheckQueued else { return }
@@ -6024,6 +6037,25 @@ final class PairingCoordinator: ObservableObject {
         ConnectDisplay(available: connect.available, controlConfigured: ConnectAnywhere.controlURL != nil,
                        running: connect.running, presence: connect.presence.rawValue, relayOnly: ConnectAnywhere.relayOnly,
                        debug: ConnectAnywhere.debugEnabled, controlURL: ConnectAnywhere.controlURL ?? "")
+    }
+
+    /// Opening the menu after a missed heartbeat can reveal a dead Wi-Fi link sooner.
+    /// Only the same idle, direct session may be closed, never its replacement.
+    func checkSelectedLANConnection() {
+        guard let current = session, current.heartbeatSupported, tier(of: current) == .lan,
+              clock.now.timeIntervalSince(current.lastReceivedAt) >= ReconnectPolicy.heartbeatInterval else { return }
+        let last = current.lastReceivedAt
+        current.panelProbe.start(clock: clock, stillSilent: { [weak self, weak current] in
+            guard let self, let current, !current.ended, self.session === current,
+                  current.lastReceivedAt == last else { return false }
+            return !self.hasActiveTransfer(current.remoteDeviceID)
+        }, ping: { [weak current] in
+            guard let current else { return }
+            current.send(PairingMessage(kind: "heartbeat.ping", sessionId: current.id, messageId: UUID().uuidString.lowercased()))
+        }, timeout: { [weak current] in
+            current?.dropReason = "heartbeat_timeout"
+            current?.close()
+        })
     }
 
     private func scheduleHeartbeat(for current: Session) {
@@ -7592,6 +7624,7 @@ extension PairingCoordinator: FolderSenderHost {
     func folderEnded(_ id: String) {
         if let phoneID = transferDevices[id] { refreshPhoneFreeSpace(phoneID) }
         finishQueuedFile(id)
+        recheckLanAfterTransfer()
     }
 
     func folderStatus(_ text: String) {
@@ -7865,6 +7898,7 @@ final class Session {
     let createdAt = Date()
     var connectionTimeout: DispatchWorkItem?
     var heartbeat: DispatchWorkItem?
+    let panelProbe = LANResponseProbe()
     var lastReceivedAt = Date()
     var heartbeatSupported = false
     /// Connect anywhere: the QUIC tunnel this session runs on (nil for today's TCP).

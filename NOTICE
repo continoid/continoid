@@ -14,7 +14,7 @@ it: people who use it over a network are entitled to its source.
 Portions of Continoid include code derived from Bridgey (MIT License, Copyright (c) 2026 Bridgey
 contributors). That permission notice is preserved in licences/BRIDGEY-MIT-LICENSE.txt and applies
 solely to the portions received under it; it does not loosen the AGPL-3.0-only terms for Continoid
-as a whole. The playback refresh, media expiry changes also draw on
+as a whole. The playback refresh, media expiry, LAN recovery changes also draw on
 singeol/bridgey v0.7.0 (e4fb3c6) under that same MIT notice.
 
 On-device code model (Codes from messages > On this Mac)

@@ -121,7 +121,7 @@ enum LanUpgradePolicy {
     /// ...and after this many failures on the same network, this long, until the network changes.
     static let failuresBeforeSlow = 3
     static let slowInterval: TimeInterval = 300
-    /// While only a transfer holds an upgrade back, how often to look again, so the dial follows the transfer's end.
+    /// Fallback for activity without an end notification, including clipboard and speed tests.
     static let transferRecheck: TimeInterval = 2
     /// An upgrade dial that has not ended by then counts as failed (connect and pairing timeouts end it well before).
     static let dialGiveUp: TimeInterval = 60
@@ -157,7 +157,7 @@ final class LanUpgradeScheduler {
         var nextAt: Date?
         var dialStartedAt: Date?
         var eligible = false
-        var skipReported = false
+        var waitingForTransfer = false
     }
 
     private var states: [String: State] = [:]
@@ -174,6 +174,8 @@ final class LanUpgradeScheduler {
     }
 
     func isDialing(_ id: String) -> Bool { states[id]?.dialStartedAt != nil }
+
+    var waitingForTransfer: Bool { states.values.contains { $0.waitingForTransfer } }
 
     /// Which dials to start now (and transfers to report), and when to look again (nil: on the next event).
     func evaluate(_ candidates: [LanUpgradeCandidate], now: Date) -> (decisions: [LanUpgradeDecision], wakeAt: Date?) {
@@ -208,11 +210,11 @@ final class LanUpgradeScheduler {
             state.eligible = eligible
             if candidate.activeTransfer && !candidate.addresses.isEmpty {
                 // Reported once per transfer.
-                if !state.skipReported { decisions.append(.skippedTransfer(deviceID: id)) }
-                state.skipReported = true
+                if !state.waitingForTransfer { decisions.append(.skippedTransfer(deviceID: id)) }
+                state.waitingForTransfer = true
                 wakeAt(now.addingTimeInterval(LanUpgradePolicy.transferRecheck))
             } else {
-                state.skipReported = false
+                state.waitingForTransfer = false
             }
             guard eligible else {
                 states[id] = state

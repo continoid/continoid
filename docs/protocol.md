@@ -28,6 +28,12 @@ heartbeat intervals (15 s; 40 s on a tunnel): then the new socket wins,
 whichever side dialled it, because the other end has evidently dropped the old
 one. Values and trade-offs: `docs/reconnect-reliability.md`.
 
+Opening the Mac menu checks the selected local network session after 10 seconds
+of silence if it has already exchanged heartbeats. The Mac sends a ping, retries
+after two seconds and waits another six seconds before closing a silent connection.
+Any received traffic, an active transfer or a changed session cancels that check.
+USB, tunnel and non-LAN sockets keep their usual heartbeat deadlines.
+
 Payload encryption is application-layer protection, not TLS. Routing headers
 and some acknowledgements remain outside the encrypted payload; traffic
 metadata is visible. Replay caches are bounded and session-local, not persistent.
@@ -2245,7 +2251,9 @@ seen at by Bonjour or NSD on this network now, or a `lan` address from its `conn
 this device's current subnets. The dial is an ordinary reconnect (same handshake and checks, no prompt).
 At most one such dial is in flight per device; one goes at once when the session comes up, discovery or
 the network changes or a transfer ends, then every 30 s, and after 3 failures on one network every
-5 minutes until the network changes. None goes while a transfer runs. `connect.addresses` never lists a
+5 minutes until the network changes. None goes while a transfer runs. When waiting
+for a transfer, the Mac rechecks on file and folder completion or cancellation and
+keeps a two-second timer for other activity. `connect.addresses` never lists a
 virtual interface's address (bridges, vmnet, utun, docker, OrbStack's 192.168.139.0/24 and
 192.168.215.0/24). Diagnostics log each dial as `transport` / `lan_upgrade` with outcome `dial`, `won`,
 `failed` or `skipped_transfer`; `duplicate_replaced` and `duplicate_closed` carry detail `tier` or

@@ -188,6 +188,7 @@ enum MenuBarHost {
         controller.onWillOpen = { pairing.activity.prune() }
         controller.onDidOpen = { [weak controller] in
             pairing.refreshNotificationAuthorization()
+            pairing.checkSelectedLANConnection()
             controller?.presentation.refreshClipboard()
         }
         controller.isIconHidden = settings.menuBarIconHidden

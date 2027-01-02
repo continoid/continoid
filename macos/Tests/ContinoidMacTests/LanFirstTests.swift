@@ -85,9 +85,24 @@ final class LanFirstTests: XCTestCase {
         let scheduler = LanUpgradeScheduler()
         let held = scheduler.evaluate([candidate(transfer: true)], now: start)
         XCTAssertEqual(held.decisions, [.skippedTransfer(deviceID: "mac")])
+        XCTAssertTrue(scheduler.waitingForTransfer)
         XCTAssertEqual(held.wakeAt, start.addingTimeInterval(LanUpgradePolicy.transferRecheck), "looks again soon")
         XCTAssertEqual(scheduler.evaluate([candidate(transfer: true)], now: start.addingTimeInterval(2)).decisions, [], "reported once")
         XCTAssertEqual(scheduler.evaluate([candidate()], now: start.addingTimeInterval(4)).decisions, [.dial(deviceID: "mac", address: lan)])
+        XCTAssertFalse(scheduler.waitingForTransfer)
+    }
+
+    func testTransferEndRechecksOnlyEligiblePeersUsingCurrentAddresses() {
+        let scheduler = LanUpgradeScheduler()
+        _ = scheduler.evaluate([candidate(transfer: true, id: "a"), candidate(transfer: true, id: "b")], now: start)
+        XCTAssertTrue(scheduler.waitingForTransfer)
+        let early = start.addingTimeInterval(0.1)
+        let plan = scheduler.evaluate([candidate(addresses: [learned], id: "a"), candidate(transfer: true, id: "b")], now: early)
+        XCTAssertEqual(plan.decisions, [.dial(deviceID: "a", address: learned)])
+        XCTAssertTrue(scheduler.waitingForTransfer)
+        let gone = scheduler.evaluate([candidate(addresses: [], id: "b")], now: early)
+        XCTAssertTrue(gone.decisions.isEmpty)
+        XCTAssertFalse(scheduler.waitingForTransfer)
     }
 
     func testBacksOffEvery30SecondsThenEvery5MinutesUntilTheNetworkChanges() {

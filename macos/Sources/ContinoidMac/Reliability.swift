@@ -3,6 +3,31 @@ import Network
 
 let maximumTransferHistory = 20
 
+/// Check an apparently silent LAN session when the menu opens. One late packet or a
+/// transfer starting during either wait leaves the regular heartbeat in charge.
+final class LANResponseProbe {
+    private var pending: ScheduledTask?
+
+    func start(clock: ReconnectClock, stillSilent: @escaping () -> Bool, ping: @escaping () -> Void,
+               timeout: @escaping () -> Void) {
+        guard pending == nil, stillSilent() else { return }
+        let start = clock.now
+        ping()
+        pending = clock.schedule(after: 2) { [weak self] in
+            guard let self else { return }
+            guard stillSilent() else { self.pending = nil; return }
+            ping()
+            self.pending = clock.schedule(after: 6) { [weak self] in
+                guard let self else { return }
+                self.pending = nil
+                // A suspended Mac can deliver both timers late. Leave wake recovery to the network monitor.
+                guard clock.now.timeIntervalSince(start) <= ReconnectPolicy.heartbeatInterval, stillSilent() else { return }
+                timeout()
+            }
+        }
+    }
+}
+
 func heartbeatExpired(
     supported: Bool,
     lastReceivedAt: Date,

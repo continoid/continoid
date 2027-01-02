@@ -4,6 +4,39 @@ import XCTest
 @testable import ContinoidMac
 
 final class ReliabilityTests: XCTestCase {
+    func testPanelProbeDoesNotExtendTheDeadlineOnRepeatedOpens() {
+        let clock = ManualClock()
+        let probe = LANResponseProbe()
+        var pings = 0, timeouts = 0
+        func open() {
+            probe.start(clock: clock, stillSilent: { true }, ping: { pings += 1 }, timeout: { timeouts += 1 })
+        }
+        open()
+        clock.advance(by: 1)
+        open()
+        XCTAssertEqual(pings, 1)
+        clock.advance(by: 1)
+        XCTAssertEqual(pings, 2)
+        open()
+        clock.advance(by: 6)
+        XCTAssertEqual(pings, 2)
+        XCTAssertEqual(timeouts, 1)
+    }
+
+    func testPanelProbeStopsWhenBusyReplacedOrResponsiveDuringEitherWait() {
+        for time in [0.0, 1, 4] {
+            let clock = ManualClock()
+            let probe = LANResponseProbe()
+            var eligible = time > 0
+            var pings = 0
+            probe.start(clock: clock, stillSilent: { eligible }, ping: { pings += 1 }, timeout: { XCTFail("Unexpected close") })
+            clock.advance(by: time)
+            eligible = false
+            clock.advance(by: 10)
+            XCTAssertEqual(pings, time == 0 ? 0 : time < 2 ? 1 : 2)
+        }
+    }
+
     func testMalformedAndOversizedFramesAreRejected() throws {
         XCTAssertThrowsError(try decodeProtocolMessage(Data("{}".utf8)))
         XCTAssertThrowsError(try decodeProtocolMessage(Data(repeating: 0x78, count: maximumProtocolFrameBytes + 1)))
