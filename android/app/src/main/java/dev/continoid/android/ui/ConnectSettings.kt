@@ -9,6 +9,7 @@ import dev.continoid.android.connect.ConnectRoute
 @Composable
 fun connectRouteLabel(route: ConnectRoute): String = when (route.route) {
     "usb" -> stringResource(R.string.route_usb)
+    "bluetooth" -> stringResource(R.string.route_bluetooth)
     "lan" -> stringResource(R.string.ring_same_wifi)
     "vpn" -> stringResource(if (route.vpn == "tailscale") R.string.route_tailscale else R.string.route_private_network)
     "direct" -> stringResource(R.string.route_direct)

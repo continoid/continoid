@@ -192,6 +192,10 @@ internal class ProtocolStreamReader(
 ) {
     private var bodyBuffer = ByteArray(0)
     @Volatile var binaryAllowed = false
+    @Volatile var channel: PrivateFrames? = null
+
+    private fun completeBody(body: ByteArray): ProtocolFrame =
+        channel?.open(body, pendingSize, binaryAllowed, maxJsonBytes) ?: ProtocolFrame.Binary(pendingKind, body, pendingSize)
     private var buffer = ByteArray(256 * 1024)
     private var start = 0
     private var end = 0
@@ -213,7 +217,7 @@ internal class ProtocolStreamReader(
                 pendingFilled += take
                 if (pendingFilled == pendingSize) {
                     pendingBody = null
-                    return ProtocolFrame.Binary(pendingKind, body, pendingSize)
+                    return completeBody(body)
                 }
                 if (ended) throw EOFException("stream ended inside a frame")
                 if (start == end) {
@@ -226,16 +230,23 @@ internal class ProtocolStreamReader(
                 pendingFilled += count
                 if (pendingFilled == pendingSize) {
                     pendingBody = null
-                    return ProtocolFrame.Binary(pendingKind, body, pendingSize)
+                    return completeBody(body)
                 }
                 continue
             }
             if (end > start) {
-                if (binaryAllowed && buffer[start] == FastFrame.MARKER) {
+                val encrypted = channel != null
+                if (encrypted && buffer[start] != PrivateFrames.MARKER) throw java.net.ProtocolException("Expected private frame")
+                if (encrypted || (binaryAllowed && buffer[start] == FastFrame.MARKER)) {
                     if (end - start >= FastFrame.HEADER_BYTES) {
                         val kind = buffer[start + 1].toInt() and 0xFF
                         val length = ByteBuffer.wrap(buffer, start + 2, 4).int
-                        if (length < 1 || length > FastFrame.MAXIMUM_BODY) throw ProtocolFrameTooLargeException()
+                        if (encrypted) {
+                            val limit = if (binaryAllowed) FastFrame.MAXIMUM_BODY + FastFrame.HEADER_BYTES else maxJsonBytes
+                            if (kind != 0 || length <= PrivateFrames.OVERHEAD || length > limit + PrivateFrames.OVERHEAD) {
+                                throw java.net.ProtocolException("Invalid private frame header")
+                            }
+                        } else if (length < 1 || length > FastFrame.MAXIMUM_BODY) throw ProtocolFrameTooLargeException()
                         start += FastFrame.HEADER_BYTES
                         searched = 0
                         pendingKind = kind
@@ -266,6 +277,7 @@ internal class ProtocolStreamReader(
                 }
             }
             if (ended) {
+                if (end > start && channel != null) throw EOFException("Partial private frame")
                 if (end > start && !(binaryAllowed && buffer[start] == FastFrame.MARKER)) {
                     val frame = decode(start, end)
                     start = end

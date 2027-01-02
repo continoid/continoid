@@ -189,7 +189,7 @@ macOS permissions that matter, and when they are asked:
 
 - **Local network:** needed for discovery and connections.
 - **Notifications:** only when Android notification display is on.
-- **Bluetooth:** only when linking a phone for codes.
+- **Bluetooth** is used for optional Bluetooth LE pairing with Android 12 or later and linking a phone for codes.
 - **Accessibility:** only when remote control is on and a phone is allowed. Whether macOS keeps the
   grant after an update of an ad-hoc signed build is not tested (see
   [testing-remote-input.md](testing-remote-input.md)).

@@ -1736,6 +1736,7 @@ private fun ContinoidApp(
             onDismiss = { pairDialog = false },
             usbPeer = usbPeer?.takeUnless { id -> connections.any { it.deviceId == id } },
             onPairUsb = { id -> pairDialog = false; pairing.pairUsb(id) },
+            onPairBluetooth = { pairDialog = false; pairing.pairBluetooth() },
             onInvite = {
                 pairDialog = false
                 inviteDialog = ""
@@ -1936,6 +1937,23 @@ private fun TailnetAddressRow(onPair: (String) -> Unit) {
     }
 }
 
+@androidx.annotation.RequiresApi(31)
+@Composable
+private fun BluetoothPairButton(start: () -> Unit) {
+    val context = LocalContext.current
+    if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) return
+    val permissions = arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+    fun granted() = permissions.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (granted()) start()
+        else android.widget.Toast.makeText(context, R.string.pair_ble_permission, android.widget.Toast.LENGTH_LONG).show()
+    }
+    androidx.compose.material3.TextButton(onClick = { if (granted()) start() else request.launch(permissions) }) {
+        Text(stringResource(R.string.pair_ble))
+    }
+    Text(stringResource(R.string.pair_ble_help), style = ContinoidType.bodyText, color = ContinoidTheme.colors.onSurfaceVariant)
+}
+
 /** Add: devices on this Wi-Fi, to pair or reconnect. */
 @Composable
 internal fun PairDialog(
@@ -1960,6 +1978,7 @@ internal fun PairDialog(
     initiallyShowAddress: Boolean = false,
     usbPeer: String? = null,
     onPairUsb: (String) -> Unit = {},
+    onPairBluetooth: (() -> Unit)? = null,
 ) {
     var showAddress by rememberSaveable { mutableStateOf(initiallyShowAddress) }
     val colors = ContinoidTheme.colors
@@ -1980,6 +1999,9 @@ internal fun PairDialog(
             ) {
                 Text(stringResource(R.string.pair_body), style = ContinoidType.bodyText, color = colors.onSurfaceVariant)
                 PairingReadyCard(request, armedSeconds, onAllow, onNotNow, onStop, Modifier.padding(top = 4.dp))
+                if (Build.VERSION.SDK_INT >= 31 && onPairBluetooth != null) {
+                    BluetoothPairButton(onPairBluetooth)
+                }
                 if (usbPeer != null) {
                     androidx.compose.material3.TextButton(onClick = { onPairUsb(usbPeer) }) {
                         Text(stringResource(R.string.pair_usb_mac))

@@ -2385,3 +2385,7 @@
 "sms.retry.confirm.send" = "Send again";
 "sms.retry.confirm.body" = "Your phone may have already sent this message. Sending again could deliver a duplicate.";
 "sms.reply.unconfirmed" = "Your phone may have sent this reply. Check the conversation before sending it again.";
+"pairing.ble.start" = "Pair over Bluetooth LE";
+"pairing.ble.stop" = "Stop Bluetooth pairing";
+"pairing.ble.waiting" = "Choose Bluetooth LE in Add device on your phone within 90 seconds.";
+"pairing.ble.failed" = "No Bluetooth connection. Check Bluetooth access and try again.";

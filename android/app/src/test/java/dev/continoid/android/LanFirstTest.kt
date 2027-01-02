@@ -31,7 +31,7 @@ class LanFirstTest {
         assertEquals(SessionTier.SOCKET, sessionTier(tunnel = false, remoteAddress = null))
         // A tunnel is tier 0 whatever its route or its loopback bridge says.
         assertEquals(SessionTier.TUNNEL, sessionTier(tunnel = true, remoteAddress = "127.0.0.1"))
-        assertEquals(listOf(0, 1, 2), listOf(SessionTier.TUNNEL, SessionTier.SOCKET, SessionTier.LAN).map { it.rank })
+        assertEquals(listOf(0, 1, 2, 3, 4), listOf(SessionTier.TUNNEL, SessionTier.SOCKET, SessionTier.BLUETOOTH, SessionTier.LAN, SessionTier.USB).map { it.rank })
     }
 
     @Test fun virtualInterfaceRangesAreNeverAdvertised() {
@@ -79,6 +79,11 @@ class LanFirstTest {
             newLower: Boolean = false, oldLower: Boolean = true, remembered: Boolean = false,
         ) = duplicateVerdict(stale, key, remembered, transfer, new, old, newLower, oldLower)
 
+        // Bluetooth endpoints know their route before features arrive.
+        assertEquals(DuplicateVerdict.TIER_NEW, verdict(key = false, new = SessionTier.BLUETOOTH, old = SessionTier.TUNNEL))
+        assertEquals(DuplicateVerdict.TIER_EXISTING, verdict(key = false, new = SessionTier.BLUETOOTH, old = SessionTier.LAN))
+        assertEquals(DuplicateVerdict.TRANSFER, verdict(key = false, transfer = true, old = SessionTier.BLUETOOTH))
+        assertEquals(DuplicateVerdict.TIER_NEW, verdict(key = false, old = SessionTier.BLUETOOTH))
         // 1. Stale beats everything, a transfer and the tiers included.
         assertEquals(DuplicateVerdict.STALE, verdict(stale = true, transfer = true, new = SessionTier.TUNNEL, old = SessionTier.LAN))
         assertEquals(DuplicateVerdict.STALE, verdict(stale = true, key = false))

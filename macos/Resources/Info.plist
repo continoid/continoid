@@ -25,7 +25,7 @@
     <key>NSAudioCaptureUsageDescription</key>
     <string>Continoid temporarily processes supported music players' audio in memory to keep them quiet during calls. Nothing is recorded or sent.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>Continoid uses Bluetooth only while you link your phone, so Android can show Continoid the codes in your text messages. Nothing connects over Bluetooth.</string>
+    <string>Continoid uses Bluetooth when you choose to connect a nearby phone or link it for text message codes.</string>
     <key>NSContactsUsageDescription</key>
     <string>Continoid shows contacts saved on this Mac in the Calls window, so you can call them through your paired phone. Names and numbers stay on this Mac.</string>
     <key>NSBonjourServices</key>

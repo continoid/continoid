@@ -227,6 +227,7 @@ fun dropReasonText(token: String): String = when (token) {
 fun routeText(route: RouteClass): String = stringResource(
     when (route) {
         RouteClass.USB -> R.string.route_usb
+        RouteClass.BLUETOOTH -> R.string.route_bluetooth
         RouteClass.SAME_NETWORK -> R.string.health_route_same
         RouteClass.PRIVATE_NETWORK -> R.string.health_route_private
         RouteClass.DIRECT -> R.string.health_route_direct

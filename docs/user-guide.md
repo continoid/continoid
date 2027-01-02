@@ -72,7 +72,10 @@ before you run the other on a Mac.
 
 ## Pair a phone and a Mac
 
-Keep both on the same Wi-Fi or [connect over USB](#connect-over-usb). Open Continoid on both.
+Open Continoid on both devices. Use the same Wi-Fi, [USB](#connect-over-usb)
+or [Bluetooth LE](#pair-over-bluetooth-le). Nearby devices initially appear
+under generic names such as **Mac · 6a7b**. These names change every 15
+minutes. After pairing, you see the saved device name.
 
 1. On the Mac, the menu-bar panel lists nearby phones. On the phone, open **Settings > Devices > Pair a new
    device** (or tap **Add** on the home screen).
@@ -82,6 +85,17 @@ Keep both on the same Wi-Fi or [connect over USB](#connect-over-usb). Open Conti
 
 After this the devices reconnect on their own. To stop trusting a device, open it and choose
 **Forget** (it must be forgotten on both sides to be gone everywhere).
+
+### Pair over Bluetooth LE
+
+1. In **Add device** on the Mac, choose **Pair over Bluetooth LE**.
+2. Within 90 seconds, tap **Add** on Android 12 or later and choose **Pair over
+   Bluetooth LE**. Allow Nearby devices access and follow any system pairing prompts.
+3. Compare the six-digit Continoid codes. Confirm only when they match.
+
+Bluetooth is useful when Wi-Fi and USB are unavailable. It is slower for files
+and screen sharing is disabled. Continoid prefers USB or a direct LAN connection
+when available. Start Bluetooth pairing again to reconnect over Bluetooth.
 
 ### Pair by scanning a QR code
 
@@ -542,11 +556,12 @@ What the optional permissions are for:
 | Do Not Disturb access | Following Mac Focus or changing quiet mode from a Mac |
 | Battery optimisation | Staying connected while the phone sleeps |
 | Install unknown apps | Installing Continoid's own updates |
+| Nearby devices (Android 12+) | Connecting through Bluetooth LE |
 | Companion link (Bluetooth dialog) | Android 15+ code access |
 | Logs (ADB only) | The optional "Background clipboard (advanced)" |
 
 On the Mac, Local Network allows discovery and connections. Notifications allows phone alerts
-and Bluetooth supports linking for codes. Optional features can ask for Contacts (Mac contacts
+and Bluetooth supports nearby pairing and linking for codes. Optional features can ask for Contacts (Mac contacts
 in Calls), Accessibility (remote input), Screen Recording (sharing or extending the Mac display)
 and Automation (supported players or sending the current browser tab).
 

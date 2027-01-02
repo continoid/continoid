@@ -71,6 +71,62 @@ final class SessionSocketTests: XCTestCase {
         XCTAssertEqual(sockets(to: port), 0, "the ended session still holds its socket")
     }
 
+    /// The clear answer and the first encrypted record may arrive in one TCP read.
+    /// Exercise the session queue and the actual outbound encoder in both wire modes.
+    func testHandshakeSwitchAndLegacySocket() throws {
+        for version in [2, 3] {
+            let (server, port) = listener()
+            defer { Darwin.close(server) }
+            let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+            let session = Session(connection: connection, peerName: "Test phone")
+            defer { session.close() }
+            let key = Data(repeating: 7, count: 32)
+            let remote = PrivateFrames(key: key, initiator: false)
+            let sent = expectation(description: "confirmation sent over protocol \(version)")
+            var received: [String] = []
+            session.onMessage = { [weak session] message in
+                guard let session else { return }
+                received.append(message.kind)
+                if message.kind == "pairing.answer" {
+                    if message.protocolVersion == PrivateFrames.version {
+                        session.channel = PrivateFrames(key: key, initiator: true)
+                    }
+                } else {
+                    session.send(PairingMessage(kind: "pairing.confirm", sessionId: "test")) { ok in
+                        XCTAssertTrue(ok)
+                        sent.fulfill()
+                    }
+                }
+            }
+            connection.stateUpdateHandler = { [weak session] state in
+                if case .ready = state { session?.receive() }
+            }
+            connection.start(queue: .main)
+            let client = Darwin.accept(server, nil, nil)
+            XCTAssertGreaterThanOrEqual(client, 0)
+            defer { Darwin.close(client) }
+            var deadline = timeval(tv_sec: 2, tv_usec: 0)
+            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &deadline, socklen_t(MemoryLayout<timeval>.size))
+            var batch = Data("{\"kind\":\"pairing.answer\",\"sessionId\":\"test\",\"protocolVersion\":\(version)}\n".utf8)
+            let confirm = Data("{\"kind\":\"pairing.confirm\",\"sessionId\":\"test\"}".utf8)
+            batch.append(version == 3 ? try remote.seal(confirm) : confirm + Data([10]))
+            XCTAssertEqual(batch.withUnsafeBytes { Darwin.write(client, $0.baseAddress, $0.count) }, batch.count)
+            wait(for: [sent], timeout: 5)
+            XCTAssertEqual(received, ["pairing.answer", "pairing.confirm"])
+            var reader = ProtocolFrameReader()
+            if version == 3 { reader.channel = remote }
+            var reply: PairingMessage?
+            while reply == nil {
+                var buffer = [UInt8](repeating: 0, count: 31)
+                let n = Darwin.read(client, &buffer, 31)
+                guard n > 0 else { return XCTFail("No confirmation") }
+                reader.append(Data(buffer.prefix(n)))
+                reply = try reader.next()
+            }
+            XCTAssertEqual(reply?.kind, "pairing.confirm")
+        }
+    }
+
     func testAPeerThatClosesLeavesNoSocketBehind() {
         peerEnds(reset: false, expectedReason: "closed_by_peer")
     }

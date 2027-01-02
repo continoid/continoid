@@ -6,7 +6,7 @@ import Foundation
  * from notification readers it does not trust. An app with a Companion Device Manager association is
  * trusted. To create one, the phone asks this Mac to advertise a one-off Bluetooth LE service UUID for
  * a minute; the phone's system dialog finds it, the user taps Allow, and the association exists.
- * Nothing ever connects over Bluetooth; the advertisement only lets the phone's dialog find this Mac.
+ * This advertisement only lets the phone's dialog find this Mac.
  */
 
 /// Why advertising could not start, as sent back to the phone.

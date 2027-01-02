@@ -34,10 +34,39 @@ after two seconds and waits another six seconds before closing a silent connecti
 Any received traffic, an active transfer or a changed session cancels that check.
 USB, tunnel and non-LAN sockets keep their usual heartbeat deadlines.
 
-Payload encryption is application-layer protection, not TLS. Routing headers
-and some acknowledgements remain outside the encrypted payload; traffic
-metadata is visible. Replay caches are bounded and session-local, not persistent.
-The future transport design must not be advertised as an implemented guarantee.
+### Private frames (native protocol 3)
+
+When both offer and answer advertise `protocolVersion` >= 3, keep the v2 key
+exchange, commitment, signed identities, envelope authentication and features.
+Immediately after the clear answer (or clear reveal for committed pairing), wrap
+every message including confirmation. Protocol 2 peers keep their old framing
+with visible routing headers. Remember the highest authenticated version per
+trusted device until forgotten. The initial exchange, addresses, traffic sizes
+and timing remain observable. Clear pairing messages use generic names.
+The real display name follows authentication through `device.name`. The initial
+device IDs remain visible for compatibility. For local sessions the signature
+transcript starts with `continoid-auth-v3` instead of `continoid-auth-v1`.
+Tunnels keep their existing exporter-bound signature transcript.
+
+Each record is C3 00, a four-byte big-endian body length and AES-256-GCM
+combined data (12-byte nonce, ciphertext, 16-byte tag). Derive each directional
+key with HMAC-SHA256 keyed by the ephemeral session key over the UTF-8 string
+`continoid-frame-v3/initiator` or `continoid-frame-v3/responder` (sender role).
+Plaintext is one UTF-8 JSON message without LF or one complete negotiated B1
+binary frame. Existing size limits apply before encryption. Reject clear,
+oversized, malformed or unauthenticated records once switched.
+
+### Bluetooth LE
+
+The Mac offers an encrypted LE L2CAP credit-based channel for up to 90 seconds
+on explicit request. It advertises a service UUID with prefix
+`c4a84c19-1467-43a0-8cb3-803c710d` and the dynamic PSM as four hex digits.
+Android 12+ scans for up to 20 seconds, opens the secure channel, and initiates
+a committed protocol 3 pairing. Always compare the codes. No LAN pairing
+window is opened by the Mac Bluetooth button. The pairing advertisement
+stops after one connection, cancellation or timeout. Screen sharing, fast
+binary transfers and parallel sends stay off on this route. USB and LAN
+take priority over Bluetooth and an active file transfer defers a switch.
 
 ## Discovery
 
@@ -822,7 +851,7 @@ is trusted. After `codes.advertise_result` with `ok: true`, the phone calls
 `CompanionDeviceManager.associate` with a single-device `BluetoothLeDeviceFilter` for that service
 UUID. Android shows its own dialog; when the person allows it, the phone reconnects its notification
 listener (Android decides trust when a listener connects) and sends `codes.advertise_stop` with
-`linked: true`. Nothing ever connects over Bluetooth. A Mac that receives `codes.advertise` while
+`linked: true`. This particular advertisement carries no connection. A Mac that receives `codes.advertise` while
 notifications are off for that phone ignores it, and the phone gives up after 45 seconds. The
 one-time fallback is `adb shell cmd appops set --user 0 <package> RECEIVE_SENSITIVE_NOTIFICATIONS allow`.
 
@@ -2193,12 +2222,12 @@ carry QUIC, never plain TCP:
   has no pin and relies on the signatures below.
 - STUN, TURN and QUIC share one socket, told apart by the first byte (RFC 9443), so QUIC does not
   grease the fixed bit.
-- Stream 0, the first client-initiated bidirectional stream, carries the newline JSON session of this
-  document unchanged, with its 65,536-byte frame limit. The core copies the stream's bytes without
+- Stream 0, the first client-initiated bidirectional stream, carries the native session, including
+  private frames on protocol 3. The 65,536-byte JSON limit applies before wrapping. The core copies the stream's bytes without
   looking at them, so binary frames of fast transfers (`files_fast_draft1`, up to about 1 MiB each)
   travel inside it too; the limit is for JSON frames. The QUIC client sends `pairing.offer`.
-- **Channel binding.** On a tunnel, `pairing.confirm` signs this transcript instead of
-  `continoid-auth-v1` (NUL-separated, initiator = the side that sent `pairing.offer`):
+- **Channel binding.** On a tunnel, `pairing.confirm` uses this exporter-bound transcript
+  (NUL-separated, initiator = the side that sent `pairing.offer`):
 
   ```text
   "continoid-auth-v2" \0 sessionId \0 initiatorDeviceId \0 responderDeviceId
@@ -2229,14 +2258,16 @@ Each session has a tier that both ends work out alike:
 
 | Tier | Session |
 | --- | --- |
-| 2 `lan` | A socket session (not a tunnel) whose remote address is private: IPv4 10/8, 172.16/12, 192.168/16, 169.254/16; IPv6 fe80::/10 and fc00::/7 except Tailscale's fd7a:115c:a1e0::/48; loopback. IPv4-mapped IPv6 counts as its IPv4. |
+| 4 `usb` | An Android Open Accessory bridge. |
+| 3 `lan` | A direct socket to an IPv4 address in 10/8, 172.16/12, 192.168/16 or 169.254/16, IPv6 fe80::/10 or fc00::/7 except Tailscale's fd7a:115c:a1e0::/48, or loopback. IPv4-mapped IPv6 counts as its IPv4. |
+| 2 `bluetooth` | A secure Bluetooth LE L2CAP connection. |
 | 1 `socket` | Any other socket session: Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), other VPNs, public addresses. |
 | 0 `tunnel` | A session on a Connect anywhere tunnel, whatever its route label (the two ends can label one tunnel differently). |
 
 When a session authenticates for a device that already has one, in this order:
 
 1. The live session is stale (silent 15 s, 40 s on a tunnel): the new one wins.
-2. The live session's peer did not advertise `lan_first_draft1` and is not remembered (below): the rule above (lower dialler).
+2. If the tiers differ and either route is USB or Bluetooth, both devices know the transport. Continue to step 3. Otherwise a peer that has neither advertised `lan_first_draft1` nor been remembered uses the lower dialler rule.
 3. The live session has an active transfer: the new one closes quietly, whatever its tier.
 4. The higher tier wins; equal tiers fall back to the lower dialler.
 
@@ -2255,7 +2286,7 @@ An active transfer is, with that peer: a file transfer offered and not finished,
 received (Phone files downloads included), a clipboard push or paste fetch, or a speed test. Files and
 folders still in a queue do not count, since the peer has not heard of them.
 
-A device connected below tier 2 whose peer advertised the key keeps trying its LAN address: one it is
+A device connected below tier 3 whose peer advertised the key keeps trying its LAN address: one it is
 seen at by Bonjour or NSD on this network now, or a `lan` address from its `connect.addresses` on one of
 this device's current subnets. The dial is an ordinary reconnect (same handshake and checks, no prompt).
 At most one such dial is in flight per device; one goes at once when the session comes up, discovery or

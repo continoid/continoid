@@ -761,7 +761,7 @@
     <string name="codes_access_hidden">Code access: hidden by Android</string>
     <string name="codes_access_not_linked">Code access: not linked</string>
     <string name="codes_link">Link this device to the Mac</string>
-    <string name="codes_link_detail">One Android dialog, once. Nothing connects over Bluetooth.</string>
+    <string name="codes_link_detail">A one-time Android dialog uses Bluetooth to find your Mac.</string>
     <string name="codes_link_asking">Asking the Mac…</string>
     <string name="codes_link_searching">Choose the Mac in Android\'s dialog, then tap Allow</string>
     <string name="codes_link_done">Linked. Continoid reconnected its notification access.</string>
@@ -1290,5 +1290,10 @@
     <string name="local_pair_start">Pair</string>
     <string name="local_pair_expired">This pairing link expired. Generate a new QR code on your Mac.</string>
     <string name="route_usb">USB</string>
+    <string name="route_bluetooth">Bluetooth LE</string>
+    <string name="pair_ble">Pair over Bluetooth LE</string>
+    <string name="pair_ble_mac">Mac via Bluetooth LE</string>
+    <string name="pair_ble_help">Choose Pair over Bluetooth LE on your Mac first. Then compare the codes on both devices.</string>
+    <string name="pair_ble_permission">Allow Nearby devices access to connect over Bluetooth.</string>
     <string name="pair_usb_mac">Mac via USB</string>
 </resources>

@@ -13,9 +13,12 @@ class ManifestPermissionsTest {
             .map { it.groupValues[1] }
             .toSet()
 
+        org.junit.Assert.assertTrue(manifest.contains("""android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation""""))
         assertEquals(
             setOf(
                 "android.permission.INTERNET",
+                "android.permission.BLUETOOTH_SCAN",
+                "android.permission.BLUETOOTH_CONNECT",
                 "android.permission.ACCESS_NETWORK_STATE",
                 "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
                 "android.permission.CHANGE_WIFI_MULTICAST_STATE",

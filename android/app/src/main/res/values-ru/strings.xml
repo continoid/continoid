@@ -818,7 +818,7 @@
     <string name="codes_access_hidden">Доступ к кодам: скрыт Android</string>
     <string name="codes_access_not_linked">Доступ к кодам: устройство не связано</string>
     <string name="codes_link">Связать устройство с Mac</string>
-    <string name="codes_link_detail">Один диалог Android, один раз. По Bluetooth ничего не подключается.</string>
+    <string name="codes_link_detail">В системном окне Android выберите Mac, найденный по Bluetooth. Это нужно сделать один раз.</string>
     <string name="codes_link_asking">Обращаемся к Mac…</string>
     <string name="codes_link_searching">Выберите Mac в диалоге Android и нажмите «Разрешить»</string>
     <string name="codes_link_done">Связано. Continoid заново подключил доступ к уведомлениям.</string>
@@ -1363,5 +1363,10 @@
     <string name="local_pair_start">Подключить</string>
     <string name="local_pair_expired">Срок действия ссылки истёк. Создайте новый QR-код на Mac.</string>
     <string name="route_usb">USB</string>
+    <string name="route_bluetooth">Bluetooth LE</string>
+    <string name="pair_ble">Подключить через Bluetooth LE</string>
+    <string name="pair_ble_mac">Mac через Bluetooth LE</string>
+    <string name="pair_ble_help">Сначала выберите «Подключить через Bluetooth LE» на Mac. Затем сравните коды на обоих устройствах.</string>
+    <string name="pair_ble_permission">Для подключения по Bluetooth разрешите доступ к устройствам поблизости.</string>
     <string name="pair_usb_mac">Mac через USB</string>
 </resources>

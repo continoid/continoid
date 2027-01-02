@@ -39,6 +39,7 @@ struct PanelModel {
     var pairingFlow: PairingState = .idle
     /// Allow pairing: seconds left (0: off), and a device that tried to pair while it was off.
     var pairingArmedSeconds = 0
+    var bluetoothPairing = BluetoothPairingState.idle
     var pairingRequest: PairingRequest?
     var rings: [DeviceRing] = []
     var battery: RemoteBatteryStatus?
@@ -181,7 +182,7 @@ struct PanelModel {
 
     /// True while add-device controls (unpaired nearby chips, refresh button, Allow pairing) should be shown.
     func showsAddDeviceControls(showingAddDevice: Bool) -> Bool {
-        !hasPairedDevice || showingAddDevice || pairingArmedSeconds > 0 || isActivelyPairing
+        !hasPairedDevice || showingAddDevice || pairingArmedSeconds > 0 || bluetoothPairing == .waiting || isActivelyPairing
     }
 
     /// Rings shown in the menu-bar popover. Unpaired nearby devices stay hidden once a device is
@@ -199,7 +200,7 @@ struct PanelModel {
         case .idle, .connected: break
         default: return false
         }
-        if pairingArmedSeconds > 0 { return true }
+        if pairingArmedSeconds > 0 || bluetoothPairing == .waiting { return true }
         guard pairingRequest == nil else { return false }
         return !hasPairedDevice || showingAddDevice
     }
@@ -223,6 +224,7 @@ struct PanelActions {
     var cancel: () -> Void = {}
     var retryPairing: () -> Void = {}
     var allowPairing: () -> Void = {}
+    var toggleBluetoothPairing: () -> Void = {}
     var stopAllowingPairing: () -> Void = {}
     var dismissPairingRequest: () -> Void = {}
     var openLocalNetworkSettings: () -> Void = {}
@@ -481,6 +483,8 @@ struct StreamPanelView: View {
             AllowPairingRow(armedSeconds: model.pairingArmedSeconds, onAllow: actions.allowPairing, onStop: actions.stopAllowingPairing)
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
+            BluetoothPairingRow(state: model.bluetoothPairing, toggle: actions.toggleBluetoothPairing)
+                .padding(.horizontal, 12)
             Button(L10n.text("localPair.title", fallback: "Pair with a QR code"), action: actions.showLocalPairing)
                 .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
                 .padding(.horizontal, 12)
@@ -1841,6 +1845,7 @@ struct ContinoidPanel: View {
         model.state = pairing.state
         model.pairingFlow = pairing.pairingFlow
         model.pairingArmedSeconds = pairing.armedRemainingSeconds
+        model.bluetoothPairing = pairing.bluetoothPairing
         model.pairingRequest = pairing.pairingRequest
         model.canQueueOfflineFiles = pairing.trustedDevices.contains { pairing.canQueueOfflineFiles(for: $0.id) }
         model.rings = deviceRings(trusted: pairing.trustedDevices, peers: discovery.peers + pairing.tailnetPeers, connected: pairing.connectedPhones,
@@ -1939,6 +1944,7 @@ struct ContinoidPanel: View {
         actions.panelPairing = presentation.isPresented ? pairing : nil
         actions.showLocalPairing = { LocalPairingWindow.show(pairing: pairing) }
         actions.allowPairing = { pairing.armPairing() }
+        actions.toggleBluetoothPairing = { pairing.toggleBluetoothPairing() }
         actions.stopAllowingPairing = { pairing.disarmPairing() }
         actions.dismissPairingRequest = { pairing.dismissPairingRequest() }
         actions.openLocalNetworkSettings = {

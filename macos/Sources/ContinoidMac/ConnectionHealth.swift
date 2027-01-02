@@ -9,6 +9,7 @@ import Foundation
 
 enum ConnectionRoute: String, Equatable {
     case usb = "usb"
+    case bluetooth = "bluetooth"
     /// A private LAN range (RFC 1918, link-local, IPv6 unique local) or a `.local` name.
     case sameNetwork = "same_network"
     /// A private overlay network: 100.64.0.0/10 (carrier-grade NAT, Tailscale) or Tailscale's IPv6 range.
@@ -221,6 +222,7 @@ func routeChipText(_ health: ConnectionHealthSnapshot?) -> String? {
 
 func routeText(_ route: ConnectionRoute) -> String {
     switch route {
+    case .bluetooth: "Bluetooth LE"
     case .usb: L10n.text("connect.route.usb", fallback: "USB")
     case .sameNetwork: L10n.text("health.route.same", fallback: "Same network")
     case .privateNetwork: L10n.text("health.route.private", fallback: "Private network")

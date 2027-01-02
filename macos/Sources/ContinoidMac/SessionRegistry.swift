@@ -256,6 +256,7 @@ final class SessionRegistry<S: AnyObject> {
         let old = tier(existing.session)
         // Each endpoint knows whether its session came from the local accessory bridge.
         if new != old, new == .usb || old == .usb { return new == .usb && !hasActiveTransfer(deviceID) }
+        if new != old, new == .bluetooth || old == .bluetooth { return new > old && !hasActiveTransfer(deviceID) }
         guard existing.state.remoteLanFirst || remembersLanFirst(deviceID) else { return prefers(candidate, over: existing) }
         if hasActiveTransfer(deviceID) { return false }
         return new != old ? new > old : prefers(candidate, over: existing)

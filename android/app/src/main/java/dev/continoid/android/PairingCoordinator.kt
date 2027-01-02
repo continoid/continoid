@@ -119,6 +119,7 @@ internal data class PairingTarget(
     /** Where discovery saw [deviceId]: a crossed offer from that device comes from one of these (or from [host]). */
     val addresses: List<String> = emptyList(),
     val wired: Boolean = false,
+    val bluetooth: Boolean = false,
 )
 
 /** The user's own pairing set aside for a crossed offer ([session]); it resumes if that offer ends before its code. */
@@ -610,6 +611,7 @@ class PairingCoordinator(
     @Volatile private var pairingGeneration = 0
     @Volatile private var allowWaitStartedAt: Long? = null
     private var allowRetryJob: Job? = null
+    @Volatile private var bluetoothDial: Job? = null
 
     /** The device the user tapped to pair, for crossed pairing (its ID and addresses); under [pairingSlot]. */
     private var crossedTarget: CrossedPairingTarget? = null
@@ -1046,6 +1048,12 @@ class PairingCoordinator(
     fun pair(host: String, port: Int, peerName: String, deviceId: String? = null, addresses: List<String> = emptyList()) =
         startPairing(PairingTarget(peerName, host, port, deviceId, addresses = addresses), waiting = false)
 
+    fun pairBluetooth() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            startPairing(PairingTarget(appContext.getString(R.string.pair_ble_mac), forceCommit = true, bluetooth = true), waiting = false)
+        }
+    }
+
     /** Scanning a pairing QR is an explicit request to compare codes, even if the Mac used to be trusted. */
     internal fun pairFromQr(target: LocalPairingTarget) =
         startPairing(PairingTarget(target.address, target.address, target.port, target.device, forceCommit = true), waiting = false)
@@ -1053,7 +1061,8 @@ class PairingCoordinator(
     /** Dials [target] for the user's pairing; [waiting]: a retry while the other end has not allowed pairing yet. */
     private fun startPairing(target: PairingTarget, waiting: Boolean) {
         val host = target.host
-        if (!target.wired && host == null) return
+        if (!target.wired && !target.bluetooth && host == null) return
+        bluetoothDial?.cancel()
         diagnostics.record("pairing", if (waiting) "allow_retry" else "connection_started")
         ContinoidLogging.i(LogCategory.CONNECTION, "PAIRING ${if (waiting) "retry" else "started"} peer=${target.peerName}")
         val (previous, generation) = pairingSlot.locked {
@@ -1074,6 +1083,30 @@ class PairingCoordinator(
         }
         previous?.let { sendCancel(it, PairingCancelReason.CANCELLED) }
         publish()
+        if (target.bluetooth) {
+            bluetoothDial = scope.launch {
+                val link = runCatching {
+                    if (Build.VERSION.SDK_INT >= 31) BluetoothService.open(appContext, ReconnectPolicy.HEARTBEAT_INTERVAL_MILLIS) else null
+                }.getOrNull()
+                if (generation != pairingGeneration || !isActive) {
+                    link?.close()
+                } else if (link == null) {
+                    failPairing(null, PairingFailure.COULD_NOT_CONNECT, target.peerName, generation)
+                } else {
+                    // Only the pending scan and connect belong to bluetoothDial. A later Add device
+                    // action must leave an authenticated session running.
+                    scope.launch {
+                        try {
+                            handle(null, initiatedLocally = true, peerHint = target.peerName, manual = true, target = target,
+                                generation = generation, bluetooth = link)
+                        } finally {
+                            runCatching { link.close() }
+                        }
+                    }
+                }
+            }
+            return
+        }
         if (target.wired) {
             if (target.deviceId?.let(usb::pair) != true) {
                 failPairing(null, PairingFailure.COULD_NOT_CONNECT, target.peerName)
@@ -1214,7 +1247,7 @@ class PairingCoordinator(
         val target = lastTarget
         val dial = when {
             target == null -> null
-            target.wired -> target
+            target.wired || target.bluetooth -> target
             target.host != null -> target
             else -> lastPeers.firstOrNull { it.deviceIdHint.equals(target.deviceId, ignoreCase = true) }?.let { peer ->
                 (peer.addresses.firstOrNull() ?: peer.host)?.let { target.copy(host = it, port = peer.port ?: ReconnectPolicy.LISTENING_PORT, addresses = peer.addresses) }
@@ -1634,6 +1667,7 @@ class PairingCoordinator(
      * devices stay connected. With [token], only the prompt shown with it.
      */
     fun cancel(token: String? = null) {
+        if (pairingSession == null) bluetoothDial?.cancel()
         usb.cancelPairing()
         val current = pairingSlot.locked {
             val owner = pairingSession
@@ -3986,7 +4020,7 @@ class PairingCoordinator(
                             outgoingPacers.remove(transferId)
                         }
                     } else {
-                        val buffer = ByteArray(FILE_CHUNK_SIZE)
+                        val buffer = ByteArray(if (connectedSession.tier == SessionTier.BLUETOOTH) 4096 else FILE_CHUNK_SIZE)
                         var total = startAt
                         var sequence = 0L
                         val progress = TransferProgress(appContext, metadata.third, startAt)
@@ -4270,6 +4304,7 @@ class PairingCoordinator(
 
     /** Continoid turned off: every session closes and nothing redials. */
     fun pause() {
+        bluetoothDial?.cancel()
         usb.stop()
         callQuietRunning = false
         scope.launch(Dispatchers.Main.immediate) {
@@ -4407,7 +4442,7 @@ class PairingCoordinator(
     }
 
     private fun handle(
-        socket: Socket,
+        socket: Socket?,
         initiatedLocally: Boolean,
         peerHint: String?,
         manual: Boolean = false,
@@ -4418,16 +4453,21 @@ class PairingCoordinator(
         invite: dev.continoid.android.agents.AgentInvite? = null,
         upgradeDial: Boolean = false,
         wired: Boolean = false,
+        bluetooth: BluetoothTransport? = null,
     ) {
         val current = runCatching {
-            socket.keepAlive = true
-            socket.tcpNoDelay = true
+            socket?.keepAlive = true
+            socket?.tcpNoDelay = true
             // A tunnel is kept alive by QUIC (15 s on NATed paths) and ICE checks; the session heartbeat over it
             // only needs to catch a dead peer, so it runs less often and spares the radio on mobile data.
-            socket.soTimeout = (if (tunnel != null) TUNNEL_HEARTBEAT_INTERVAL_MILLIS else ReconnectPolicy.HEARTBEAT_INTERVAL_MILLIS).toInt()
-            Session(socket, scope) { current, kind, payload -> sendEncrypted(current, kind, payload) }
+            socket?.soTimeout = (if (tunnel != null) TUNNEL_HEARTBEAT_INTERVAL_MILLIS else ReconnectPolicy.HEARTBEAT_INTERVAL_MILLIS).toInt()
+            Session(bluetooth ?: checkNotNull(socket), bluetooth?.input ?: checkNotNull(socket).getInputStream(),
+                bluetooth?.output ?: checkNotNull(socket).getOutputStream(), socket?.localAddress, scope) { current, kind, payload ->
+                sendEncrypted(current, kind, payload)
+            }
         }.getOrElse {
-            runCatching { socket.close() }
+            runCatching { (bluetooth ?: socket)?.close() }
+            if (bluetooth != null) failPairing(null, PairingFailure.COULD_NOT_CONNECT, peerHint, generation)
             dialDeviceId?.let { id -> if (upgradeDial) lanUpgrade.dialEnded(id, upgraded = false, reason = "socket_setup") else reconnect.dialEnded(id) }
             return
         }
@@ -4436,12 +4476,16 @@ class PairingCoordinator(
         current.lanUpgrade = upgradeDial
         current.tunnel = tunnel
         // Both ends see the same addresses, so both put this session in the same tier (duplicate rule).
-        current.tier = if (wired) SessionTier.USB else sessionTier(tunnel != null, if (tunnel == null) socket.inetAddress?.hostAddress else null)
+        current.tier = when {
+            bluetooth != null -> SessionTier.BLUETOOTH
+            wired -> SessionTier.USB
+            else -> sessionTier(tunnel != null, socket?.inetAddress?.hostAddress)
+        }
         current.invite = invite
         // Where the other end is: once it authenticates, the next reconnect can dial it there. A
         // tunnel's socket is the loopback bridge, never an address worth keeping.
-        current.remoteHost = if (tunnel == null && !wired) socket.inetAddress?.hostAddress?.let(::normalizedHost) else null
-        current.remotePort = socket.port
+        current.remoteHost = if (tunnel == null && !wired) socket?.inetAddress?.hostAddress?.let(::normalizedHost) else null
+        current.remotePort = socket?.port ?: 0
         if (!initiatedLocally && tunnel != null) {
             // A tunnel: the core already capped unauthenticated inbound tunnels per source address and in all,
             // so it does not use (or fill) the LAN connection caps below.
@@ -4501,11 +4545,11 @@ class PairingCoordinator(
                     kind = "pairing.offer",
                     sessionId = current.id,
                     deviceId = localDeviceId,
-                    deviceName = localDeviceName,
+                    deviceName = "Android",
                     publicKey = current.localEphemeralKey.takeUnless { current.committed },
                     targetDeviceId = dialDeviceId ?: reconnectTo ?: tunnelPeer,
                     commitment = if (current.committed) SessionSecurity.commitment(current.id, current.localEphemeralKey) else null,
-                    protocolVersion = SessionSecurity.PROTOCOL_VERSION,
+                    protocolVersion = PrivateFrames.VERSION,
                 ),
             )
         }
@@ -4818,6 +4862,7 @@ class PairingCoordinator(
                 current.peerName = sanitizedPeerName(message.deviceName, "Android device")
                 current.remoteProtocol = message.protocolVersion ?: 1L
                 val trusted = trust.identityKey(normalizedOfferId) != null
+                if (current.remoteProtocol >= PrivateFrames.VERSION && trusted) current.peerName = knownPeerName(normalizedOfferId)
                 // Both ends started pairing with each other: one deterministic dial goes on (docs/protocol.md).
                 val offerCheck = crossedCheck(
                     normalizedOfferId,
@@ -4893,9 +4938,9 @@ class PairingCoordinator(
                     kind = "pairing.answer",
                     sessionId = current.id,
                     deviceId = localDeviceId,
-                    deviceName = localDeviceName,
+                    deviceName = "Android",
                     publicKey = current.localEphemeralKey,
-                    protocolVersion = SessionSecurity.PROTOCOL_VERSION,
+                    protocolVersion = PrivateFrames.VERSION,
                 )
                 current.answered = true
                 if (revealed == null) {
@@ -4947,6 +4992,9 @@ class PairingCoordinator(
                 current.remoteEphemeralKey = message.publicKey ?: return
                 current.answered = true
                 current.remoteProtocol = message.protocolVersion ?: 1L
+                if (current.remoteProtocol >= PrivateFrames.VERSION && trust.identityKey(remoteId) != null) {
+                    current.peerName = knownPeerName(remoteId)
+                }
                 if (current.committed && current.remoteProtocol < SessionSecurity.PROTOCOL_VERSION) {
                     return failHandshake(current, PairingFailure.OLD_VERSION, "Pairing answer without protocol 2")
                 }
@@ -6177,8 +6225,11 @@ class PairingCoordinator(
             current.close()
             return
         }
-        // A device that once spoke protocol 2 keeps it: a session without envelope tags is a downgrade.
-        if (current.envelopeKey == null && trust.pinnedProtocol(current.remoteDeviceId) >= SessionSecurity.PROTOCOL_VERSION) {
+        if (current.remoteProtocol >= PrivateFrames.VERSION) {
+            current.frames.channel = PrivateFrames(checkNotNull(current.pairingKey), current.initiatedLocally)
+        }
+        if (current.negotiatedVersion < trust.pinnedProtocol(current.remoteDeviceId) ||
+            (current.tier == SessionTier.BLUETOOTH && current.frames.channel == null)) {
             return failHandshake(current, PairingFailure.INVALID, "Protocol downgrade refused")
         }
         // Only a plain reconnect confirms by itself; a committed pairing prompts even under a trusted device ID.
@@ -6274,7 +6325,7 @@ class PairingCoordinator(
             // An invite pairing also binds the invite: a tunnel made from someone else's invite cannot complete.
             return current.invite?.let { dev.continoid.android.agents.inviteTranscript(transcript, it.secret) } ?: transcript
         }
-        return (listOf("continoid-auth-v1", current.id) + fields).joinToString("\u0000").toByteArray()
+        return (listOf(if (current.frames.channel == null) "continoid-auth-v1" else "continoid-auth-v3", current.id) + fields).joinToString("\u0000").toByteArray()
     }
 
     @Synchronized private fun completeIfConfirmed(current: Session) {
@@ -6308,7 +6359,7 @@ class PairingCoordinator(
             dev.continoid.android.connect.ConnectTiming.mark("app.authenticated", current.remoteDeviceId, tunnel.route.route)
             connect?.tunnelAuthenticated(tunnel.tunnelId)
         }
-        if (current.envelopeKey != null) trust.pinProtocol(current.remoteDeviceId, SessionSecurity.PROTOCOL_VERSION)
+        if (current.envelopeKey != null) trust.pinProtocol(current.remoteDeviceId, current.negotiatedVersion)
         // Fast transfers only on protocol 2: binary frames are bound to the sender's ID like envelope tags. Allowed
         // before the session becomes active, so the reader is ready before anything can tell the peer about them.
         val sessionKey = current.pairingKey
@@ -6374,8 +6425,15 @@ class PairingCoordinator(
         val port = if (current.initiatedLocally) current.remotePort else ReconnectPolicy.LISTENING_PORT
         val attempts = reconnect.entry(current.remoteDeviceId)?.attempts ?: 0
         reconnect.connected(current.remoteDeviceId, current.remoteHost, port, source)
-        health.connected(current.remoteDeviceId, current.remoteHost, current.initiatedLocally, System.currentTimeMillis(), if (current.tier == SessionTier.USB) dev.continoid.android.health.RouteClass.USB else current.tunnel?.let { routeClass(it.route) })
-        val tunnelRoute = if (current.tier == SessionTier.USB) dev.continoid.android.connect.ConnectRoute("usb") else current.tunnel?.route
+        health.connected(current.remoteDeviceId, current.remoteHost, current.initiatedLocally, System.currentTimeMillis(), when (current.tier) {
+            SessionTier.BLUETOOTH -> dev.continoid.android.health.RouteClass.BLUETOOTH
+            SessionTier.USB -> dev.continoid.android.health.RouteClass.USB
+            else -> current.tunnel?.let { routeClass(it.route) }
+        })
+        val tunnelRoute = when (current.tier) {
+            SessionTier.USB, SessionTier.BLUETOOTH -> dev.continoid.android.connect.ConnectRoute(current.tier.wire)
+            else -> current.tunnel?.route
+        }
         registry.update(current.remoteDeviceId) { it.copy(connectRoute = tunnelRoute) }
         ContinoidLogging.i(LogCategory.CONNECTION, "RECONNECT connected peer=${current.remoteDeviceId.take(8)} via=${source.key} address=${current.remoteHost?.let(::addressTag) ?: "unknown"} attempts=$attempts")
         diagnostics.record("transport", "connected", source.key, device = current.remoteDeviceId, detail = "after_${attempts}_attempts")
@@ -6490,8 +6548,8 @@ class PairingCoordinator(
         featureValues.put(dev.continoid.android.sync.SETTINGS_SYNC_FEATURE_KEY, settingsSync.advertised(current.remoteDeviceId))
         // Draft, edition only: Connect anywhere, while the setting is on and the core runs.
         featureValues.put(dev.continoid.android.connect.CONNECT_FEATURE_KEY, connectAdvertised())
-        // Draft, edition only: binary chunk frames and a byte window (FastTransfer.kt). A capability, so always on.
-        featureValues.put(FILES_FAST_FEATURE_KEY, true)
+        // Keep the smaller JSON chunks and a single file at a time on Bluetooth.
+        featureValues.put(FILES_FAST_FEATURE_KEY, current.tier != SessionTier.BLUETOOTH)
         // Draft, edition only: resuming files from the last verified chunk (FileResume.kt). A capability, on protocol 2 only.
         featureValues.put(FILES_RESUME_FEATURE_KEY, current.envelopeKey != null)
         // Draft, edition only: single files up to 256 GiB (FileLimits.kt). A capability, on protocol 2 only.
@@ -6504,6 +6562,11 @@ class PairingCoordinator(
         featureValues.put(LAN_FIRST_DRAFT2_FEATURE_KEY, true)
         // Draft, edition only: a Mac may control this phone inside a screen share, only while it has a grant here.
         featureValues.put(dev.continoid.android.control.PHONE_CONTROL_FEATURE_KEY, phoneControlAdvertised(current.remoteDeviceId))
+        if (current.tier == SessionTier.BLUETOOTH) {
+            featureValues.put(ContinoidFeature.SCREEN.key, false)
+            featureValues.put(ContinoidFeature.SCREEN_CONTROL.key, false)
+            featureValues.put(dev.continoid.android.control.PHONE_CONTROL_FEATURE_KEY, false)
+        }
         featureValues.put(DEVICE_NAME_FEATURE_KEY, true)
         val payload = JSONObject()
             .put("version", 1)
@@ -6552,7 +6615,7 @@ class PairingCoordinator(
         val previouslySupportedPhoneNetwork = registry.state(deviceId)?.remotePhoneNetwork == true
         val previouslySupportedDeviceName = registry.state(deviceId)?.remoteDeviceName == true
         val remoteDeviceName = !current.agent && decodeFeatureFlag(plaintext, DEVICE_NAME_FEATURE_KEY)
-        current.peerFast = drafts[FILES_FAST_FEATURE_KEY] == true
+        current.peerFast = current.tier != SessionTier.BLUETOOTH && drafts[FILES_FAST_FEATURE_KEY] == true
         current.peerResume = drafts[FILES_RESUME_FEATURE_KEY] == true
         // Read outside the golden vectors' draft list, like LAN first.
         current.peerLarge = decodeFeatureFlag(plaintext, FILES_LARGE_FEATURE_KEY)
@@ -7236,6 +7299,7 @@ class PairingCoordinator(
     private fun probeSessions(reason: String) {
         val started = SystemClock.elapsedRealtime()
         registry.connectedIds().mapNotNull(registry::session).forEach { current ->
+            if (current.tier == SessionTier.BLUETOOTH || current.tier == SessionTier.USB) return@forEach
             scope.launch {
                 current.send(Message(kind = "heartbeat.ping", sessionId = current.id, messageId = UUID.randomUUID().toString()))
                 delay(NETWORK_PROBE_MILLIS)
@@ -7603,9 +7667,10 @@ class PairingCoordinator(
     }
 
     /** Shows [reason] for the user's pairing; never touches connected devices. */
-    private fun failPairing(current: Session?, reason: PairingFailure, peerName: String? = null) {
+    private fun failPairing(current: Session?, reason: PairingFailure, peerName: String? = null, generation: Int? = null) {
         val name = peerName ?: current?.peerName ?: lastTarget?.peerName ?: "Mac"
         val failed = pairingSlot.locked {
+            if (generation != null && pairingGeneration != generation) return@locked false
             if (current != null && pairingSession !== current) return@locked false
             pairingSession = null
             allowWaitStartedAt = null
@@ -7699,7 +7764,10 @@ class PairingCoordinator(
     }
 
     private class Session(
-        private val socket: Socket,
+        private val socket: java.io.Closeable,
+        input: java.io.InputStream,
+        stream: java.io.OutputStream,
+        val localAddress: java.net.InetAddress?,
         replyScope: CoroutineScope,
         sendReply: (Session, String, ByteArray) -> Boolean,
     ) {
@@ -7716,11 +7784,9 @@ class PairingCoordinator(
         /** Local generation, never reused even if the peer reuses its protocol session ID. */
         val agentSessionToken: String = UUID.randomUUID().toString()
         /** Frames of both kinds, read with the reader's own buffer (FastTransfer.kt). */
-        val frames = ProtocolStreamReader(socket.getInputStream(), reuseBinaryBuffer = true)
-        private val output = java.io.BufferedOutputStream(socket.getOutputStream(), 64 * 1024)
+        val frames = ProtocolStreamReader(input, reuseBinaryBuffer = true)
+        private val output = java.io.BufferedOutputStream(stream, 64 * 1024)
 
-        /** This end's address of the socket, for the speed test's link facts (which interface carries the session). */
-        val localAddress: java.net.InetAddress? get() = runCatching { socket.localAddress }.getOrNull()
 
         /** The session key and both device IDs, once the session is authenticated on protocol 2 (FastTransfer.kt). */
         class BinaryContext(val key: ByteArray, val local: String, val remote: String)
@@ -7777,6 +7843,11 @@ class PairingCoordinator(
         /** Protocol 2: the initiator's commitment, until pairing.reveal opens it. */
         var remoteCommitment: String? = null
         var remoteProtocol = 1L
+        val negotiatedVersion: Long get() = when {
+            frames.channel != null -> PrivateFrames.VERSION
+            envelopeKey != null -> SessionSecurity.PROTOCOL_VERSION
+            else -> 1L
+        }
 
         /** Protocol 2 on both ends: the key for envelope tags, and this device's ID they are made with. */
         @Volatile var envelopeKey: ByteArray? = null
@@ -7940,7 +8011,8 @@ class PairingCoordinator(
                 lastChunkAtMillis = SystemClock.elapsedRealtime()
                 return synchronized(writeLock) {
                     val result = runCatching {
-                        output.write(frame, 0, frameLength)
+                        val channel = frames.channel
+                        if (channel != null) output.write(channel.seal(frame, frameLength)) else output.write(frame, 0, frameLength)
                         output.flush()
                     }
                     result.exceptionOrNull()?.let { ContinoidLogging.w(LogCategory.CONNECTION, "TRANSPORT send failed kind=binary", it) }
@@ -7968,8 +8040,14 @@ class PairingCoordinator(
                 message
             }
             val result = runCatching {
-                output.write(framed.encode().toByteArray(Charsets.UTF_8))
-                output.write('\n'.code)
+                val json = framed.encode().toByteArray(Charsets.UTF_8)
+                val channel = frames.channel
+                if (channel != null) {
+                    output.write(channel.seal(json))
+                } else {
+                    output.write(json)
+                    output.write('\n'.code)
+                }
                 output.flush()
             }
             result.exceptionOrNull()?.let {

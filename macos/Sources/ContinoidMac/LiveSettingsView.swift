@@ -133,6 +133,7 @@ struct LiveSettingsView: View {
         model.pairingFlow = pairing.pairingFlow
         model.pairingRequest = pairing.pairingRequest
         model.pairingArmedSeconds = pairing.armedRemainingSeconds
+        model.bluetoothPairing = pairing.bluetoothPairing
         model.connectedCount = pairing.connectedPhones.count
         model.trustedDevices = pairing.trustedDevices
         model.restrictedDevices = settings.agentDevices
@@ -375,6 +376,7 @@ struct LiveSettingsView: View {
         }
         actions.pairingFlow = .live(pairing)
         actions.allowPairing = { pairing.armPairing() }
+        actions.toggleBluetoothPairing = { pairing.toggleBluetoothPairing() }
         actions.stopAllowingPairing = { pairing.disarmPairing() }
         actions.dismissPairingRequest = { pairing.dismissPairingRequest() }
         actions.trustAsMyDevice = { pairing.trustAsMyDevice($0) }

@@ -346,6 +346,9 @@ struct ProtocolFrameReader {
     /// Bytes after `head` already searched for LF, so a long partial frame is not searched again on every read.
     private var searched = 0
     var binaryAllowed = false
+#if !CONTINOID_APP_STORE
+    var channel: PrivateFrames?
+#endif
 
     /// The bytes not yet returned as frames.
     var buffer: Data { storage.suffix(from: storage.startIndex + head) }
@@ -370,13 +373,20 @@ struct ProtocolFrameReader {
         }
         let start = storage.startIndex + head
 #if !CONTINOID_APP_STORE
-        if binaryAllowed && storage[start] == FastFrame.marker {
+        if channel != nil, storage[start] != PrivateFrames.marker { throw PairingError.invalidMessage }
+        if channel != nil || (binaryAllowed && storage[start] == FastFrame.marker) {
             guard available >= FastFrame.headerBytes else {
                 compact()
                 return nil
             }
             let length = storage[(start + 2)..<(start + 6)].reduce(0) { $0 << 8 | Int($1) }
-            guard length >= 1, length <= FastFrame.maximumBody else { throw PairingError.invalidMessage }
+            if channel != nil {
+                let limit = binaryAllowed ? FastFrame.maximumBody + FastFrame.headerBytes : maximumProtocolFrameBytes
+                guard storage[start + 1] == 0, length > PrivateFrames.overhead,
+                      length <= limit + PrivateFrames.overhead else { throw PairingError.invalidMessage }
+            } else if length < 1 || length > FastFrame.maximumBody {
+                throw PairingError.invalidMessage
+            }
             guard available >= FastFrame.headerBytes + length else {
                 compact()
                 return nil
@@ -385,6 +395,7 @@ struct ProtocolFrameReader {
             let body = storage.subdata(in: (start + FastFrame.headerBytes)..<(start + FastFrame.headerBytes + length))
             head += FastFrame.headerBytes + length
             searched = 0
+            if let channel { return try channel.open(body, binaryAllowed: binaryAllowed) }
             return .binary(kind: kind, body: body)
         }
 #endif
@@ -414,7 +425,7 @@ struct ProtocolFrameReader {
         guard available > maximumProtocolFrameBytes else { return false }
         let start = storage.startIndex + head
 #if !CONTINOID_APP_STORE
-        if binaryAllowed && storage[start] == FastFrame.marker { return false }
+        if channel != nil || (binaryAllowed && storage[start] == FastFrame.marker) { return false }
 #endif
         return storage[start...].firstIndex(of: 0x0A) == nil && available > maximumProtocolFrameBytes + (storage.last == 0x0D ? 1 : 0)
     }

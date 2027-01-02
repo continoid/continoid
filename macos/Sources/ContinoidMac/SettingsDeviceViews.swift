@@ -135,6 +135,8 @@ struct PairNewCard: View {
                     AllowPairingRow(armedSeconds: model.pairingArmedSeconds, onAllow: actions.allowPairing, onStop: actions.stopAllowingPairing)
                         .settingsSearchSkip()
                 }
+                BluetoothPairingRow(state: model.bluetoothPairing, toggle: actions.toggleBluetoothPairing)
+                    .settingsSearchSkip()
                 discoveryContent(nearby: nearby)
             default:
                 VStack(alignment: .leading, spacing: 12) {

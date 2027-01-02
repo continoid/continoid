@@ -328,3 +328,24 @@ struct PairingRequestContent: View {
         }
     }
 }
+
+struct BluetoothPairingRow: View {
+    let state: BluetoothPairingState
+    let toggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button(state == .waiting
+                   ? L10n.text("pairing.ble.stop", fallback: "Stop Bluetooth pairing")
+                   : L10n.text("pairing.ble.start", fallback: "Pair over Bluetooth LE"), action: toggle)
+                .buttonStyle(PillButtonStyle(kind: .outline, height: 28))
+            if state == .waiting {
+                Text(L10n.text("pairing.ble.waiting", fallback: "Choose Bluetooth LE in Add device on your phone within 90 seconds."))
+                    .font(.caption)
+            } else if state == .failed {
+                Text(L10n.text("pairing.ble.failed", fallback: "No Bluetooth connection. Check Bluetooth access and try again."))
+                    .font(.caption)
+            }
+        }
+    }
+}

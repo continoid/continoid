@@ -178,6 +178,7 @@ func connectRouteChipText(tunnelRoute: String?, relay: String?, legacy: Connecti
         return String(format: L10n.text("connect.route.relayAt", fallback: "Relay (%@)"), place)
     case nil:
         switch legacy {
+        case .bluetooth: return "Bluetooth LE"
         case .usb: return L10n.text("connect.route.usb", fallback: "USB")
         case .sameNetwork: return L10n.text("connect.route.lan", fallback: "Same Wi-Fi")
         case .privateNetwork: return L10n.text("connect.route.vpn", fallback: "Private network")

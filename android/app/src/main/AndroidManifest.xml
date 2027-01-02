@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- Reconnect when Wi-Fi returns, and dial known addresses only on the network they belong to. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Asks once (and from Settings) to keep the connection while the phone sleeps. Distributed

@@ -377,6 +377,29 @@ final class PairingCoordinator: ObservableObject {
     /// off or only held by an open pairing screen), and a device that tried while they were not.
     @Published private(set) var pairingArmed = false
     @Published private(set) var armedRemainingSeconds = 0
+    @Published private(set) var bluetoothPairing = BluetoothPairingState.idle
+    private let bluetoothListener = BluetoothListener()
+
+    func toggleBluetoothPairing() {
+        guard bluetoothPairing != .waiting else { stopBluetoothPairing(); return }
+        guard identity != nil else { bluetoothPairing = .failed; return }
+        bluetoothPairing = .waiting
+        bluetoothListener.start { [weak self] link in
+            guard let self, let link, self.bluetoothPairing == .waiting else {
+                link?.close()
+                self?.bluetoothPairing = .failed
+                return
+            }
+            self.bluetoothPairing = .idle
+            let session = Session(bluetooth: link)
+            self.acceptSession(session, alreadyStarted: false)
+        }
+    }
+
+    private func stopBluetoothPairing() {
+        bluetoothListener.stop()
+        bluetoothPairing = .idle
+    }
     @Published private(set) var pairingRequest: PairingRequest?
     /// Continoid devices on the tailnet that answered on Continoid's port (TailnetDiscovery.swift), for "Pair a new device".
     @Published private(set) var tailnetPeers: [DiscoveredPeer] = []
@@ -1222,12 +1245,12 @@ final class PairingCoordinator: ObservableObject {
                 kind: "pairing.offer",
                 sessionId: current.id,
                 deviceId: self.deviceID,
-                deviceName: self.deviceName,
+                deviceName: "Mac",
                 publicKey: current.committed ? nil : current.localEphemeralKey,
                 targetDeviceId: current.dialDeviceID,
                 commitment: current.committed
                     ? SessionSecurity.commitment(sessionID: current.id, publicKey: current.localEphemeralKey) : nil,
-                protocolVersion: SessionSecurity.protocolVersion
+                protocolVersion: PrivateFrames.version
             ))
         }
         return current
@@ -1288,6 +1311,7 @@ final class PairingCoordinator: ObservableObject {
 
     /// Allow pairing does not survive sleep.
     private func pairingSystemWillSleep() {
+        stopBluetoothPairing()
         arming.systemWillSleep()
         refreshArming()
     }
@@ -1362,6 +1386,7 @@ final class PairingCoordinator: ObservableObject {
 
     /// Cancels the pairing in progress (`cancelled`), or closes its failure or success card. Connected phones stay connected.
     func cancel() {
+        stopBluetoothPairing()
         stopTailnetPairing()
         endAllowWait()
         endPairingSession(reason: .cancelled)
@@ -3731,6 +3756,10 @@ final class PairingCoordinator: ObservableObject {
         current.wired = wired
         // Where the phone connected from: once it authenticates, the next reconnect can dial it there.
         current.remoteHost = wired ? nil : endpointHost(connection.endpoint)
+        acceptSession(current, alreadyStarted: alreadyStarted)
+    }
+
+    private func acceptSession(_ current: Session, alreadyStarted: Bool) {
         ContinoidLog.transport.notice("inbound connection address=\(current.remoteHost.map(addressTag) ?? "unknown", privacy: .public)")
         // Connections that have not authenticated yet are capped, in all and per address.
         // Tunnels have their own caps in the core (per source address and in all), so they never fill these.
@@ -3738,7 +3767,7 @@ final class PairingCoordinator: ObservableObject {
         guard admitsPendingConnection(pendingHosts: pendingHosts, host: current.remoteHost) else {
             ContinoidLog.transport.error("inbound connection refused: too many unauthenticated connections")
             diagnostics.record(category: "transport", event: "inbound_refused", outcome: "pending_limit")
-            connection.cancel()
+            current.close()
             return
         }
         current.tagSender = deviceID
@@ -3811,7 +3840,7 @@ final class PairingCoordinator: ObservableObject {
                 current.socketReady = true
                 // Where the user's own pairing dial landed: a crossed offer from that device may come from there.
                 if current.initiatedLocally, current.dialDeviceID == nil, self.pairingSession === current,
-                   let remote = current.connection.currentPath?.remoteEndpoint.flatMap(endpointHost) {
+                   let remote = current.connection?.currentPath?.remoteEndpoint.flatMap(endpointHost) {
                     self.crossedTarget?.note(address: remote)
                 }
                 current.receive()
@@ -3838,13 +3867,20 @@ final class PairingCoordinator: ObservableObject {
                 break
             }
         }
-        current.connection.stateUpdateHandler = { newState in
+        if let bluetooth = current.bluetooth {
+            bluetooth.onClose = { handleState(.cancelled) }
+            bluetooth.open()
+            handleState(.ready)
+            return
+        }
+        guard let connection = current.connection else { return }
+        connection.stateUpdateHandler = { newState in
             DispatchQueue.main.async { handleState(newState) }
         }
         if alreadyStarted {
-            handleState(current.connection.state)
+            handleState(connection.state)
         } else {
-            current.connection.start(queue: .main)
+            connection.start(queue: .main)
         }
     }
 
@@ -3875,6 +3911,9 @@ final class PairingCoordinator: ObservableObject {
                     return
                 }
                 let remoteProtocol = message.protocolVersion ?? 1
+                if current.bluetooth != nil, remoteProtocol < PrivateFrames.version || message.commitment == nil || message.publicKey != nil {
+                    throw PairingError.invalidMessage
+                }
                 let revealed = message.publicKey
                 guard revealed != nil || (message.commitment != nil && remoteProtocol >= SessionSecurity.protocolVersion) else {
                     throw PairingError.invalidMessage
@@ -3896,6 +3935,9 @@ final class PairingCoordinator: ObservableObject {
                 current.wireRemoteDeviceID = rawRemoteDeviceID
                 current.remoteDeviceID = remoteDeviceID
                 current.remoteProtocol = remoteProtocol
+                if remoteProtocol >= PrivateFrames.version, trustedIdentityKey(remoteDeviceID) != nil {
+                    current.peerName = knownPeerName(remoteDeviceID)
+                }
                 // Both ends started pairing with each other: one deterministic dial goes on (docs/protocol.md).
                 let ownPending = current.tunnel == nil && ownPairingPending
                 let crossed = PairingRules.crossedPairing(localDeviceID: deviceID, remoteDeviceID: remoteDeviceID,
@@ -3917,7 +3959,7 @@ final class PairingCoordinator: ObservableObject {
                 // slot, even one that never reveals.
                 let decision: InboundOfferDecision = crossed == .keepOwn ? .refuse(.notArmed)
                     : PairingRules.inboundOffer(trusted: trustedIdentityKey(remoteDeviceID) != nil, committed: revealed == nil,
-                                                remoteProtocol: remoteProtocol, armed: arming.isArmed || crossed == .answer)
+                                                remoteProtocol: remoteProtocol, armed: current.bluetooth != nil || arming.isArmed || crossed == .answer)
                 switch decision {
                 case let .refuse(reason):
                     refuseOffer(current, reason: reason, showRequest: crossed == .none)
@@ -3949,9 +3991,9 @@ final class PairingCoordinator: ObservableObject {
                     kind: "pairing.answer",
                     sessionId: current.id,
                     deviceId: deviceID,
-                    deviceName: deviceName,
+                    deviceName: "Mac",
                     publicKey: current.localEphemeralKey,
-                    protocolVersion: SessionSecurity.protocolVersion
+                    protocolVersion: PrivateFrames.version
                 )
                 guard let publicKey = revealed else {
                     // Protocol 2 first pairing: answer first; the key and the code come with pairing.reveal.
@@ -4018,6 +4060,9 @@ final class PairingCoordinator: ObservableObject {
                 // Allow pairing was tapped there: this retry got its answer.
                 if pairingSession === current { endAllowWait() }
                 current.remoteProtocol = message.protocolVersion ?? 1
+                if current.remoteProtocol >= PrivateFrames.version, trustedIdentityKey(remoteDeviceID) != nil {
+                    current.peerName = knownPeerName(remoteDeviceID)
+                }
                 if current.committed && current.remoteProtocol < SessionSecurity.protocolVersion {
                     current.failure = .oldVersion
                     throw PairingError.invalidMessage
@@ -4101,7 +4146,7 @@ final class PairingCoordinator: ObservableObject {
                 // Only Macs advertise it (outside knownDraftFeatureKeys): settings only Macs share go to this peer.
                 let handoffTakeover = decodeFeatureFlag(plaintext, handoffTakeoverFeatureKey)
                 let phoneID = current.remoteDeviceID
-                current.fastTransfers = draftKeys[filesFastFeatureKey] == true
+                current.fastTransfers = current.bluetooth == nil && draftKeys[filesFastFeatureKey] == true
                 current.peerResume = draftKeys[FileResume.featureKey] == true && !AgentPeerRules.isAgent(draftKeys)
                 current.peerLarge = decodeFeatureFlag(plaintext, FileLimits.largeFeatureKey) && !AgentPeerRules.isAgent(draftKeys)
                 ContinoidLog.transport.notice("fast transfers=\(current.fastTransfers, privacy: .public) peerKey=\(draftKeys[filesFastFeatureKey] == true, privacy: .public) protocol2=\(current.envelopeKey != nil, privacy: .public)")
@@ -4948,7 +4993,7 @@ final class PairingCoordinator: ObservableObject {
         diagnostics.record(category: "transport", event: "connected", outcome: source.rawValue, device: id, detail: "after_\(attempts)_attempts")
         var record = healthRecords[id] ?? DeviceHealthRecord()
         record.connectedSince = Date()
-        record.route = current.wired ? .usb : current.tunnel.map { connectionRoute(forTunnel: $0.route) } ?? connectionRoute(forHost: current.remoteHost)
+        record.route = current.bluetooth != nil ? .bluetooth : current.wired ? .usb : current.tunnel.map { connectionRoute(forTunnel: $0.route) } ?? connectionRoute(forHost: current.remoteHost)
         record.tunnelRoute = current.tunnel?.route
         record.tunnelRelay = current.tunnel?.relay ?? current.tunnel?.vpn
         record.outbound = current.initiatedLocally
@@ -5032,12 +5077,12 @@ final class PairingCoordinator: ObservableObject {
         // Draft, edition only: Update all. Always on; whether phones may start this Mac's update is in updates.status.
         features[updatesFeatureKey] = true
         // Draft, edition only: this Mac supports viewing phone screens.
-        features[screenFeatureKey] = phoneScreen.enabled
+        features[screenFeatureKey] = current.bluetooth == nil && phoneScreen.enabled
         // Draft, edition only: this Mac can control a phone inside its screen stream, while it shows phone screens.
-        features[phoneControlFeatureKey] = phoneScreen.enabled
+        features[phoneControlFeatureKey] = current.bluetooth == nil && phoneScreen.enabled
         // Draft, edition only: this Mac's screen on that phone, only while the phone has a screen grant here.
-        features[screenControlFeatureKey] = macScreen.advertised(to: current.remoteDeviceID)
-        features[extendedDisplayFeatureKey] = macScreen.extendedDisplayAdvertised(to: current.remoteDeviceID)
+        features[screenControlFeatureKey] = current.bluetooth == nil && macScreen.advertised(to: current.remoteDeviceID)
+        features[extendedDisplayFeatureKey] = current.bluetooth == nil && macScreen.extendedDisplayAdvertised(to: current.remoteDeviceID)
         // Draft, edition only: Text messages, while its switch is on here (off by default).
         features[smsFeatureKey] = settings.smsEnabled
         // Draft, edition only: the Calls window, while it is on and allowed for this phone, protocol 2 only.
@@ -5047,7 +5092,7 @@ final class PairingCoordinator: ObservableObject {
         // Draft, edition only: Connect anywhere, while its switch is on and the core runs.
         features[connectFeatureKey] = connectAdvertised
         // Draft, edition only: binary chunk frames and a byte window (FastTransfer.swift). A capability, so always on.
-        features[filesFastFeatureKey] = FastTransferSettings.enabled
+        features[filesFastFeatureKey] = current.bluetooth == nil && FastTransferSettings.enabled
         // Draft, edition only: resuming interrupted files (FileResume.swift). A capability, on protocol 2 sessions only.
         features[FileResume.featureKey] = current.envelopeKey != nil
         // Draft, edition only: single files up to 256 GiB (FileLimits.swift). A capability, on protocol 2 sessions only.
@@ -5325,8 +5370,10 @@ final class PairingCoordinator: ObservableObject {
                 return
             }
         }
-        // A phone that once spoke protocol 2 keeps it: a session without envelope tags is a downgrade.
-        if current.envelopeKey == nil && protocolPins.pinned(current.remoteDeviceID) >= SessionSecurity.protocolVersion {
+        if current.remoteProtocol >= PrivateFrames.version, let key = current.pairingKey {
+            current.channel = PrivateFrames(key: key, initiator: current.initiatedLocally)
+        }
+        if current.negotiatedVersion < protocolPins.pinned(current.remoteDeviceID) {
             ContinoidLog.pairing.error("protocol downgrade refused")
             current.failure = .invalid
             current.dropReason = "protocol_downgrade"
@@ -5419,7 +5466,7 @@ final class PairingCoordinator: ObservableObject {
             return ConnectCrypto.transcriptV2(sessionID: current.id, initiator: fields[0], responder: fields[1],
                                               initiatorKey: fields[2], responderKey: fields[3], exporter: exporter)
         }
-        return Data((["continoid-auth-v1", current.id] + fields).joined(separator: "\0").utf8)
+        return Data(([current.channel == nil ? "continoid-auth-v1" : "continoid-auth-v3", current.id] + fields).joined(separator: "\0").utf8)
     }
 
     private func trustedIdentityKey(_ deviceID: String) -> String? {
@@ -5819,7 +5866,7 @@ final class PairingCoordinator: ObservableObject {
         configure(current) { [weak self, weak current] in
             guard let self, let current else { return }
             // The bridge's one-time token comes first; then the session is stream 0 of the tunnel.
-            current.connection.send(content: Data((tunnel.token + "\n").utf8), completion: .contentProcessed { _ in })
+            current.connection?.send(content: Data((tunnel.token + "\n").utf8), completion: .contentProcessed { _ in })
             guard tunnel.quicClient else { return }
             guard offerAllowed else {
                 current.dropReason = "not_trusted"
@@ -5830,10 +5877,10 @@ final class PairingCoordinator: ObservableObject {
                 kind: "pairing.offer",
                 sessionId: current.id,
                 deviceId: self.deviceID,
-                deviceName: self.deviceName,
+                deviceName: "Mac",
                 publicKey: current.localEphemeralKey,
                 targetDeviceId: tunnel.peer,
-                protocolVersion: SessionSecurity.protocolVersion
+                protocolVersion: PrivateFrames.version
             ))
         }
     }
@@ -5866,7 +5913,8 @@ final class PairingCoordinator: ObservableObject {
 
     /// The session's tier for the duplicate rule, the same on both ends.
     private func tier(of current: Session) -> SessionTier {
-        current.wired ? .usb : sessionTier(tunnel: current.tunnel != nil, remoteHost: tierHost(current.connection))
+        if current.bluetooth != nil { return .bluetooth }
+        return current.wired ? .usb : sessionTier(tunnel: current.tunnel != nil, remoteHost: current.connection.flatMap(tierHost))
     }
 
     /// LAN first rule 2: a transfer with this device runs, in any form.
@@ -6035,6 +6083,7 @@ final class PairingCoordinator: ObservableObject {
         connect.network(reason)
         let sent = Date()
         for (_, current) in registry.broadcastTargets({ _, _ in true }) {
+            guard current.bluetooth == nil, !current.wired else { continue }
             current.send(PairingMessage(kind: "heartbeat.ping", sessionId: current.id, messageId: UUID().uuidString.lowercased()))
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak current] in
                 guard let self, let current, self.registry.isActive(current), current.lastReceivedAt < sent else { return }
@@ -7529,7 +7578,6 @@ final class PairingCoordinator: ObservableObject {
     private func saveTrust(_ current: Session) {
         guard let identityKey = current.remoteIdentityKey else { return }
         let remoteID = current.remoteDeviceID.lowercased()
-        if current.envelopeKey != nil { protocolPins.pin(remoteID, version: SessionSecurity.protocolVersion) }
         let wasTrusted = trustedIdentityKey(remoteID) != nil
         // A first pairing over the tailnet starts restricted, whatever the device says it is: everything off until the
         // person taps Trust as my device (Settings > Devices). Being on the tailnet grants nothing by itself.
@@ -7543,6 +7591,7 @@ final class PairingCoordinator: ObservableObject {
             name: current.peerName,
             identityKey: identityKey
         ) {
+            if current.envelopeKey != nil { protocolPins.pin(remoteID, version: current.negotiatedVersion) }
             trustedDeviceIDs.insert(remoteID)
             // Every authentication saves trust again; only a pairing is an activity. Reconnects stay out of the stream.
             if ActivityRules.recordsPairing(confirmedCode: current.token != nil, wasTrusted: wasTrusted) {
@@ -7821,7 +7870,7 @@ private final class SessionSpeedLink: SpeedTestLink {
         session.sendFast(kind: FastFrame.speedKind, id: testId, sequence: sequence, plaintext: plaintext)
     }
 
-    var path: NWPath? { session.connection.currentPath }
+    var path: NWPath? { session.connection?.currentPath }
 }
 
 extension PairingCoordinator: SpeedTestHost {
@@ -7848,7 +7897,8 @@ extension PairingCoordinator: SpeedTestHost {
 }
 
 final class Session {
-    let connection: NWConnection
+    let connection: NWConnection?
+    let bluetooth: BluetoothLink?
     var peerScreenshotGallery = false
     var peerPhoneMediaDetails = false
     var peerName: String
@@ -7928,6 +7978,14 @@ final class Session {
     var onFailure: (() -> Void)?
     /// Confined to `receiveQueue`.
     private var frames = ProtocolFrameReader()
+    private var privateFrames: PrivateFrames?
+    var channel: PrivateFrames? {
+        get { fastLock.withLock { privateFrames } }
+        set { fastLock.withLock { privateFrames = newValue } }
+    }
+    var negotiatedVersion: Int64 {
+        channel == nil ? (envelopeKey == nil ? 1 : SessionSecurity.protocolVersion) : PrivateFrames.version
+    }
     /// Frames are split, decoded and decrypted here, off the main thread; the main thread only routes them.
     private let receiveQueue = DispatchQueue(label: "com.continoid.app.session.receive", qos: .userInitiated)
     private let fastLock = NSLock()
@@ -7940,7 +7998,14 @@ final class Session {
 
     init(connection: NWConnection, peerName: String) {
         self.connection = connection
+        self.bluetooth = nil
         self.peerName = peerName
+    }
+
+    init(bluetooth: BluetoothLink) {
+        self.connection = nil
+        self.bluetooth = bluetooth
+        self.peerName = "Android"
     }
 
     /// This Mac's generation for this session in the screen/control contract (Binding.transport): one counter per
@@ -7996,34 +8061,48 @@ final class Session {
         return tagged
     }
 
+    private func writeWire(_ bytes: Data, completion: @escaping (NWError?) -> Void) {
+        if let bluetooth {
+            bluetooth.send(bytes) { completion($0 ? nil : .posix(.EIO)) }
+        } else {
+            connection?.send(content: bytes, completion: .contentProcessed(completion))
+        }
+    }
+
+    private func wireMessage(_ message: PairingMessage) throws -> Data {
+        let json = try JSONEncoder().encode(framed(message))
+        if let channel { return try channel.seal(json) }
+        return json + Data([0x0A])
+    }
+
     func send(_ message: PairingMessage) {
-        guard let encoded = try? JSONEncoder().encode(framed(message)) else { return }
-        connection.send(content: encoded + Data([0x0A]), completion: .contentProcessed { error in
+        guard let encoded = try? wireMessage(message) else { return }
+        writeWire(encoded) { error in
             if let error { ContinoidLog.transport.error("send failed kind=\(message.kind, privacy: .public) error=\(String(describing: error), privacy: .public)") }
-        })
+        }
     }
 
     /// A message with a callback once it has gone to the socket (true) or failed (false). Any thread.
     func send(_ message: PairingMessage, completion: @escaping (Bool) -> Void) {
-        guard let encoded = try? JSONEncoder().encode(framed(message)) else {
+        guard let encoded = try? wireMessage(message) else {
             completion(false)
             return
         }
-        connection.send(content: encoded + Data([0x0A]), completion: .contentProcessed { error in
+        writeWire(encoded) { error in
             if let error { ContinoidLog.transport.error("send failed kind=\(message.kind, privacy: .public) error=\(String(describing: error), privacy: .public)") }
             completion(error == nil)
-        })
+        }
     }
 
     func sendAndWait(_ message: PairingMessage) -> Bool {
-        guard let encoded = try? JSONEncoder().encode(framed(message)) else { return false }
+        guard let encoded = try? wireMessage(message) else { return false }
         let semaphore = DispatchSemaphore(value: 0)
         var succeeded = false
-        connection.send(content: encoded + Data([0x0A]), completion: .contentProcessed { error in
+        writeWire(encoded) { error in
             succeeded = error == nil
             if let error { ContinoidLog.transport.error("send failed kind=\(message.kind, privacy: .public) error=\(String(describing: error), privacy: .public)") }
             semaphore.signal()
-        })
+        }
         return semaphore.wait(timeout: .now() + 15) == .success && succeeded
     }
 
@@ -8034,9 +8113,10 @@ final class Session {
         guard let context = binaryContext,
               let frame = try? sealFastFrame(kind: kind, id: id, sequence: sequence, plaintext: plaintext, key: context.key,
                                              sender: context.local) else { return false }
-        connection.send(content: frame, completion: .contentProcessed { error in
+        guard let wire = try? (channel?.seal(frame) ?? frame) else { return false }
+        writeWire(wire) { error in
             if let error { ContinoidLog.transport.error("send failed kind=binary error=\(String(describing: error), privacy: .public)") }
-        })
+        }
         return true
     }
 
@@ -8054,6 +8134,14 @@ final class Session {
     /// handled the last batch, as before fast transfers, so an unauthenticated peer cannot queue work faster than the
     /// main thread drops it. Once authenticated (binary frames allowed), reads are 1 MiB and start at once.
     func receive() {
+        if let bluetooth {
+            bluetooth.receive { [weak self] bytes in
+                guard let self else { return }
+                self.receiveQueue.async { self.parse(bytes, ended: bytes == nil, error: nil) }
+            }
+            return
+        }
+        guard let connection else { return }
         let authenticated = binaryContext != nil
         connection.receive(minimumIncompleteLength: 1, maximumLength: authenticated ? 1 << 20 : 1 << 16) { [weak self] data, _, complete, error in
             guard let self else { return }
@@ -8074,10 +8162,18 @@ final class Session {
         if let data { frames.append(data) }
         let context = binaryContext
         frames.binaryAllowed = context != nil
+        frames.channel = channel
+        var resumeBuffered = false
         var events: [Event] = []
         var failure: String?
         while true {
             do {
+                // The answer, reveal or confirm can change the framing of bytes already in this read.
+                // Process a single handshake frame on main before interpreting the next one.
+                if context == nil, !events.isEmpty, !frames.buffer.isEmpty {
+                    resumeBuffered = true
+                    break
+                }
                 guard let frame = try frames.nextFrame() else { break }
                 switch frame {
                 case let .message(message):
@@ -8104,7 +8200,7 @@ final class Session {
                 break
             }
         }
-        if failure == nil, frames.overLimit {
+        if failure == nil, !resumeBuffered, frames.overLimit {
             ContinoidLog.transport.error("protocol frame exceeded size limit")
             failure = "frame_too_large"
         }
@@ -8148,6 +8244,8 @@ final class Session {
                 self.dropReason = failure
                 self.close()
                 self.onFailure?()
+            } else if resumeBuffered, !self.closed {
+                self.receiveQueue.async { self.parse(nil, ended: ended, error: error) }
             } else if ended {
                 if self.dropReason == nil {
                     self.dropReason = error.map(connectionDropReason) ?? "closed_by_peer"
@@ -8164,15 +8262,21 @@ final class Session {
 
     func close() {
         closed = true
-        connection.cancel()
+        connection?.cancel()
+        if let bluetooth { DispatchQueue.main.async { bluetooth.close() } }
     }
 
     /// A pairing.cancel (or any last word) that must reach the phone: a plain close drops a send still queued, so
     /// the connection closes once this has gone out. Nothing more is read from the session meanwhile.
     func sendThenClose(_ message: PairingMessage) {
         closing = true
-        guard let encoded = try? JSONEncoder().encode(framed(message)) else { return close() }
-        sendFinalAndCancel(connection, encoded + Data([0x0A]))
+        guard let encoded = try? wireMessage(message) else { return close() }
+        if let bluetooth {
+            bluetooth.send(encoded) { _ in bluetooth.close() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { bluetooth.close() }
+        } else if let connection {
+            sendFinalAndCancel(connection, encoded)
+        }
     }
 
     func acceptMessageID(_ id: String) -> Bool { seenMessageIDs.accept(id) }
@@ -8368,7 +8472,9 @@ final class OutgoingFileTransfer {
                     try pacer.waitForAll { self.isCancelled }
                     session.lastFastWindow = pacer.windowBytes
                 }
-                while !fast, let chunk = try handle.read(upToCount: Self.chunkSize), !chunk.isEmpty {
+                let chunkSize = session.bluetooth == nil ? Self.chunkSize : 4096
+                let window: Int64 = session.bluetooth == nil ? Self.acknowledgementWindow : 1
+                while !fast, let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
                     guard !self.isCancelled else { throw PairingError.cancelled }
                     let sealed = try Self.encrypt(chunk, key: key)
                     guard session.sendAndWait(PairingMessage(
@@ -8380,8 +8486,8 @@ final class OutgoingFileTransfer {
                         transferId: self.transferID,
                         sequence: sequence
                     )) else { throw PairingError.invalidMessage }
-                    if sequence >= Self.acknowledgementWindow - 1 {
-                        try self.waitForAcknowledgement(sequence: sequence - (Self.acknowledgementWindow - 1))
+                    if sequence >= window - 1 {
+                        try self.waitForAcknowledgement(sequence: sequence - (window - 1))
                     }
                     sequence += 1
                     sent += Int64(chunk.count)

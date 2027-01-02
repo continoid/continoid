@@ -17,6 +17,7 @@ import org.json.JSONObject
 
 enum class RouteClass(val token: String) {
     USB("usb"),
+    BLUETOOTH("bluetooth"),
     /** A private LAN address (RFC 1918, link-local, IPv6 unique local or link-local, loopback). */
     SAME_NETWORK("same_network"),
 

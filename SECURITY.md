@@ -32,7 +32,20 @@ The native 0.5/0.6 clients use bounded newline-delimited JSON over TCP and
 application-layer AES-GCM for feature payloads. They do **not** currently use
 TLS or WebSockets. Ephemeral P-256 ECDH/HKDF establishes a session key; HMAC
 confirmation and signed transcripts bind the stored long-term peer identity.
-Routing headers and some acknowledgement/heartbeat messages are not encrypted.
+Protocol 3 wraps each complete frame in AES-GCM after key exchange. This
+includes the confirmation, routing headers, heartbeats and binary file frames.
+The initial exchange still exposes device IDs. Lengths, timing, addresses and
+system hostnames may identify peers. Local discovery uses rotating aliases
+and generic names. A party with the device ID and public key can recognize
+the rotating hint, which is never used as proof of identity.
+
+Older peers keep their existing framing, with routing headers and some
+acknowledgements visible. A peer that has authenticated using protocol 3
+is pinned to it until forgotten. Prior to that first successful upgrade,
+version negotiation can still fall back to protocol 2. Bluetooth pairing
+requires protocol 3 and the usual six-digit confirmation on both devices.
+The Bluetooth service UUID conveys a channel number, never a credential.
+
 Since protocol 2 (0.10) a first pairing commits to the initiator's key before
 the answer, so the six-digit code cannot be forced to match by a man in the
 middle, and when both ends speak protocol 2 every frame after pairing carries an

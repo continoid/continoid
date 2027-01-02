@@ -8,6 +8,7 @@ struct SettingsModel {
     var pairingFlow: PairingState = .idle
     var pairingRequest: PairingRequest?
     var pairingArmedSeconds = 0
+    var bluetoothPairing = BluetoothPairingState.idle
     /// Connected phones; more than one shows as a count.
     var connectedCount = 0
     var trustedDevices: [TrustedDeviceInfo] = []
@@ -244,6 +245,7 @@ struct SettingsActions {
     var pairAddress: (String) -> Void = { _ in }
     var pairingFlow = PairingFlowActions()
     var allowPairing: () -> Void = {}
+    var toggleBluetoothPairing: () -> Void = {}
     var stopAllowingPairing: () -> Void = {}
     var dismissPairingRequest: () -> Void = {}
     var trustAsMyDevice: (String) -> Void = { _ in }

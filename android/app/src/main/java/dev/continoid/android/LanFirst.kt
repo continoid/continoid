@@ -29,12 +29,13 @@ internal enum class SessionTier(val rank: Int, val wire: String) {
 
     /** A socket session over Tailscale, another VPN or a public address. */
     SOCKET(1, "socket"),
+    BLUETOOTH(2, "bluetooth"),
 
     /** A socket session to a private, link-local or loopback address. */
-    LAN(2, "lan"),
+    LAN(3, "lan"),
 
     /** The local Android Open Accessory bridge on both ends. */
-    USB(3, "usb"),
+    USB(4, "usb"),
 }
 
 /** The tier of a session: [tunnel] for a Connect anywhere tunnel, else from the socket's remote address. */
@@ -129,6 +130,12 @@ internal fun duplicateVerdict(
         candidateTier != existingTier && (candidateTier == SessionTier.USB || existingTier == SessionTier.USB) ->
             when {
                 candidateTier != SessionTier.USB -> DuplicateVerdict.TIER_EXISTING
+                activeTransfer -> DuplicateVerdict.TRANSFER
+                else -> DuplicateVerdict.TIER_NEW
+            }
+        candidateTier != existingTier && (candidateTier == SessionTier.BLUETOOTH || existingTier == SessionTier.BLUETOOTH) ->
+            when {
+                candidateTier.rank < existingTier.rank -> DuplicateVerdict.TIER_EXISTING
                 activeTransfer -> DuplicateVerdict.TRANSFER
                 else -> DuplicateVerdict.TIER_NEW
             }
