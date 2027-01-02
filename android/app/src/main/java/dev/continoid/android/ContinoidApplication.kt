@@ -21,6 +21,7 @@ import dev.continoid.android.remote.RemoteInputTransport
 import dev.continoid.android.remote.RemoteShortcuts
 import dev.continoid.android.remote.remoteShortcutTargets
 import dev.continoid.android.ui.UiPreferences
+import dev.continoid.core.discovery.DiscoveryContact
 import dev.continoid.core.discovery.LocalDiscoveryIdentity
 import dev.continoid.core.discovery.NsdDiscoveryService
 import java.io.File
@@ -172,7 +173,14 @@ class ContinoidApplication : Application() {
                 .drop(1)
                 .collect { documentIndex.placesChanged() }
         }
-        discovery = NsdDiscoveryService(this, LocalDiscoveryIdentity(deviceId, deviceName))
+        discovery = NsdDiscoveryService(this, LocalDiscoveryIdentity(deviceId, deviceName), pairing::discoveryIdentityKey)
+        applicationScope.launch {
+            pairing.trustedDevices.collect { devices ->
+                discovery.updateContacts(devices.mapNotNull { peer ->
+                    pairing.pinnedIdentityKey(peer.id)?.let { DiscoveryContact(peer.id, peer.name, it) }
+                })
+            }
+        }
         uiPreferences = UiPreferences(this)
         activityLog = ActivityLog(File(noBackupFilesDir, ActivityLog.FILE_NAME), Executors.newSingleThreadExecutor())
         activity = ActivityRecorder(activityLog, pairing, applicationScope) { uiPreferences.showPreviews.value }.also { it.start() }
@@ -728,7 +736,6 @@ class ContinoidApplication : Application() {
         settings.setDeviceName(value)
         val name = settings.state.value.deviceName
         pairing.updateDeviceName(name)
-        discovery.updateDeviceName(name)
     }
 
     private fun publishBattery(intent: Intent, network: PhoneNetworkStatus = PhoneNetworkStatusReader.current(this)) {

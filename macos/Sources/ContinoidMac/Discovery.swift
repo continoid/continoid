@@ -1,10 +1,22 @@
 import Foundation
 import os
+import CryptoKit
+
+struct DiscoveryContact: Equatable {
+    let id: String
+    let name: String
+    let key: String
+
+    func fingerprint(_ alias: String) -> String {
+        let text = "continoid-nearby-v1\0\(alias.lowercased())\0\(id.lowercased())\0\(key)"
+        return Data(SHA256.hash(data: Data(text.utf8))).base64EncodedString()
+    }
+}
 
 struct DiscoveredPeer: Identifiable, Equatable {
     let serviceName: String
-    let deviceIDHint: String?
-    let deviceNameHint: String
+    var deviceIDHint: String?
+    var deviceNameHint: String
     let platformHint: String?
     let protocolVersionHint: Int?
     var host: String?
@@ -16,13 +28,31 @@ struct DiscoveredPeer: Identifiable, Equatable {
     var tailnet: Bool = false
 
     var id: String { serviceName }
+    var alias: String?
+    var fingerprint: String?
+    var anonymousName: String?
+
+    func resolved(using contacts: [DiscoveryContact]) -> Self {
+        guard let alias, let anonymousName else { return self }
+        let contact = contacts.first { $0.fingerprint(alias) == fingerprint }
+        var peer = self
+        peer.deviceIDHint = contact?.id
+        peer.deviceNameHint = contact?.name ?? anonymousName
+        return peer
+    }
 }
 
 enum DiscoveryTXTRecord {
+    static func attributes(for local: DiscoveryContact, alias: String) -> [String: Data] {
+        ["alias": alias, "pairfp": local.fingerprint(alias), "name": "Mac · \(alias.prefix(4))",
+         "version": "1", "platform": "macos"].mapValues { Data($0.utf8) }
+    }
+
     static func parse(serviceName: String, attributes: [String: Data]) -> DiscoveredPeer {
         let id = decode(attributes["id"], limit: 36).flatMap {
             UUID(uuidString: $0) == nil ? nil : $0.lowercased()
         }
+        let alias = decode(attributes["alias"], limit: 36).flatMap { UUID(uuidString: $0)?.uuidString.lowercased() }
         let decodedName = decode(attributes["name"], limit: 64)
             .map { sanitizedReceivedDisplayName($0) }
         let name = decodedName?.isEmpty == false ? decodedName! : sanitizedReceivedDisplayName(String(serviceName.prefix(64)))
@@ -34,12 +64,14 @@ enum DiscoveryTXTRecord {
             .flatMap { $0 > 0 ? $0 : nil }
         return DiscoveredPeer(
             serviceName: serviceName,
-            deviceIDHint: id,
+            deviceIDHint: alias == nil ? id : nil,
             deviceNameHint: name,
             platformHint: platform,
             protocolVersionHint: version,
             host: nil,
-            port: nil
+            port: nil,
+            alias: alias, fingerprint: decode(attributes["pairfp"], limit: 44),
+            anonymousName: alias == nil ? nil : name
         )
     }
 
@@ -74,7 +106,21 @@ final class BonjourDiscovery: NSObject, ObservableObject {
     private var deviceName: String
     var localDeviceID: String { deviceID }
     var localDeviceName: String { deviceName }
-    private lazy var ownServiceName = "Continoid-\(deviceID.prefix(8))"
+    private var alias = UUID().uuidString.lowercased()
+    private var ownServiceName: String { "Continoid-\(alias.prefix(8))" }
+    private var rotation: DispatchWorkItem?
+    private var local: DiscoveryContact?
+    private var contacts: [DiscoveryContact] = []
+
+    func configure(publicKey: String?, contacts: [DiscoveryContact]) {
+        let previous = local?.key
+        local = publicKey.map { DiscoveryContact(id: deviceID, name: deviceName, key: $0) }
+        if isRunning, previous != publicKey { publish() }
+        guard self.contacts != contacts else { return }
+        self.contacts = contacts
+        let updated = peers.map { $0.resolved(using: contacts) }
+        if updated != peers { peers = updated }
+    }
     /// Called after each restart, with the reason (for diagnostics).
     var onRestart: ((String) -> Void)?
 
@@ -95,7 +141,6 @@ final class BonjourDiscovery: NSObject, ObservableObject {
         let name = String(value.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
         guard !name.isEmpty, name != deviceName else { return }
         deviceName = name
-        if isRunning { restart(reason: "rename") }
     }
 
     func start() {
@@ -162,6 +207,8 @@ final class BonjourDiscovery: NSObject, ObservableObject {
     }
 
     private func tearDown() {
+        rotation?.cancel()
+        rotation = nil
         browser?.delegate = nil
         browser?.stop()
         browser = nil
@@ -173,6 +220,18 @@ final class BonjourDiscovery: NSObject, ObservableObject {
     }
 
     private func publish() {
+        rotation?.cancel()
+        publishedService?.delegate = nil
+        publishedService?.stop()
+        publishedService = nil
+        guard let local else { return }
+        alias = UUID().uuidString.lowercased()
+        let next = DispatchWorkItem { [weak self] in
+            guard let self, self.isRunning else { return }
+            self.publish()
+        }
+        rotation = next
+        DispatchQueue.main.asyncAfter(deadline: .now() + 900, execute: next)
         let service = NetService(
             domain: "local.",
             type: Self.serviceType,
@@ -180,12 +239,7 @@ final class BonjourDiscovery: NSObject, ObservableObject {
             port: Self.defaultPort
         )
         service.delegate = self
-        service.setTXTRecord(NetService.data(fromTXTRecord: [
-            "id": Data(deviceID.utf8),
-            "name": Data(String(deviceName.prefix(64)).utf8),
-            "version": Data("1".utf8),
-            "platform": Data("macos".utf8),
-        ]))
+        service.setTXTRecord(NetService.data(fromTXTRecord: DiscoveryTXTRecord.attributes(for: local, alias: alias)))
         service.publish()
         publishedService = service
     }
@@ -199,7 +253,9 @@ final class BonjourDiscovery: NSObject, ObservableObject {
         let attributes = service.txtRecordData().map(NetService.dictionary(fromTXTRecord:)) ?? [:]
         var peer = DiscoveryTXTRecord.parse(serviceName: service.name, attributes: attributes)
         // A renamed copy of this Mac's own service (name conflict after a restart) is not a peer.
-        guard peer.deviceIDHint != deviceID else { return }
+        guard services[service.name] === service, peer.deviceIDHint != deviceID,
+              peer.alias.map({ local?.fingerprint($0) != peer.fingerprint || peer.fingerprint == nil }) ?? true else { return }
+        peer = peer.resolved(using: contacts)
         peer.host = service.hostName
         peer.port = service.port > 0 ? service.port : nil
         peer.addresses = Self.ipAddresses(service.addresses ?? [])

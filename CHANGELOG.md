@@ -2,6 +2,7 @@
 
 ## 1.0.7
 
+- Local discovery uses rotating aliases and generic names. Paired devices recognize each other using their saved identities.
 - Improved Mac playback controls on Android. Music and Spotify changes appear sooner, short gaps in metadata no longer clear the controls immediately, and expired playback information clears when a Mac stops sending updates. The Pause button uses an explicit pause command when available.
 - The Mac rechecks the local network when a file or folder transfer finishes or is cancelled. Opening the menu also checks an idle Wi-Fi connection that missed a heartbeat.
 - Improved on-device code reading for bank messages, formatted digits and mail previews. A compatible phone can send the matching expanded text of a shortened, visible SMS to the Mac's code reader. Two different clearly labelled active codes leave the alert plain.

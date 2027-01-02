@@ -390,7 +390,17 @@ final class PairingCoordinator: ObservableObject {
     @Published private(set) var connectedPhones: [PhoneConnection] = []
     /// The phone outgoing actions aim at (nil: the latest connection).
     @Published private(set) var selectedDeviceID: String?
-    @Published private(set) var trustedDeviceIDs: Set<String>
+    @Published private(set) var trustedDeviceIDs: Set<String> {
+        didSet { refreshDiscoveryContacts() }
+    }
+    private weak var nearby: BonjourDiscovery?
+
+    private func refreshDiscoveryContacts() {
+        nearby?.configure(publicKey: identity?.publicKey, contacts: trustedDevices.compactMap { peer in
+            guard trustedDeviceIDs.contains(peer.id), let key = trustedIdentityKey(peer.id) else { return nil }
+            return DiscoveryContact(id: peer.id, name: peer.name, key: key)
+        })
+    }
     /// Set while the pairing file cannot be loaded (for example the one-time Keychain move was
     /// denied). Pairing and reconnects wait until it clears; the panel explains why.
     @Published private(set) var pairingStoreIssue: PairingStoreIssue?
@@ -1114,6 +1124,8 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func observe(_ discovery: BonjourDiscovery) {
+        nearby = discovery
+        refreshDiscoveryContacts()
         restartDiscovery = { [weak discovery] reason in discovery?.restart(reason: reason) }
         discoveryHealth = { [weak discovery] in discovery?.health ?? .stopped }
         discoveryCancellable = discovery.$peers.sink { [weak self] peers in
@@ -1675,6 +1687,7 @@ final class PairingCoordinator: ObservableObject {
             trustUpdated = false
         }
         phoneMedia.updateDeviceName(name, for: phoneID)
+        if trustUpdated { refreshDiscoveryContacts() }
         if sessionUpdated || trustUpdated { publish() }
     }
 
@@ -5662,7 +5675,7 @@ final class PairingCoordinator: ObservableObject {
         rediscoverStatus = L10n.text("rediscover.looking", fallback: "Looking for devices\u{2026}")
         ContinoidLog.reconnect.notice("look for devices again disconnected=\(missing.count, privacy: .public)")
         diagnostics.record(category: "discovery", event: "manual", detail: "\(missing.count)_disconnected")
-        let nearbyBefore = Set(lastPeers.compactMap(\.deviceIDHint))
+        let nearbyBefore = Set(lastPeers.compactMap { $0.deviceIDHint ?? $0.alias })
         restartDiscoveryNow(reason: "manual")
         discoveryWindowStart = missing.isEmpty ? nil : clock.now
         for id in missing.keys.sorted() { reconnect.dialEverywhere(id, reason: "manual") }
@@ -5684,7 +5697,7 @@ final class PairingCoordinator: ObservableObject {
         let found = run.missing.filter { registry.session(for: $0.key) != nil }.map(\.value).sorted()
         let stillMissing = run.missing.filter { registry.session(for: $0.key) == nil }.map(\.value).sorted()
         let newNearby = lastPeers.filter { peer in
-            guard let id = peer.deviceIDHint else { return false }
+            guard let id = peer.deviceIDHint ?? peer.alias else { return false }
             return !trustedDeviceIDs.contains(id) && !run.nearbyBefore.contains(id)
         }.map(\.deviceNameHint)
         rediscoverStatus = rediscoverSummary(found: found + newNearby, stillMissing: stillMissing)

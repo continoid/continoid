@@ -46,7 +46,9 @@ UTF-8 and advisory:
 
 | Key | Meaning | Limit |
 | --- | --- | --- |
-| `id` | Stable random UUID, used only as a hint before authentication | 36 bytes |
+| `id` | Legacy device UUID, omitted by private publishers | 36 bytes |
+| `alias` | Random UUID refreshed every 15 minutes | 36 bytes |
+| `pairfp` | Rotating hint for previously paired devices | 44 bytes |
 | `name` | User-visible device name | 64 bytes |
 | `version` | Highest supported envelope major version | 8 bytes |
 | `platform` | `android`, `macos`, or a future identifier | 16 bytes |
@@ -55,6 +57,13 @@ The SRV port identifies the native TCP listener. TXT, hostnames, addresses,
 and ports are attacker-controlled until the peer authenticates. Implementations
 must deduplicate discoveries by service instance and refresh endpoints on every
 network change.
+
+Private publishers use the alias prefix in the service instance and generic
+platform name. The hint is Base64(SHA256(UTF8("continoid-nearby-v1" + NUL +
+lowercase alias + NUL + lowercase device UUID + NUL + Base64 signing public
+key))). Look up the saved name and ID locally. This hint never grants trust.
+Anyone who already knows the ID and key can recognize the device. Bonjour
+hostnames and network addresses may still identify it.
 
 ### Pairing over the tailnet (Continoid edition, phase 2)
 

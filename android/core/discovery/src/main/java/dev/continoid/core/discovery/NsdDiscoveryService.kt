@@ -28,7 +28,8 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class NsdDiscoveryService(
     context: Context,
-    private var identity: LocalDiscoveryIdentity,
+    private val identity: LocalDiscoveryIdentity,
+    private val publicKey: () -> String,
     private val servicePort: Int = DEFAULT_PORT,
 ) : DiscoveryService {
     private val nsd = context.applicationContext.getSystemService(NsdManager::class.java)
@@ -52,7 +53,11 @@ class NsdDiscoveryService(
     private var resolving: String? = null
     private var resolveTimeout: ScheduledFuture<*>? = null
 
-    private val registeredServiceName get() = "Continoid-${identity.deviceId.take(8)}"
+    private var alias = ""
+    private var local: DiscoveryContact? = null
+    private var rotation: ScheduledFuture<*>? = null
+    private var contacts = emptyList<DiscoveryContact>()
+    private val registeredServiceName get() = "Continoid-" + alias.take(8)
 
     override fun start() = post {
         if (wanted) return@post
@@ -100,14 +105,9 @@ class NsdDiscoveryService(
         }, RESTART_GAP_MILLIS, TimeUnit.MILLISECONDS)
     }
 
-    fun updateDeviceName(value: String) = post {
-        val name = value.trim().take(64).ifBlank { "Android device" }
-        if (name == identity.deviceName) return@post
-        identity = identity.copy(deviceName = name)
-        if (wanted) {
-            // restart() posts; it runs right after this block.
-            restart("rename")
-        }
+    fun updateContacts(value: List<DiscoveryContact>) = post {
+        contacts = value
+        emitPeers()
     }
 
     fun shutdown() {
@@ -124,26 +124,28 @@ class NsdDiscoveryService(
 
     private fun begin() {
         val current = ++generation
+        alias = UUID.randomUUID().toString()
+        rotation = worker.schedule({ if (current == generation && wanted) restart("rotate") }, 15, TimeUnit.MINUTES)
+        local = runCatching { DiscoveryContact(identity.deviceId, identity.deviceName, publicKey()) }.getOrNull()
         val info = NsdServiceInfo().apply {
             serviceName = registeredServiceName
             serviceType = SERVICE_TYPE
             port = servicePort
-            setAttribute("id", identity.deviceId)
-            setAttribute("name", identity.deviceName.take(64))
-            setAttribute("version", PROTOCOL_VERSION.toString())
-            setAttribute("platform", "android")
+            local?.let { DiscoveryTxtRecord.attributes(it, alias).forEach { (key, value) -> setAttribute(key, value) } }
         }
         val registrationListener = registrationListener(current)
         val discoveryListener = discoveryListener(current)
         registration = registrationListener
         discovery = discoveryListener
-        runCatching { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, registrationListener) }
+        if (local != null) runCatching { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, registrationListener) }
             .onFailure { DiscoveryLog.w("DISCOVERY publish call failed", it) }
         runCatching { nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener) }
             .onFailure { DiscoveryLog.w("DISCOVERY browse call failed", it) }
     }
 
     private fun tearDown() {
+        rotation?.cancel(false)
+        rotation = null
         generation++
         registration?.let { listener -> runCatching { nsd.unregisterService(listener) } }
         discovery?.let { listener -> runCatching { nsd.stopServiceDiscovery(listener) } }
@@ -244,6 +246,7 @@ class NsdDiscoveryService(
         val parsed = DiscoveryTxtRecord.parse(info.serviceName, attributes)
         // A renamed copy of this phone's own service (name conflict after a restart) is not a peer.
         if (parsed.deviceIdHint.equals(identity.deviceId, ignoreCase = true)) return
+        if (parsed.alias != null && parsed.fingerprint != null && parsed.fingerprint == local?.fingerprint(parsed.alias)) return
         val addresses = orderedAddresses(resolvedHosts(info))
         if (parsed.key !in found && found.size >= MAX_FOUND_PEERS) return
         found[parsed.key] = parsed.copy(
@@ -261,7 +264,7 @@ class NsdDiscoveryService(
         if (Build.VERSION.SDK_INT >= 34) info.hostAddresses else listOfNotNull(info.host)
 
     private fun emitPeers() {
-        mutablePeers.value = found.values.sortedBy { it.deviceNameHint.lowercase() }
+        mutablePeers.value = found.values.map { it.resolved(contacts) }.sortedBy { it.deviceNameHint.lowercase() }
     }
 
     companion object {

@@ -1533,7 +1533,7 @@ class PairingCoordinator(
         synchronized(discoveryLock) {
             if (rediscoverRun != null) return
             missing = disconnectedTrustedIds().associateWith(::knownPeerName)
-            val nearbyBefore = lastPeers.mapNotNullTo(HashSet()) { it.deviceIdHint }
+            val nearbyBefore = lastPeers.mapNotNullTo(HashSet()) { it.deviceIdHint ?: it.alias }
             val finish = reconnectClock.schedule(ReconnectPolicy.REDISCOVER_WINDOW_MILLIS) { finishRediscover() }
             rediscoverRun = Triple(missing, nearbyBefore, finish)
             discoveryWindowStart = if (missing.isEmpty()) null else SystemClock.elapsedRealtime()
@@ -1565,7 +1565,10 @@ class PairingCoordinator(
         val found = missing.filterKeys { registry.session(it) != null }.values.sorted()
         val stillMissing = missing.filterKeys { registry.session(it) == null }.values.sorted()
         val trusted = trust.trustedDeviceIds.value
-        val newNearby = lastPeers.filter { peer -> peer.deviceIdHint?.let { it !in trusted && it !in nearbyBefore } == true }.map { it.deviceNameHint }
+        val newNearby = lastPeers.filter { peer ->
+            val id = peer.deviceIdHint ?: peer.alias ?: return@filter false
+            id !in trusted && id !in nearbyBefore
+        }.map { it.deviceNameHint }
         mutableRediscover.value = RediscoverState.Done(found + newNearby, stillMissing)
         diagnostics.record("discovery", "manual_done", detail = "${found.size}_found_${stillMissing.size}_missing")
     }
@@ -3002,6 +3005,8 @@ class PairingCoordinator(
     }
 
     /** The pinned identity key of a trusted device (phone control grants are bound to it). */
+    internal fun discoveryIdentityKey(): String = identity.publicKey()
+
     fun pinnedIdentityKey(deviceId: String): String? = trust.identityKey(deviceId)
 
     /** The Mac shows phone_control_draft1 and screen sharing is available with it. */
