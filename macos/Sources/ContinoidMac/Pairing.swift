@@ -953,7 +953,8 @@ final class PairingCoordinator: ObservableObject {
         wireMacScreen()
         mediaController.allowed = { [weak self] in
             guard let self, case .connected = self.state else { return false }
-            return self.isFeatureAvailable(.media)
+            // A different selected phone with Media off must not starve the other phones' heartbeats.
+            return self.registry.connectedIDs.contains { self.isFeatureAvailable(.media, for: $0) }
         }
         mediaController.onState = { [weak self] payload in
             // Every phone with Media on shows this Mac's player.
@@ -6963,7 +6964,7 @@ final class PairingCoordinator: ObservableObject {
         let legacySources = Set(activeRemoteCalls.all.filter {
             remoteCallPausesMedia($0.type) && !callMedia.handlesCalls(from: $0.deviceID)
         }.map(\.deviceID))
-        mediaController.callChanged(active: !legacySources.isEmpty)
+        mediaController.callChanged(active: legacySources.contains { isFeatureAvailable(.media, for: $0) })
         callMedia.setLegacySources(mediaController.pauseForCalls ? legacySources : [])
         refreshCallOverlay()
         refreshCallRinging()

@@ -3,6 +3,7 @@ package dev.continoid.android
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import java.net.URI
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +49,9 @@ data class MacMediaState(
     /** [control] (toggle, pause, next, previous, seek or volume) can be sent now. */
     fun allows(control: String): Boolean = ready && (controls?.contains(control) ?: true)
 
+    /** A late Pause must not resume a player that already stopped. Older peers use toggle. */
+    val playbackAction: String get() = if (playing && controls?.contains("pause") == true) "pause" else "toggle"
+
     companion object {
         val CONTROLS = setOf("toggle", "pause", "next", "previous", "seek", "volume")
 
@@ -76,6 +80,9 @@ data class MacMediaState(
     }
 }
 
+/** A cached player belongs to one session. Selecting its Mac again must not renew the sample. */
+internal class MacMediaSample(val state: MacMediaState, val expiresAtMillis: Long)
+
 /** How a link sent with Open on Mac ended. [serial] tells two equal results apart. */
 data class LinkSendResult(val outcome: Outcome, val serial: Long) {
     enum class Outcome { OPENED, QUEUED, DECLINED, NOT_CONFIRMED, NOT_SENT }
@@ -94,6 +101,7 @@ class QuickActions(
     private val linksOpenFor: (String) -> Boolean = { linksOpenSupported() },
     private val sessionIdFor: (String) -> String? = { null },
     private val selectedDeviceId: () -> String? = { null },
+    private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
 ) {
     data class DirectedLink(val id: String, val deviceId: String, val sessionId: String?, val result: kotlinx.coroutines.CompletableDeferred<LinkSendResult.Outcome>)
     private val directedLinks = mutableMapOf<String, DirectedLink>()
@@ -144,6 +152,29 @@ class QuickActions(
     val linkDelivered = mutableLinkDelivered.asSharedFlow()
     private val mutableMedia = MutableStateFlow(MacMediaState())
     val media = mutableMedia.asStateFlow()
+    private var mediaExpiry: Job? = null
+
+    /** Even an identical heartbeat sample renews the deadline, independently of StateFlow equality. */
+    @Synchronized internal fun showMedia(sample: MacMediaSample?) {
+        mediaExpiry?.cancel()
+        mediaExpiry = null
+        val remaining = (sample?.expiresAtMillis ?: 0L) - elapsedMillis()
+        if (sample == null || remaining <= 0 || !available(ContinoidFeature.MEDIA)) {
+            mutableMedia.value = MacMediaState()
+            return
+        }
+        mutableMedia.value = sample.state
+        mediaExpiry = scope.launch {
+            delay(remaining)
+            synchronized(this@QuickActions) {
+                if (mediaExpiry === coroutineContext[Job]) {
+                    mediaExpiry = null
+                    mutableMedia.value = MacMediaState()
+                }
+            }
+        }
+    }
+
     private data class PendingRequest(val id: String, val deviceId: String?, val expiry: Job)
     private val pending = mutableMapOf<String, PendingRequest>()
     private var sequence = 0L
@@ -248,12 +279,6 @@ class QuickActions(
                     else R.string.quick_link_declined,
                 )
             }
-            "media.state" -> {
-                val expectedSender = selectedDeviceId()
-                if (sender != null && expectedSender != null && sender != expectedSender) return
-                if (!available(ContinoidFeature.MEDIA)) return
-                mutableMedia.value = MacMediaState.parse(payload) ?: return
-            }
         }
     }
 
@@ -267,7 +292,7 @@ class QuickActions(
     fun dismissLink() { mutableLink.value = null }
     @Synchronized fun policyChanged() {
         if (!linkAllowed()) mutableLink.value = null
-        if (!available(ContinoidFeature.MEDIA)) mutableMedia.value = MacMediaState()
+        if (!available(ContinoidFeature.MEDIA)) showMedia(null)
         pending.entries.removeAll { (feature, operation) ->
             val disabled = ContinoidFeature.entries.find { it.key == feature }?.let { !available(it) } ?: true
             if (disabled) { operation.expiry.cancel(); mutableStatus.value = null }
@@ -275,13 +300,12 @@ class QuickActions(
         }
     }
     /** The selected device changed: pending requests end, and its own media state (if known) shows. */
-    @Synchronized fun targetChanged(media: JSONObject?) {
+    @Synchronized internal fun targetChanged(media: MacMediaSample?) {
         pending.values.forEach { it.expiry.cancel() }; pending.clear()
-        mutableMedia.value = MacMediaState()
-        media?.let { receive("media.state", it) }
+        showMedia(media)
     }
     @Synchronized fun reset() {
         pending.values.forEach { it.expiry.cancel() }; pending.clear()
-        mutableLink.value = null; mutableMedia.value = MacMediaState(); mutableStatus.value = null
+        mutableLink.value = null; showMedia(null); mutableStatus.value = null
     }
 }

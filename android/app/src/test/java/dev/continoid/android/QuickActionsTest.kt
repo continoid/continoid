@@ -7,6 +7,7 @@ import java.util.UUID
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -107,27 +108,70 @@ class QuickActionsMediaTest {
         ApplicationProvider.getApplicationContext(), CoroutineScope(Dispatchers.Unconfined),
         available = { it == ContinoidFeature.MEDIA && mediaOn },
         send = { _, payload -> sent += payload; true },
+        elapsedMillis = { 0L },
     )
     private fun state(player: String) = JSONObject().put("version", 1).put("player", player).put("title", "Quiet Track 1")
         .put("artist", "Continoid Test").put("playing", true).put("position", 3).put("duration", 600).put("volume", 0)
         .put("detail", "").put("controls", org.json.JSONArray(listOf("toggle", "pause", "next", "previous", "seek")))
 
+    private fun sample(payload: JSONObject, expires: Long = 30_000L) =
+        MacMediaSample(MacMediaState.parse(payload)!!, expires)
+
     @Test fun anyPlayerTheMacReportsShowsWithItsControls() {
         val actions = quickActions()
-        actions.receive("media.state", state("Continoid Media Test Player"))
+        actions.showMedia(sample(state("Continoid Media Test Player")))
         val media = actions.media.value
         assertEquals("Continoid Media Test Player", media.player)
         assertTrue(media.allows("next"))
         assertFalse(media.allows("volume"))
-        actions.receive("media.state", state("Spotify").apply { remove("controls") })
+        actions.showMedia(sample(state("Spotify").apply { remove("controls") }))
         assertEquals("Spotify", actions.media.value.player)
         assertTrue(actions.media.value.allows("volume"))
     }
 
     @Test fun mediaStateIsIgnoredWhileMediaIsOff() {
         val actions = quickActions(mediaOn = false)
-        actions.receive("media.state", state("Safari"))
+        actions.showMedia(sample(state("Safari")))
         assertEquals("", actions.media.value.player)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun identicalSamplesRefreshExpiryAndSwitchingBackDoesNot() = runTest {
+        val actions = QuickActions(ApplicationProvider.getApplicationContext(), this, { true }, { _, _ -> true },
+            elapsedMillis = { testScheduler.currentTime })
+        val track = state("Music")
+        actions.showMedia(sample(track))
+        testScheduler.advanceTimeBy(20_000L)
+        val renewed = sample(track, expires = 50_000L)
+        actions.showMedia(renewed)
+        testScheduler.advanceTimeBy(11_000L)
+        assertTrue(actions.media.value.ready)
+        actions.targetChanged(null)
+        assertFalse(actions.media.value.ready)
+        actions.targetChanged(renewed)
+        assertTrue(actions.media.value.ready)
+        testScheduler.advanceTimeBy(19_001L)
+        assertEquals(MacMediaState(), actions.media.value)
+        actions.targetChanged(renewed)
+        assertFalse(actions.media.value.ready)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun oldTimerCannotClearTheNextMacAndRevocationClearsImmediately() = runTest {
+        var allowed = true
+        val actions = QuickActions(ApplicationProvider.getApplicationContext(), this, { allowed }, { _, _ -> true },
+            elapsedMillis = { testScheduler.currentTime })
+        actions.showMedia(sample(state("Music")))
+        actions.targetChanged(sample(state("Spotify"), expires = 75_000L))
+        testScheduler.advanceTimeBy(50_000L)
+        assertEquals("Spotify", actions.media.value.player)
+        allowed = false
+        actions.policyChanged()
+        assertEquals(MacMediaState(), actions.media.value)
+        allowed = true
+        actions.showMedia(sample(state("Music"), expires = 80_000L))
+        actions.reset()
+        assertEquals(MacMediaState(), actions.media.value)
     }
 
     @Test fun refusedCommandSaysSoWithoutDashes() {

@@ -469,6 +469,8 @@
 "media.player.automatic" = "Automatic (what’s playing on this Mac)";
 "media.player.automatic.short" = "Automatic";
 "media.player.off" = "Off";
+"media.automation" = "Allow Continoid in System Settings, Privacy & Security, Automation";
+"media.refreshFailed" = "Couldn’t read playback. Refresh the player in Continoid Settings on your Mac.";
 "messages.reply" = "Reply";
 "messages.reply.placeholder" = "Reply";
 "settings.media.refresh" = "Refresh";

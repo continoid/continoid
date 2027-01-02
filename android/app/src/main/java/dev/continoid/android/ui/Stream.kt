@@ -687,8 +687,8 @@ private fun MediaCardContent(card: LiveCard.Media, actions: LiveActions) {
         PrimaryIconButton(
             if (media.playing) ContinoidIcons.Pause else ContinoidIcons.PlayArrow,
             stringResource(if (media.playing) R.string.media_pause else R.string.media_play),
-            { actions.media("toggle", "") },
-            enabled = media.allows("toggle"),
+            { actions.media(media.playbackAction, "") },
+            enabled = media.allows(media.playbackAction),
         )
         Spacer(Modifier.width(8.dp))
         BarIconButton(ContinoidIcons.SkipNext, stringResource(R.string.media_next), { actions.media("next", "") }, enabled = media.allows("next"))

@@ -37,6 +37,14 @@ class MacMediaStateTest {
         MacMediaState.CONTROLS.forEach { assertTrue(it, media.allows(it)) }
     }
 
+    @Test fun pauseUsesTheExplicitCommandOnlyWhenAdvertised() {
+        val both = state(controls = listOf("toggle", "pause"))
+        assertEquals("pause", MacMediaState.parse(both)!!.playbackAction)
+        assertEquals("toggle", MacMediaState.parse(both.put("playing", false))!!.playbackAction)
+        assertEquals("toggle", MacMediaState.parse(state(controls = listOf("toggle")))!!.playbackAction)
+        assertEquals("toggle", MacMediaState.parse(state())!!.playbackAction)
+    }
+
     @Test fun listedControlsAreTheOnlyOnesAllowed() {
         val media = MacMediaState.parse(state("Safari", controls = listOf("toggle", "pause", "next", "previous", "seek", "eject", 7)))!!
         assertEquals(setOf("toggle", "pause", "next", "previous", "seek"), media.controls)

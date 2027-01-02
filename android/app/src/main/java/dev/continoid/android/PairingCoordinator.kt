@@ -587,7 +587,7 @@ class PairingCoordinator(
     val rediscover: StateFlow<RediscoverState?> = mutableRediscover.asStateFlow()
     private var rediscoverRun: Triple<Map<String, String>, Set<String>, ScheduledTask>? = null
     private val publishLock = Any()
-    private var publishedTarget: String? = null
+    private var publishedTargetSession: String? = null
 
     /** Aggregate: Connected (to the selected device) while any device is connected, else the pairing flow. */
     private val mutableState = MutableStateFlow<PairingState>(PairingState.Idle)
@@ -3257,9 +3257,16 @@ class PairingCoordinator(
             if (!current.quickSequence.accept(payload.optString("feature"), sequence)) return
         }
         if (message.kind == "media.state") {
-            // Each Mac has its own player: keep its state, show the selected device's.
-            current.media = payload
-            if (registry.target(selectedDeviceId) != current.remoteDeviceId) return
+            val state = MacMediaState.parse(payload) ?: return
+            // The Mac samples on its heartbeat. Tunnels use 25 seconds instead of 10.
+            val timeout = if (current.tunnel != null) TUNNEL_HEARTBEAT_TIMEOUT_MILLIS else ReconnectPolicy.HEARTBEAT_TIMEOUT_MILLIS
+            val sample = MacMediaSample(state, SystemClock.elapsedRealtime() + timeout)
+            synchronized(publishLock) {
+                if (!registry.isActive(current) || !isFeatureAvailable(ContinoidFeature.MEDIA, current.remoteDeviceId)) return
+                current.media = sample
+                if (sessionFor(null) === current) quickActions.showMedia(sample)
+            }
+            return
         }
         quickActions.receive(message.kind, payload, current.remoteDeviceId) { kind, reply -> sendQuickPayloadTo(current, kind, reply) }
     }
@@ -4329,9 +4336,18 @@ class PairingCoordinator(
             mutableRemoteBattery.value = target?.state?.battery
             mutableRemoteClipboardFiles.value = target?.state?.remoteClipboardFiles == true
             mutableMacRinging.value = list.any { it.state.ringing }
-            if (targetId != publishedTarget) {
-                publishedTarget = targetId
-                quickActions.targetChanged(targetId?.let(registry::session)?.media)
+            for (device in list) {
+                val current = registry.session(device.deviceId) ?: continue
+                val sample = current.media ?: continue
+                if (sample.expiresAtMillis <= SystemClock.elapsedRealtime() || !isFeatureAvailable(ContinoidFeature.MEDIA, device.deviceId)) {
+                    current.media = null
+                }
+            }
+            val targetSession = targetId?.let(registry::session)
+            // A handoff can replace the session without changing the selected device ID.
+            if (targetSession?.agentSessionToken != publishedTargetSession) {
+                publishedTargetSession = targetSession?.agentSessionToken
+                quickActions.targetChanged(targetSession?.media)
             }
         }
     }
@@ -7835,8 +7851,8 @@ class PairingCoordinator(
         @Volatile var remotePort: Int = ReconnectPolicy.LISTENING_PORT
         val createdAtMillis = SystemClock.elapsedRealtime()
 
-        /** The device's last media.state, replayed when it becomes the selected device. */
-        @Volatile var media: JSONObject? = null
+        /** Guarded by publishLock. Only a fresh, permitted sample can be replayed on selection. */
+        var media: MacMediaSample? = null
         @Volatile var lastReceivedAtMillis = SystemClock.elapsedRealtime()
         @Volatile var heartbeatSupported = false
         private val seenMessageIds = ReplayWindow()

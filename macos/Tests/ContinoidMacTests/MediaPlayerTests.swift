@@ -2,6 +2,30 @@ import XCTest
 @testable import ContinoidMac
 
 final class MediaPlayerTests: XCTestCase {
+    func testScriptedPlaybackDistinguishesDenialFromTransientOrMalformedSamples() throws {
+        for value in [nil, "", "bad", "T\u{1f}A\u{1f}playing\u{1f}0\u{1f}oops\u{1f}10"] {
+            XCTAssertNil(ScriptedPlayback.parse(value))
+        }
+        let denied = try XCTUnwrap(ScriptedPlayback.parse(ScriptedPlayback.denied))
+        XCTAssertFalse(denied.detail.isEmpty)
+        XCTAssertTrue(denied.controls.isEmpty)
+        let sample = try XCTUnwrap(ScriptedPlayback.parse(["T", "A", "playing", "-2", "604801", "101"].joined(separator: "\u{1f}")))
+        XCTAssertTrue(sample.playing)
+        XCTAssertEqual(sample.position, 0)
+        XCTAssertEqual(sample.duration, 604800)
+        XCTAssertEqual(sample.volume, 100)
+        XCTAssertEqual(sample.controls, MediaSnapshot.allControls)
+        XCTAssertFalse(sample.sameTrack(as: MediaSnapshot(title: "T", artist: "A", duration: 45)))
+    }
+
+    func testPlaybackScriptsAreLimitedToScriptedPlayers() {
+        XCTAssertNil(MediaPlayer.automatic.playbackScript)
+        XCTAssertNil(MediaPlayer.app("org.videolan.vlc").playbackScript)
+        XCTAssertTrue(MediaPlayer.music.playbackScript?.contains("com.apple.Music") == true)
+        XCTAssertTrue(MediaPlayer.spotify.playbackScript?.contains("(duration of current track) / 1000") == true)
+        XCTAssertTrue(MediaPlayer.music.playbackScript?.contains("-1743") == true)
+    }
+
     func testSavedChoicesReadTheSameAndNewOnesRoundTrip() {
         // Saved before the picker: off, music and spotify keep meaning the same player.
         XCTAssertEqual(MediaPlayer(rawValue: "off"), .off)

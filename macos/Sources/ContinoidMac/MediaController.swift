@@ -168,11 +168,11 @@ typealias MediaOperationRunner = @MainActor (
 ) -> Void
 
 @MainActor
-final class MediaController: ObservableObject {
+final class MediaController: NSObject, ObservableObject {
     @Published var player: MediaPlayer {
         didSet {
             defaults.set(player.rawValue, forKey: "media.player")
-            generation += 1; shown = nil; scriptedFallback = nil
+            reset()
             pendingPause = callActive && pauseForCalls && player != .off
             updateChoices()
             if busy { pendingRefresh = true } else { refresh() }
@@ -191,8 +191,15 @@ final class MediaController: ObservableObject {
     @Published private(set) var playingName = ""
     var onState: ([String: Any]) -> Void = { _ in }
     var allowed: () -> Bool = { false }
-    private var busy = false
+    private var operationGeneration: Int?
+    private var busy: Bool { operationGeneration != nil }
     private var generation = 0
+    private let clock: ReconnectClock
+    private var followUp: ScheduledTask?
+    private var playbackHint = false
+    private var retryIndex = 0
+    private var artworkTask: DispatchWorkItem?
+    private let artworkQueue: DispatchQueue?
     private var callActive = false
     private var pendingPause = false
     private var pendingRefresh = false
@@ -208,8 +215,11 @@ final class MediaController: ObservableObject {
 
     init(defaults: UserDefaults = .standard,
          isRunning: (@Sendable (MediaPlayer) -> Bool)? = nil,
+         clock: ReconnectClock = MainQueueClock(),
          runOperation: MediaOperationRunner? = nil) {
         self.defaults = defaults
+        self.clock = clock
+        artworkQueue = runOperation == nil ? DispatchQueue(label: "\(Edition.identifier).media.artwork", qos: .utility) : nil
         self.isRunning = isRunning ?? { Self.running($0) }
         let queue = DispatchQueue(label: "\(Edition.identifier).media")
         self.runOperation = runOperation ?? { _, _, previous, work, completion in
@@ -221,7 +231,57 @@ final class MediaController: ObservableObject {
         // Saved choices from before the picker (`off`, `music`, `spotify`) read the same; anything unreadable is Off.
         player = MediaPlayer(rawValue: defaults.string(forKey: "media.player") ?? "") ?? .off
         pauseForCalls = defaults.bool(forKey: "media.pauseForCalls")
+        super.init()
         updateChoices()
+        if runOperation == nil {
+            for name in MediaPlayer.fixed.compactMap(\.playbackNotification) {
+                DistributedNotificationCenter.default().addObserver(self, selector: #selector(playbackChanged), name: name, object: nil)
+            }
+            for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+                NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(applicationChanged), name: name, object: nil)
+            }
+        }
+    }
+
+    private func observesPlayback(of source: MediaPlayer) -> Bool {
+        guard source.scripted, allowed() else { return false }
+        if player == .automatic { return shown == nil || shown == source.bundleID }
+        return player == source
+    }
+
+    @objc private func applicationChanged(_ note: Notification) {
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              let id = app.bundleIdentifier, let source = MediaPlayer(bundleID: id), observesPlayback(of: source) else { return }
+        if note.name == NSWorkspace.didTerminateApplicationNotification {
+            if player == .automatic && scriptedFallback != source && shown != id { return }
+            reset()
+            refresh()
+        } else {
+            requestPlaybackRead()
+        }
+    }
+
+    @objc func playbackChanged(_ note: Notification) {
+        guard let source = MediaPlayer.fixed.first(where: { $0.playbackNotification == note.name }),
+              observesPlayback(of: source) else { return }
+        requestPlaybackRead()
+    }
+
+    private func requestPlaybackRead() {
+        guard followUp == nil else { return }
+        if busy { playbackHint = true }
+        else { scheduleRead(after: 0.25) }
+    }
+
+    private func scheduleRead(after delay: TimeInterval) {
+        followUp?.cancel()
+        let epoch = generation
+        followUp = clock.schedule(after: delay) { [weak self] in
+            guard let self, self.generation == epoch else { return }
+            self.followUp = nil
+            guard self.allowed() else { return }
+            self.refresh()
+        }
     }
 
     func refresh() {
@@ -238,7 +298,21 @@ final class MediaController: ObservableObject {
         if !active { pendingPause = false }
         if started { requestCallPause() }
     }
-    func reset() { generation += 1; pendingPause = false; pendingRefresh = false; shown = nil; scriptedFallback = nil; snapshot = MediaSnapshot(); playingName = "" }
+    func reset() {
+        generation += 1
+        followUp?.cancel()
+        followUp = nil
+        artworkTask?.cancel()
+        artworkTask = nil
+        playbackHint = false
+        retryIndex = 0
+        pendingPause = false
+        pendingRefresh = false
+        shown = nil
+        scriptedFallback = nil
+        snapshot = MediaSnapshot()
+        playingName = ""
+    }
 
     private func requestCallPause() {
         guard callActive, pauseForCalls, player != .off else { pendingPause = false; return }
@@ -254,9 +328,13 @@ final class MediaController: ObservableObject {
         // A player change during an old read invalidates that result. Read the new player
         // before pausing, especially Automatic whose target is supplied by the read.
         if pendingRefresh { pendingRefresh = false; refresh(); return }
-        guard pendingPause else { return }
-        pendingPause = false
-        if callActive && pauseForCalls { command(action: "pause", value: "", completion: { _ in }) }
+        if pendingPause {
+            pendingPause = false
+            if callActive && pauseForCalls { command(action: "pause", value: "", completion: { _ in }) }
+        } else if playbackHint {
+            playbackHint = false
+            if followUp == nil && allowed() { scheduleRead(after: 0.25) }
+        }
     }
 
     func updateChoices() {
@@ -285,16 +363,24 @@ final class MediaController: ObservableObject {
             snapshot = MediaSnapshot(detail: "Choose a player in Continoid Settings on your Mac, under Media")
             onState(snapshot.payload(player: MediaPlayer.off.title)); completion(false); return
         }
-        guard !busy else { completion(false); return }
+        guard !busy else {
+            if command == nil && operationGeneration != generation { pendingRefresh = true }
+            completion(false)
+            return
+        }
+        followUp?.cancel()
+        followUp = nil
+        playbackHint = false
         let selected = player
         if selected.scripted || (selected == .automatic && scriptedFallback != nil && command != nil) {
             let target = selected.scripted ? selected : scriptedFallback ?? selected
             guard isRunning(target) else {
+                retryIndex = 0
                 snapshot = MediaSnapshot(detail: "Open \(target.title) on your Mac")
                 onState(snapshot.payload(player: target.title)); completion(false); return
             }
-            run(selected, command: command, completion: completion) { previous in
-                (Self.scriptedState(target, command: command, previous: previous), target.title, nil, target)
+            run(selected, command: command, completion: completion) { _ in
+                (Self.scriptedState(target, command: command), target.title, nil, target)
             }
             return
         }
@@ -314,27 +400,83 @@ final class MediaController: ObservableObject {
     /// the Now Playing app shown and the AppleScript player Automatic fell back to.
     private func run(_ selected: MediaPlayer, command: (action: String, value: String)?, completion: @escaping (Bool) -> Void,
                      work: @escaping @Sendable (MediaSnapshot) -> MediaOperationResult) {
-        busy = true
+        operationGeneration = generation
         let epoch = generation
         let previous = snapshot
         runOperation(selected, command, previous, work) { result in
-            self.busy = false
+            self.operationGeneration = nil
             defer { self.finishPendingWork() }
             guard epoch == self.generation, self.allowed(), self.player == selected else {
                 completion(false)
                 return
             }
-            if command != nil { completion(result.state.commandOK) }
+            defer { completion(command == nil ? result.state.readOK : result.state.commandOK) }
+            let track = result.state.snapshot
+            let sameSource = self.scriptedFallback == result.fallback && self.shown == result.shown
+            // Retry reads only. A successful command must never be repeated on a missing sample.
+            if result.fallback != nil, ScriptedPlayback.retries.indices.contains(self.retryIndex),
+               !result.state.readOK || (sameSource && ScriptedPlayback.lostMetadata(track, previous: previous)) {
+                self.scheduleRead(after: ScriptedPlayback.retries[self.retryIndex])
+                self.retryIndex += 1
+                return
+            }
+            // The player can launch before its first track is ready. Publish usable buttons
+            // immediately, then check for metadata without polling an idle player indefinitely.
+            let starting = !sameSource || !previous.detail.isEmpty || self.retryIndex > 0
+            if result.fallback != nil, starting, track.detail.isEmpty, track.title.isEmpty, track.duration == 0,
+               ScriptedPlayback.retries.indices.contains(self.retryIndex) {
+                self.scheduleRead(after: ScriptedPlayback.retries[self.retryIndex])
+                self.retryIndex += 1
+            } else {
+                self.retryIndex = 0
+            }
             self.shown = result.shown
+            self.scriptedFallback = result.fallback
             if selected == .automatic {
-                self.scriptedFallback = result.fallback
                 self.playingName = result.state.snapshot.detail.isEmpty ? result.name : ""
             }
             if let shown = result.shown { self.remember(shown) }
-            self.snapshot = result.state.snapshot
-            self.onState(result.state.snapshot.payload(player: result.name))
-            if command == nil { completion(result.state.readOK) }
+            let sameTrack = sameSource && track.sameTrack(as: self.snapshot)
+            var updated = track
+            if !sameTrack {
+                self.artworkTask?.cancel()
+                self.artworkTask = nil
+            } else if result.fallback == .music {
+                updated.artwork = self.snapshot.artwork
+            }
+            self.snapshot = updated
+            self.onState(updated.payload(player: result.name))
+            if result.fallback == .music, !sameTrack, !updated.title.isEmpty {
+                self.loadMusicArtwork(for: updated)
+            }
+            if command != nil && result.state.commandOK && updated.detail.isEmpty && self.followUp == nil {
+                self.scheduleRead(after: 0.65)
+            }
         }
+    }
+
+    /// A separate Apple event for cover art must not block the first controls or the next command.
+    private func loadMusicArtwork(for track: MediaSnapshot) {
+        guard let artworkQueue, let app = NSRunningApplication.runningApplications(withBundleIdentifier: MediaPlayer.musicBundleID).first else { return }
+        let epoch = generation
+        let task = DispatchWorkItem { [weak self] in
+            let source = """
+                with timeout of 3 seconds
+                    tell application id "com.apple.Music"
+                        return raw data of artwork 1 of current track
+                    end tell
+                end timeout
+                """
+            guard !app.isTerminated, let raw = runMediaScript(source, limit: 2_100_000), let art = smallMediaArtwork(raw) else { return }
+            DispatchQueue.main.async {
+                guard let self, self.generation == epoch, self.allowed(), !app.isTerminated,
+                      self.scriptedFallback == .music, self.snapshot.sameTrack(as: track) else { return }
+                self.snapshot.artwork = art
+                self.onState(self.snapshot.payload(player: MediaPlayer.music.title))
+            }
+        }
+        artworkTask = task
+        artworkQueue.async(execute: task)
     }
 
     /// Now Playing read, after the command if any; Automatic may fall back to an AppleScript player.
@@ -350,65 +492,38 @@ final class MediaController: ObservableObject {
         }
         var read = NowPlaying.parse(runMediaScript(NowPlaying.readScript(artwork: false), javaScript: true))
         // Artwork only when the track changed: it is the slow, large part.
-        if case .item(var item) = read, !item.title.isEmpty, item.title != previous.title || item.artist != previous.artist {
+        if case .item(var item) = read, !item.title.isEmpty,
+           item.bundleID != expected || item.title != previous.title || item.artist != previous.artist || item.duration != previous.duration {
             if case .item(let full) = NowPlaying.parse(runMediaScript(NowPlaying.readScript(artwork: true), limit: 2_100_000, javaScript: true)),
-               full.bundleID == item.bundleID, full.title == item.title {
+               full.bundleID == item.bundleID, full.title == item.title, full.artist == item.artist, full.duration == item.duration {
                 item.artwork = full.artwork
                 read = .item(item)
             }
         }
         switch MediaResolution.resolve(selected, read: read, running: running) {
         case .show(let name, let item):
-            let sameTrack = previous.title == item.title && previous.artist == item.artist
+            let sameTrack = expected == item.bundleID && previous.title == item.title && previous.artist == item.artist && previous.duration == item.duration
             let artwork = item.artwork.flatMap(smallMediaArtwork(data:)) ?? (sameTrack ? previous.artwork : nil)
             return ((MediaSnapshot.nowPlaying(item, artwork: artwork), commandOK, true), name, item.bundleID, nil)
         case .scripted(let player):
-            return (scriptedState(player, command: nil, previous: previous), player.title, nil, player)
+            let state = scriptedState(player, command: nil)
+            return ((state.snapshot, commandOK, state.readOK), player.title, nil, player)
         case .message(let name, let detail):
             return ((MediaSnapshot(detail: detail), commandOK, read != .unavailable), name, nil, nil)
         }
     }
 
     /// Music or Spotify through fixed AppleScript, as before the picker.
-    nonisolated private static func scriptedState(_ selected: MediaPlayer, command: (action: String, value: String)?,
-                                                  previous: MediaSnapshot) -> (snapshot: MediaSnapshot, commandOK: Bool, readOK: Bool) {
-        guard let bundleID = selected.bundleID else { return (MediaSnapshot(), false, false) }
+    nonisolated private static func scriptedState(_ selected: MediaPlayer, command: (action: String, value: String)?)
+        -> (snapshot: MediaSnapshot, commandOK: Bool, readOK: Bool) {
+        guard let bundleID = selected.bundleID, let script = selected.playbackScript else { return (MediaSnapshot(), false, false) }
         let prefix = "with timeout of 3 seconds\n tell application id \"\(bundleID)\"\n"
         let suffix = "\n end tell\nend timeout"
         let commandOK = command.flatMap { mediaCommand($0.action, value: $0.value) }.map { runMediaScript(prefix + $0 + suffix) != nil } ?? false
-        let duration = selected == .spotify ? "(duration of current track) / 1000" : "duration of current track"
-        let source = prefix + """
-            set sep to ASCII character 31
-            set t to ""
-            set a to ""
-            set d to 0
-            set p to 0
-            try
-                set t to name of current track
-                set a to artist of current track
-                set d to \(duration)
-                set p to player position
-            end try
-            if (count t) > 256 then set t to text 1 thru 256 of t
-            if (count a) > 256 then set a to text 1 thru 256 of a
-            return t & sep & a & sep & (player state as text) & sep & (p as integer) & sep & (d as integer) & sep & sound volume
-            """ + suffix
-        let output = runMediaScript(source)
-        let fields = output?.components(separatedBy: "\u{1f}") ?? []
-        var result = MediaSnapshot(detail: "Allow Continoid in System Settings, Privacy & Security, Automation")
-        if fields.count == 6 {
-            result = MediaSnapshot(title: String(fields[0].prefix(256)), artist: String(fields[1].prefix(256)),
-                playing: fields[2] == "playing", position: min(max(Int(fields[3]) ?? 0, 0), 604800),
-                duration: min(max(Int(fields[4]) ?? 0, 0), 604800), volume: min(max(Int(fields[5]) ?? 0, 0), 100),
-                controls: MediaSnapshot.allControls)
-            if selected == .music && !result.title.isEmpty {
-                if previous.title == result.title && previous.artist == result.artist {
-                    result.artwork = previous.artwork
-                } else if let art = runMediaScript(prefix + "return raw data of artwork 1 of current track" + suffix, limit: 2_100_000) {
-                    result.artwork = smallMediaArtwork(art)
-                }
-            }
+        guard let result = ScriptedPlayback.parse(runMediaScript(script)) else {
+            let detail = L10n.text("media.refreshFailed", fallback: "Couldn’t read playback. Refresh the player in Continoid Settings on your Mac.")
+            return (MediaSnapshot(detail: detail), commandOK, false)
         }
-        return (result, commandOK, output != nil)
+        return (result, commandOK, true)
     }
 }

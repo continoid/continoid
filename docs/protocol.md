@@ -298,8 +298,14 @@ that an operation definitely never reached the other peer.
 
 Music artwork comes from player automation, and Now Playing artwork from
 MediaRemote, not filesystem browsing; it is optional and may be unavailable.
-Spotify artwork is not downloaded. Metadata
-refreshes after commands/settings changes and on the ten-second heartbeat.
+Spotify artwork is not downloaded. Metadata refreshes after commands, settings changes
+and on the heartbeat (10 seconds on a direct connection, 25 seconds on a tunnel).
+Music and Spotify notifications can trigger an earlier read. Their contents are ignored.
+The Mac retries a missing sample up to three times without repeating the command.
+Android expires a sample after three heartbeat intervals, even if other traffic keeps
+the session alive. Identical samples renew the deadline. Selecting a cached player
+preserves its original expiry. Android uses `pause` when a playing Mac advertises
+that control and falls back to `toggle` for older players.
 
 ### Battery (`battery.send.v1`)
 

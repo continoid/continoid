@@ -2,6 +2,7 @@
 
 ## 1.0.7
 
+- Improved Mac playback controls on Android. Music and Spotify changes appear sooner, short gaps in metadata no longer clear the controls immediately, and expired playback information clears when a Mac stops sending updates. The Pause button uses an explicit pause command when available.
 - Improved on-device code reading for bank messages, formatted digits and mail previews. A compatible phone can send the matching expanded text of a shortened, visible SMS to the Mac's code reader. Two different clearly labelled active codes leave the alert plain.
 - Tightened checks on Mac pairing files, queued sends, code model storage, local sockets and interrupted transfers. Resetting Activity and logs removes saved partial files from accessible receive folders and queued offline sends. The Mac verifies the downloaded code model again before loading it.
 - Isolated Mac test controls in the user's temporary directory and checked direct connection addresses against their declared network type, including saved addresses and deprecated/special-use IP ranges.

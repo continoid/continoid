@@ -469,6 +469,8 @@
 "media.player.automatic" = "Автоматически (то, что играет на Mac)";
 "media.player.automatic.short" = "Автоматически";
 "media.player.off" = "Выключено";
+"media.automation" = "Разрешите Continoid управлять плеером в Системных настройках, в разделе «Конфиденциальность и безопасность» → «Автоматизация».";
+"media.refreshFailed" = "Не удалось получить данные о воспроизведении. Обновите плеер в настройках Continoid на Mac.";
 "messages.reply" = "Ответить";
 "messages.reply.placeholder" = "Ответить";
 "settings.media.refresh" = "Обновить";

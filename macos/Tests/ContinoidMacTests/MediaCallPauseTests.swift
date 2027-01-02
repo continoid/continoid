@@ -25,18 +25,20 @@ private final class ControlledMediaOperations {
     var pauses: [MediaPlayer] { requests.filter { $0.action == "pause" }.map(\.player) }
     var pendingCount: Int { pending.count }
 
-    func finish(title: String = "Track", shown: String? = nil) {
+    func finish(title: String = "Track", shown: String? = nil, duration: Int = 180,
+                detail: String = "", readOK: Bool = true) {
         guard !pending.isEmpty else { XCTFail("No media operation is pending"); return }
         let request = pending.removeFirst()
         let target = request.player.scripted ? nil : shown ?? request.player.bundleID
-        let state = MediaSnapshot(title: title, playing: request.action != "pause")
-        request.completion(((state, true, true), request.player.title, target,
+        let state = MediaSnapshot(title: title, playing: request.action != "pause", duration: duration, detail: detail)
+        request.completion(((state, true, readOK), request.player.title, target,
                             request.player.scripted ? request.player : nil))
     }
 }
 
 @MainActor
 final class MediaCallPauseTests: XCTestCase {
+    private let clock = ManualClock()
     private var defaults: UserDefaults!
     private var domain: String!
     private var operations: ControlledMediaOperations!
@@ -58,8 +60,105 @@ final class MediaCallPauseTests: XCTestCase {
     private func makeController(player: MediaPlayer = .music, pause: Bool = true) {
         defaults.set(player.rawValue, forKey: "media.player")
         defaults.set(pause, forKey: "media.pauseForCalls")
-        controller = MediaController(defaults: defaults, isRunning: { _ in true }, runOperation: operations.run)
+        controller = MediaController(defaults: defaults, isRunning: { _ in true }, clock: clock, runOperation: operations.run)
         controller.allowed = { true }
+    }
+
+    func testPlaybackHintsAreCoalescedAndNeverSupplyMetadataOrSelectAPlayer() throws {
+        makeController()
+        let music = Notification(name: try XCTUnwrap(MediaPlayer.music.playbackNotification), userInfo: ["Name": "Untrusted"])
+        let spotify = Notification(name: try XCTUnwrap(MediaPlayer.spotify.playbackNotification))
+        controller.playbackChanged(spotify)
+        clock.advance(by: 1)
+        XCTAssertTrue(operations.requests.isEmpty)
+        for _ in 0..<10 { controller.playbackChanged(music) }
+        clock.advance(by: 0.2)
+        XCTAssertTrue(operations.requests.isEmpty)
+        clock.advance(by: 0.1)
+        XCTAssertEqual(operations.requests.map(\.player), [.music])
+        XCTAssertTrue(controller.snapshot.title.isEmpty)
+        controller.playbackChanged(music)
+        operations.finish(title: "Real")
+        XCTAssertEqual(controller.snapshot.title, "Real")
+        clock.advance(by: 0.3)
+        XCTAssertEqual(operations.requests.count, 2, "one event during a read triggers a follow-up")
+        operations.finish()
+    }
+
+    func testCommandWithTransientReadFailuresIsAcknowledgedOnceAndNeverReplayed() {
+        makeController(player: .spotify)
+        var titles: [String] = []
+        var replies: [Bool] = []
+        controller.onState = { titles.append($0["title"] as! String) }
+        controller.refresh()
+        operations.finish(title: "Before")
+        controller.command(action: "next", value: "") { replies.append($0) }
+        operations.finish(title: "", duration: 0, detail: "Unavailable", readOK: false)
+        XCTAssertEqual(replies, [true])
+        XCTAssertEqual(titles, ["Before"])
+        clock.advance(by: 0.4)
+        operations.finish(title: "Before", duration: 0)
+        XCTAssertEqual(controller.snapshot.duration, 180)
+        clock.advance(by: 1)
+        operations.finish(title: "After")
+        clock.advance(by: 10)
+        XCTAssertEqual(titles, ["Before", "After"])
+        XCTAssertEqual(operations.requests.map(\.action), [nil, "next", nil, nil])
+        XCTAssertEqual(replies, [true])
+    }
+
+    func testPersistentReadFailureExpiresControlsButExplicitDenialNeverRetries() {
+        makeController()
+        controller.refresh()
+        operations.finish()
+        controller.refresh()
+        for delay in [0.35, 1, 2] {
+            operations.finish(title: "", detail: "Read failed", readOK: false)
+            XCTAssertEqual(controller.snapshot.title, "Track")
+            clock.advance(by: delay)
+        }
+        operations.finish(title: "", detail: "Read failed", readOK: false)
+        XCTAssertEqual(controller.snapshot.detail, "Read failed")
+        clock.advance(by: 20)
+        XCTAssertEqual(operations.pendingCount, 0)
+        controller.refresh()
+        operations.finish()
+        controller.refresh()
+        operations.finish(title: "", duration: 0, detail: "Denied")
+        XCTAssertEqual(controller.snapshot.detail, "Denied")
+        clock.advance(by: 20)
+        XCTAssertEqual(operations.pendingCount, 0)
+    }
+
+    func testFollowUpReadsRespectPermissionAndSessionChanges() {
+        makeController()
+        controller.command(action: "next", value: "") { _ in }
+        operations.finish()
+        clock.advance(by: 0.7)
+        XCTAssertEqual(operations.requests.map(\.action), ["next", nil])
+        operations.finish(title: "", duration: 0)
+        controller.allowed = { false }
+        clock.advance(by: 5)
+        XCTAssertEqual(operations.pendingCount, 0)
+        controller.allowed = { true }
+        controller.refresh()
+        operations.finish(title: "", duration: 0)
+        controller.reset()
+        clock.advance(by: 5)
+        XCTAssertEqual(operations.pendingCount, 0)
+        XCTAssertTrue(controller.snapshot.title.isEmpty)
+    }
+
+    func testNewSessionGetsFreshReadEvenIfOldReadIsStillRunning() {
+        makeController()
+        controller.refresh()
+        controller.reset()
+        controller.refresh()
+        operations.finish(title: "Old")
+        XCTAssertTrue(controller.snapshot.title.isEmpty)
+        XCTAssertEqual(operations.pendingCount, 1)
+        operations.finish(title: "New")
+        XCTAssertEqual(controller.snapshot.title, "New")
     }
 
     func testEnablingPauseDuringAnExistingCallPausesWithoutWaitingForAnotherCall() {
